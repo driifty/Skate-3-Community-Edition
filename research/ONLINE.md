@@ -45,7 +45,7 @@ BUILD time by `skate3_online_release_gen`, which writes `<build>/online/generate
 derived secret: the key itself never reaches the executable (as the Rust game's own executable carries only its
 secret). Without the files the build works and gets the all-zero development secret, which no release server takes.
 
-CMake cache: `SKATE3_ONLINE_RELEASE_VERSION` (0.3.6; an existing build folder whose cached value is the previous default
+CMake cache: `SKATE3_ONLINE_RELEASE_VERSION` (0.3.7 on item-streaming, for the Rust port release with the item extension; an existing build folder whose cached value is the previous default
 follows a raised default by itself (`SKATE3_ONLINE_RELEASE_DEFAULT_SEEN`); one given by hand stays: pass
 `-DSKATE3_ONLINE_RELEASE_VERSION=<version>` to it: raise it when the Rust port releases, its servers turn older
 builds away), `SKATE3_ONLINE_GAME_VERSION` (`skate2-pc/0.1.0/net2`: the string players are matched on, the Rust
@@ -105,7 +105,9 @@ the same tick order, so turns, scores and results come out of the shared run.
   tick; a tick runs once every pacing player's facts for it are in); once `AI.RepositionAI(..., setCamera = true)`
   names a turn player, that player and any player being teleported. Both flags are set at the call, as the Rust
   port's `challenge/natives.rs` does. FOUND: Skate 3's `1up` graph switches turns with `Online.SwitchCamera` only, so
-  in 1-Up every player paces every tick. A player that begins to pace again starts a new stint.
+  in 1-Up every player paced every tick UNTIL 2026-12-07: since then a 1-Up's turn player is the one
+  `HUD2.LeaderboardSetTurn` names, as the Rust port has it since its 0.3.5 ("The 1-Up's turn player" below). A player that
+  begins to pace again starts a new stint.
 - Script random numbers: `Sk8::Random::RandValue` as the Rust port has it (six words, add with carry), seeded from
   the Challenge reset's seed: every game draws the same start player and bonus objective.
 - Sync points: `spot_battle` and `hall_of_meat` call `Online.OnlineChallengeRoundSyncPoint(round, location)` in
@@ -787,8 +789,9 @@ taken up when the worker is free: a pro = `marquee_character` (his marquee.big b
 skater = `CasLiveSkater::build_for_puppet` in memory from this game's own part data (a part it lacks, e.g. a DLC pack that
 is not installed, is left out; no cloth); a Skate 2 character = `build_skate2_skater` (below); the stock skater otherwise or
 when the build fails. One build at a time (`std::async`), the finished ones handed to `DebugViewer::replace_extra_actors`
-together once nothing more is being built: each call rebuilds the scene's whole upload once (0.3 to 0.5 s in University,
-measured), so players who arrive together cost one rebuild. A puppet is not drawn while its player's look is awaited
+together once nothing more is being built, so players who arrive together cost one swap. Each call used to rebuild the
+scene's whole upload (0.5 s in University: the join freeze); since 2026-12-06 it replaces the skater model's part alone
+("The join freeze" below). A puppet is not drawn while its player's look is awaited
 (3 s from arrival) or in work (8 s at most). HOST: the batching, the hide and its limits are this port's.
 
 **The viewer (`DebugViewerOptions::live_actor_looks`, `DebugViewer::replace_extra_actors`).** With the option the load keeps
@@ -914,6 +917,17 @@ update ... after a run and it should also expand to fit more score", "it keeps f
   numerator and the separator left of the denominator). "123,456 / 98,765 pts" fits inside it; ten-digit scores run past its
   left end, as they would in TU3. A host widening was tried (x-scaling that shape) and dropped: the visible box did not move,
   so it is drawn by something else. What the user saw ("15,902 / 15", a best that looked cut off) was the formatting bug.
+- **The 1-Up's score to beat (2026-12-07, branch online-sync; user: "its not changing the score to beat thing on the hud
+  after switching rounds", "person A hits 30,252, player b ... it should say 0/30,252 at the start").** The hold above
+  released B only when the bar hid. A 1-Up keeps the bar up for a whole round: its setup_run (each run) calls
+  DPOSetTitle, DPOSetParams(0, the round's best) and HUD2.Show(group, 15, true) again while the bar is up, and hides it
+  only at end_round (traced headless: Show 15 true at every setup_run, false at end_round; a Session Spot shows it at
+  challenge_running and hides it at end_turn). So the bar kept the B of the round's first run ("Set a Score", 0) for
+  every later run. Now `ChallengeHud::Dpo::show_serial` counts HUD2.Show(…, 15, true) calls (also while shown) and
+  main.cpp's hold lasts one showing: a new showing takes the current B. A Session Spot's run still holds its best.
+  Checked: `skate3_challenge_lab ... 1up_univ_01 --party 3 --one-up-online` (ctest online_one_up_turn) now also fails
+  unless every run shows the bar again and the bar's B at the run's start is vars.RoundBestScore: "to beat 0 5000 5000"
+  each round. Party Play never held B (no change there).
 - **Auto start**: off by default (above, "Challenges"). **The object dropper**: no quick-menu row, LB + B refused and an open
   world spawner closed while in an online game (props are this game's own; nobody else would see them).
 
@@ -1282,7 +1296,7 @@ spot-battle-infinite-rounds / spot-battle-joining / one-up-round-lock):
   `Online.SpotBattleHold / SpotBattleCarry / HasCarry / TakeCarry` (`Host::begin`).
 - Round Lock (a 1-Up on Skate 3's own graph): `h_lock_3A771A0DE883277C` over `setup_round`'s stateenter (the Rust port's
   `h_fix_C00A2C1293F4FB42`, verbatim but for the key) sets `CurrentStartIndex` (and `CurrentWaitIndex` where the 1-Up has
-  that wait) to the locked round, native `Online.RoundLock`; `sm::one_up_round_lock_graph`. Reset when the challenge changes.
+  that wait) to the locked round, native `Online.RoundLock`; `sm::one_up_online_graph` (until 2026-12-07 `one_up_round_lock_graph`). Reset when the challenge changes.
 - The host's rows (crossbar, Multiplayer tab): **Challenge Options** in the lobby (a popup: Infinite Rounds Off / On for a
   Spot Battle, Round Lock Off / Round 1..N for a 1-Up, N its round starts) and **End Challenge**, the first row while an
   Infinite Rounds battle plays (No / Yes, opening on No). HOST: Quit Session's icon, as Leave Challenge.
@@ -1483,6 +1497,381 @@ ml_online.txt = the `online` map listing).
   run without a skater ("ONLINE 0 puppet slots ... no skinned character") never acts on a picked row or `--online-challenge`:
   pass `--physical-skater --character <a .s3skater>` (e.g. skate 3 cpp's private\cas\marquee\ai_skater_03.s3skater).
 
+## Other players' motion: one clock, the tick's camera (2026-12-05, branch online-sync)
+
+User: "the player character still looks unsmooth". Earlier rounds ported the Rust port's playout (2026-11-24) and sent the tick's
+pose (2026-11-27); every check ran hidden at 30 frames a second, where the faults below do not show.
+
+**Measured** (two hidden clients on a local server; the watcher uncapped with `SKATE3_HIDDEN_UNCAPPED=1 --max-frame-rate 144 / 300`;
+`SKATE3_ONLINE_FRAME_LOG=1`, whose new lines are `ONLINE_SENT` = every tick the rider sends with its root, hips, board and camera in
+the world, and `ONLINE_DRAW` = every frame the watcher draws: frame clock, wall clock, ticks + alpha, the moment shown, the root /
+hips / board and the camera on show).
+
+1. **Two clocks (the main fault).** The playout's local time was `steady_clock::now()` read inside `Session::update()`, after the
+   frame's own ticks, sound and pose; this game's skater and camera are drawn on the frame clock (`frame_seconds`, read at the top of
+   the frame, fed to the accumulator). A frame that ran a tick reached `update()` a few milliseconds later than one that ran none,
+   so above the tick rate, where only some frames run a tick, the other players' moment ran ahead and fell back against this game's
+   every few frames. The wall clock's steps at 144 fps alternated about 0.26 / 0.57 ticks against 0.42. The Rust port has one clock
+   (it steps its remotes once a local tick). Fix: `Session::frame_time(frame_seconds)` (main.cpp, beside the accumulator) sums the
+   frame clock, and `playout_ticks()` gives it to `Playout::arrived / next`. `SKATE3_ONLINE_WALL_CLOCK=1` is the old clock (A/B).
+   How far a frame's step of the moment shown is from the frame's own length, while the rider moves:
+   | watcher | old clock | frame clock |
+   |---|---|---|
+   | 144 fps | RMS 1.85 ms = 26.7% of a frame, 95th 2.8 ms, worst 13.9 ms | RMS 0.019 ms = 0.3%, worst 0.07 ms |
+   | 300 fps | RMS 1.06 ms = 31.9% of a frame, worst 6.6 ms | RMS 0.010 ms = 0.3%, worst 0.12 ms |
+2. **The camera in the frames was the drawn one.** `online_own_camera` was the camera as drawn (alpha between two ticks) and went
+   out labelled as the tick's, the fault the pose had before 2026-11-27. A game watching this player (a round's turn, Spectate) saw
+   the skater slide against its camera by up to a tick of travel (13 cm at 8 m/s), at the beat of the sender's frame rate against
+   its tick rate. Fix: the frames carry `camera_current` (the tick's), as the replay records it. `SKATE3_ONLINE_DRAWN_CAMERA=1`: as
+   before (A/B).
+3. **The watched player's camera came a frame late.** The camera chain set the spectate camera computed in the frame before, while
+   the puppet was posed for this frame. Fix: when the spectate camera is the one on show, the frame that poses the skater also sets
+   that moment's camera (main.cpp, where `online_spectate_camera` is made). `SKATE3_ONLINE_LATE_CAMERA=1`: as before (A/B).
+   Watching a rider (test aid `SKATE3_ONLINE_TEST_SPECTATE=1`: spectate the first player that can be watched), 144 fps, rider at
+   60 fps, 6 m/s: the camera-to-skater distance changed by RMS 19.3 mm a frame (95th 34.8, worst 80.6) and flipped direction in
+   69.7% of frames; with the three fixes RMS 3.95 mm (95th 9.2, worst 20.0), 1.1% of frames, which is the rider's own game (9.4 mm a
+   tick = 4.0 mm a watcher frame).
+
+**Not faults of the link** (measured, left alone): the root as drawn is within 0.4 mm RMS of the rider's own root at that moment
+(the wire's millimetre grid). The hips and board as drawn are 6.5 / 3.6 mm RMS off the rider's own, because the rider's own body
+moves unevenly tick to tick (its physical skater: 3 to 5 mm a tick on a smooth root and board), which the 20 Hz pose samples leave
+out; the puppet is the smoother of the two.
+
+Test: `online_play_pose` (`playout_tests`: a rider at 61.5 ticks a second in runs of three, watched at 144 fps with frame times
+35% uneven: every frame's step is the frame's length at the sender's pace within 3%, none stopped or back).
+
+## Other players' sound: the rest of Contacts, Class_rolling, Class_Seams (2026-12-05, branch online-sync)
+
+User: "fix online audio client to client" (before: 2026-11-17, 11-24, 11-28, 11-30 above; BUGFIX_NOV30.md 6 listed what was left).
+
+**Measured.** A rider and a watcher on a local server, both writing their sound to a WAV (`--audio-out wav:`), both from a COPY of
+the user's sound save (SFX 10%). The watcher spectates the rider (`SKATE3_ONLINE_TEST_SPECTATE=1`), so the rider is the local player
+for the sound (SetLocalIndex) and the watcher's capture should be the rider's own. The two WAVs are lined up (file times, then their
+envelopes) and compared a second at a time; the logs' `CONTACTS_ENGINE` / `COLLISION_AUDIO` / `AEMS_*` lines count what played.
+
+**Before** (CE main 7b3e6254): the watcher played none of the rider's foot scrapes (71 on the rider), foot catches (17), board
+knocks or bail impacts, no Class_rolling and no Class_Seams. Where the rider's own sound was over -72 dBFS the watcher was 5.2 dB
+quieter (median), from -21.8 to +6.0 dB a second (sd 5.9), 7 of 28 seconds within 3 dB. On the surfaces Class_rolling plays
+(rolling ids 7, 8, 10..13) the other skater's board made no sound at all (the grain player has no voice there: volume 0).
+
+**Cause.** This game's own skater runs ten Contacts routines; the heard skater ran four (`update_landing`, `update_grind_contacts`,
+`update_offboard_foley`, `update_push_foley`). Class_rolling and Class_Seams were made for the local board only. And this game's
+record left what the missing routines read empty or wrong, so no game (a Skate 2 game's contacts.rs either) could play them.
+TU3 and the Skate 2 port run all of Contacts and Cracks for every attached skater (contacts.rs `update_params`, cracks.rs: none of
+them asks for the local player; only the score and the L4 sweeteners do).
+
+**The record** (main.cpp, the record fill; Skate 2's field meanings, presentation.rs `fill_skater_data`):
+- `is_left / right_foot_on_deck`: the foot's toe in the deck box (FillPhysOut_FeetDeckInteraction; left = part 15). It was "riding",
+  so no foot ever left the board. `foot_l / r_vel_deck_space`: the toe's velocity in the deck's space (Y = the catch's speed,
+  X / Z = the scrape's).
+- `is_grabbing_left / right`: the IK hand inside the padded deck box (the local hand grabs' test). INFERRED: limb 2 = left.
+- `averaged_deck_contact_force`, `deck_audio_surface_type`, `is_deck_in_contact`: the deck's knock (the four-tick maximum the local
+  sound reads) and its surface.
+- `averaged_skeleton_collision_info.contact_force[0..5]`: the six body regions' impacts of a bail, each the maximum of the last
+  three ticks (the record's floats travel on sample ticks, every third; an impact lasts one tick).
+
+**The heard skater** (main.cpp, the remote block):
+- `update_body`, `update_hands`, `update_deck`, `update_foot_taps`, `update_foot_scuffs` on the second Contacts, each from its
+  record field (a game that sends none plays none, as before). `update_hands` read the LOCAL Contacts object (a hard-coded
+  obj(1, 1, 0)): now the instance's own. `reset()` clears the body ring, the hands and the deck tag for the next skater.
+- Class_rolling: a second `AemsRollingAudio` on the second SkateBoard (`BoardRollingAudio::remote_class_rolling_updates` /
+  `remote_class_rolling_layers`, obj(1, 0, 1)): the trucks on surfaces 7, 8, 10..13 and the held layers 0 / 3 / 5.
+- Class_Seams: a second `AemsSeamsAudio` on the second Cracks (obj(1, 4, 1)): each wheel's surface (held off the ground), seam
+  pattern and world position from the record.
+
+**After**, the same run: foot catches 39 / 39, foot scrapes 102 (rider 111), hand grabs 8 / 8, deck knocks 7 / 7, body impacts 9
+(rider 11), seams playing. The watcher is 0.5 dB quieter (median; mean -0.3), from -4.3 to +3.3 dB a second (sd 2.1), 31 of 35
+seconds within 3 dB; per band (20-150, 150-600, 600-2500, 2500-8000, 8000+ Hz) +0.3 / -1.8 / -1.1 / -0.7 / -0.8 dB (before
++0.8 / -2.8 / -4.9 / -4.2 / -5.6).
+
+**Left** (not done): not spectating, another skater keeps TU3's distance mix (the MixMap's second state: its high-pass rises to
+1.1 kHz by 10 m and the rolling fades out near there; measured, not changed); only one other skater is heard at a time (TU3's
+second CSTATE_Player); the foot-drag loop (`foot_drag_audio`), the board rattle / squeaks / wheel skid classes, Treatments and
+the dark-landing flag stay the local skater's; against a real Skate 2 game (does it now play this port's catches and impacts)
+was not run; nobody has listened yet.
+
+## Flip sounds between players (2026-12-06, branch online-sync)
+
+User, after a session with another player on the first Online Sync build: "nope still very off, im not sending flip trick sounds
+either, and his flip trick sounds sound like almost compressed".
+
+**Found** (a rider doing kickflips, a watcher; both writing WAVs from a copy of the user's sound save; counts from the logs'
+`AEMS_FLIPS post` lines):
+1. **The watched skater's whoosh restarted on every bounce after a landing.** The remote Tricks took any air with a trick still on
+   the HUD record as a trick in the air: 7 starts for the rider's 4 kickflips.
+2. **Its spin was a guess.** The deck's spin was rebuilt from the record's deck axes between two samples (20 a second, small-angle):
+   at the start it read the clamp (1000) on the deck's X where the rider's own whoosh had 0.
+3. **Its level came from a private mixer.** The second Class_Flips ran on a private copy of the MixMap with the SFX slider applied by
+   hand: about 7 dB over the same flips in the rider's own game (a rider flipping in place, ten flip seconds: watcher median +6.7 dB,
+   up to +8.6).
+4. **A Skate 2 game got nothing to play a flip with.** Its tricks.rs takes the trick from `raw_scorable_id` (Skate 2's scorable
+   number) and the whoosh's strength from `deck_local_xyz_angular_speed`; this port sent -1 and zero.
+5. **Not watching, nobody's flips are played**: TU3 and the Skate 2 port run Tricks for the local player only (a watched skater is
+   the local one), so two players in a free skate never hear each other's flips.
+6. Every float of the record stood still for three ticks (they travel on sample ticks), then jumped.
+
+**Changed.**
+- The record: `deck_local_xyz_angular_speed` = the deck's spin about its own X (side), Y (up), Z (nose), the local whoosh's
+  `project_spin`; `raw_scorable_id` = the Skate 2 number of the trick under way while the audio's trick flag is on
+  (`online/skate2_scorables.hpp`: Skate 2's 269 scorable names in id order, from the Rust port's scorables.rs; Skate 3 names the
+  tricks both games have the same way). A Skate 3 trick Skate 2 lacks goes as -1, as before.
+- `Session::sample`: the record's floats are blended between the two samples around the moment on show, as the pose is; the tick's
+  integers and flags stay the frame's; the one-tick values (wheel landing strength, body and deck impacts, grind impact) stay the
+  held sample's. `SKATE3_ONLINE_STEPPED_AUDIO=1`: as before.
+- The heard skater's Tricks (main.cpp, the remote flips block):
+  - the spin is the sender's once it has sent one (the axes' estimate only for a game that sends none);
+  - the trick is the record's scorable by name (else the HUD record's key), on the record's trick flag, latched as the local one;
+  - one whoosh a trick: after it ends on the ground the next waits for the flag to drop, another trick, or 0.3 s on the ground;
+  - its levels come from the game's MixMap, the second state's Tricks (obj(1, 5, 1), `use_shared_mixer`), as that skater's other
+    objects. `SKATE3_REMOTE_PRIVATE_FLIPS=1`: the private mixer again;
+  - HOST: it plays for the heard skater whether or not this game watches it (`AemsTrickFrame::heard`; unwatched the class's local
+    flags and flange stay off). `SKATE3_REMOTE_RETAIL_FLIPS=1`: only while watched, as retail.
+
+**After** (the rider flipping in place, ten flips):
+- watching: 9 whooshes for the rider's 10 (the first came before the watcher heard the rider), none on a bounce; the spin word at the
+  start "0,0,1000" against the rider's "0,0,931"; the mixer's levels at the start 2375 / 1454 / 32754 against the rider's 2497 /
+  1454 / 32765; the flip seconds in the watcher's capture -0.4 dB (median) against the rider's own, from -3.2 to +0.1 (was +6.7,
+  up to +8.6);
+- not watching, standing beside the rider: 9 of the 10 flips play (none before), -1.2 dB (median), 19 of 20 seconds within 3 dB.
+
+**Both players need this build.** A game on an older build neither plays the new fields nor sends them: against it this build
+falls back to the axes' estimate and the HUD key, and that player hears no flip outside a watched turn.
+
+**Not run:** a real Skate 2 game (does it now play this port's flips; does this port read its scorable numbers by name: a Skate 2
+trick whose name Skate 3's tuning lacks plays no whoosh); a grind between two flips with the trick flag held; nobody has listened.
+
+## Hearing a Skate 2 player, dark catches, Skate 3-only tricks (2026-12-06, branch online-sync)
+
+User, after playing the flip build with a Skate 2 (Rust) client: "hearing/spectating someone still sounds like off ... like the
+sound is the being started from the wrong position or echoing weirdly", "skate 2 clients arent recieve dark catch flick out
+sounds from the skate 3 client", "our footplants sounds are wrong client side".
+
+**The real Skate 2 game as the other player** (scratchpad rust_duo.ps1, as rust_interop.ps1 of 2026-11-24: the Rust port's
+skate2-pc.exe on the local server, its window in the background, its sound to a file with `SKATE2_AUDIO_DUMP`, joined with
+`SKATE2_DIAGNOSTIC_ONLINE=join:8`, pushing and ollieing with `SKATE2_DIAGNOSTIC_PUSH_OLLIE`; this port hosts San Vanelona's free
+skate with `SKATE2_DATA`, its sound to a WAV).
+
+**Wind bursts (the "echoing").** A Skate 2 game's record gives its skater's `centre_of_mass_velocity` instants of 18 to 108 m/s,
+standing still included (the board at 0.03 m/s) and after every landing. Its own wind reads the board's speed
+(sense_of_speed.rs `physics.board_speed`); this port's wind and rattle (SenseOfSpeed), cloth, the impacts' speed graph and the
+board's acceleration follow the body's speed, as TU3's do. Watching the Skate 2 player: 33 wind starts in 75 s, at up to 342 km/h.
+HOST guard (main.cpp, where the heard skater's frame is made): its body speed may not rise faster than 36 m/s2 (a hard pop;
+a fall is 9.8) and drops at once. After: 12 wind starts (its ollies), the highest 17 km/h. `--online-trace` logs each held instant
+("body speed ... held to").
+
+**Checked and left** (not the cause): another skater's sounds sit on the side the skater is drawn on (a watcher standing beside a
+rider on its left: 68 to 72% of the energy in the left channel; a screenshot of the same frame); watching, the watcher's left /
+right balance follows the rider's own within about 1 dB a second; no doubled starts between the two captures. The mixer helpers
+hard-wired to the local player's objects (touchdown / landing / offboard mix outputs) are only reached by the old, non-engine
+renderer.
+
+**Dark catch.** The Skate 2 port has Skate 3's dark-catch sounds (contacts.rs: the inverted foot catch, the flick-out scrape
+`skate3_inverted_scrape`, `land_skate3_dark_catch`), keyed off `skate3_dark_catch` / `skate3_physics`. Neither is a field of the
+record, so no game can make a Skate 2 game play them for a remote skater: that needs a change in the Skate 2 port. One was
+written and tested on 2026-12-06 and then REMOVED the same day on the user's word ("get rid of the code you wrote for wispp
+repo we dont need that do we"): the branch, its worktree and its test build are gone, nothing was sent to Wispp. For the
+record, it was about 15 lines in `crates/skate2-core/src/online/audio_record.rs`: `flatten` set the bit below from its own
+Skate 3 physics, `unflatten` gave it back as `skate3_dark_catch` with `skate3_physics` on while set; beside this port
+dark-catching (Skate 3 linked in that game) it took a 0.3.6 game from 0 inverted foot catches / 0 flick-out scrapes to 30 / 15
+for 15 dark catches. So a Skate 2 game plays no dark cue for another player, this port's or a Skate 2 one (it does not between
+two Skate 2 games either). This port does play them for a Skate 2 player (below: the dark board from its tricks). My runs
+before that test (rust1 .. rust4) had no Skate 3 data linked in the Skate 2 game, so they could not show this either way.
+What this port did not send and now does:
+- `raw_scorable_id` of a trick Skate 2 lacks: 269 + TU3's EScorableID, the Skate 2 port's own numbering of Skate 3 tricks
+  (skate3_catalog.rs `host_id`). Every dark catch (`*_darkcatch`), flick-out (`darktolight*`, `darkslideout_*`) and darkslide went
+  out as -1, "no trick": no pop and, watched, no flip on a Skate 2 game. It plays them from linked Skate 3 data.
+- `jump_fraction`: the pop's strength as the local take-off normalizes the launch speed (1 above 2.65 m/s, else x 0.3774), kept
+  from the last launch. It was 0, the lowest pop, always.
+- `time_in_known_air` (the board's air time), `off_board_jump_landing` (the shoe's landing bucket), `foot_left / right_vel`.
+- This port's own flag: the board dark side up (`SkaterAudioRecord::ce_board_dark`, the graph's IsDark), in the top bit of the
+  last flag word, which Skate 2's 43 flags leave free and its unflatten never reads. The heard skater's Contacts takes it
+  (`set_dark`), with the record's trick name and launch strength for its pop (a boneless / no comply pops at level 0, as locally).
+- The heard skater's trick name: Skate 2's number by its list, a number from 269 on by TU3's scorable table.
+
+**RUN.**
+- This port to this port, the rider dark-catching and flicking out eight times beside the watcher (input: a flip with R1 held, a
+  second flick): the watcher's log has the rider's own counts: dark on / off 8 / 8, inverted foot catches 16, flick-out scrapes 8,
+  flips 24, take-offs 8 (before: none of the dark ones). The record's trick during the flick-out: 592 (darktolightheelflip).
+- The real Skate 2 game beside this port doing 22 dark catches: it stays in the game, nothing refused or logged as an error (the
+  extra bit and the numbers past 268 are accepted). Whether it PLAYED anything for them was not judged (its own skater's sound is
+  in the same dump).
+- Tests: `online_net` (the dark flag: no value added, the last flag word's top bit, a round trip, absent = false).
+
+**Footplants (corrected 2026-12-06, TU3 read: research/SOUND_PROGRESS.md "footplant sounds").** A boneless / no comply
+(LT + A, state 103 -> 602 -> air) posts a level 0 pop and its landing, no foot step and no jump cloth: that IS TU3's rule (the
+plant publications are the aerial FootPlant manager's, 600..602 are not off board), so nothing was changed there. The aerial
+footplant (601) was wrong in this port and is fixed: its step played as the largest landing, and the jump cloth of the plant's
+end (sk8_foley 67 / 69 / 71, then 68 / 70 / 72 at the apex) was missing, as was the hippy jump's. The heard skater gets the same
+from its record, and the record now carries `hippy_jump_strength`.
+
+## A Skate 2 player's skater against this port's, as a Skate 2 game plays them (2026-12-06, measured)
+
+User: "skate 2 - skate 2 has the dark catch sound works so clearly our client is missing something". Right, and what I had said
+("the same gap applies between two Skate 2 players") came from reading code, not from a run. Measured with two REAL Skate 2 games
+(0.3.6) on the local server (notes folder `ce-online-sync-tools/rust_pair.ps1`: the rider on `SKATE2_DIAGNOSTIC_PHYSICS=Skate3:Easy`
+with `SKATE2_DIAGNOSTIC_RIGHT_STICK` / `SKATE2_DIAGNOSTIC_HOLD` playing this port's test input, a heelflip dark catch and its flick
+out every 300 frames; the listener's `SKATE2_TRACE_AUDIO=1` lists every splice and AEMS start; `evlist.py` counts them; area
+`freeskate_waterfront`, where the two stay in earshot) against this port's rider beside the same listener.
+
+What a 0.3.6 game plays for another player's dark catch (splice banks: 12 ollies, 5 collisions, 10 soft landings, 16 foot
+catch, 17 foot scrapes, 28 / 29 Skate 3's):
+
+| per trick | Skate 2 rider (11 tricks) | this port's rider before (15) | after (9) |
+|---|---|---|---|
+| pop (12) | 11 | 15 | 9 |
+| board hit at the pop (5, index 681) | 11 | 0 | 0 |
+| wheel landing (10) | 10 | 7 | 9 |
+| foot scrapes (17) | 43 | 58 | 32 |
+| foot catch (16), Skate 3 dark cues (28 / 29) | 0 | 0 | 0 |
+
+- No foot catch and no dark-catch cue plays Skate 2 to Skate 2 either. The feet's deck-box flags, their times off the deck
+  (0.067 / 0.2 / 0.133 / 0.167 s) and speeds are the SAME numbers from both riders; Skate 2's catch needs more than 0.29 s
+  off the deck (its `FOOTCATCH` 6BFB6A3F22AAF797), so all four catches of a dark catch are refused. The dark cues would need the change
+  in the Skate 2 port (above).
+- FOUND, FIXED: the wheels' landing. `PhysOutConditioner_Audio::UpdateWheelLanding` (skate2-core
+  physical_player_conditioner_audio_update.rs, Skate 2 0x827C6848's child) publishes `wheel_landed` as a LATCH (set when a wheel
+  that was off the ground for more than kMinAirFrames 5 touches, cleared once it has been off that long again) and
+  `wheel_impact_strength` as the wheel's speed into its contact normal (its velocity of the tick before) over aud_contacts
+  3D399FE04952B425 (9 in TU3's db.big), capped at 1 and kept. This port sent a one-tick pulse and the deck's speed in m/s:
+  CheckForWheelHits counts the wheels landed and not played, so pulses never added up, and the strength (a float, every third
+  tick) was usually the sample's 0. Ported into the sender.
+- FIXED: `is_skateboard_airborne` is TU3's Air 438 (Update5_ProcessOutput 82DB7604..766C): state 200..299 and no wheel in
+  contact. It was "no wheel and not grinding", true in a bail and a foot plant.
+- FIXED: the body impacts are the most of the last FOUR frames (UpdateAveragedCollisionInfo); it was three.
+- OPEN, the board hit at the pop. The record's `averaged_deck_contact_force` is right (the four-frame maximum of the deck's
+  acceleration along its contact normal x 0.00125, as the conditioner makes it), but this port's physics reports no deck
+  contact at a standing pop: `SKATE3_DECK_TRACE=1` (the deck part's contact per tick) shows none in 16 standing ollies and 9
+  standing heelflips, with the user's board and with the default skater, at a take-off tilt of 0.62 .. 0.69; a rolling ollie at
+  the same tilt (0.691) has it for one tick (and plays locally). Wispp's Skate 3 physics has it at every standing heelflip. So
+  the solved rows of the hard-hooked board at the pop differ (BoardGround 82C07D20's input): this port's own game misses that
+  board hit too. Not looked into further.
+- This port to this port after the change (rider flipping in place): the watcher has 7 of 8 take-offs, 8 of 9 landings, 17 of 19
+  foot catches.
+
+## A Skate 2 player's dark catch heard on this port: the dark board from its tricks (2026-12-06)
+
+User, after the merge: "your missing a high pitched, sound that plays right at the end of a darkcatch", and asked which player:
+"Only other player". That is the foot scraping the board back over at the flick-out (sk8_foley 97 through effect
+0D73DB849EC8E2B2, whose EQ lifts 1650 Hz). The local skater had it and so had another player on this port (the record's dark
+bit); a Skate 2 game (0.3.6) sends no dark flag, so its dark catches played none of the dark cues here.
+
+HOST (main.cpp, the heard skater's Contacts): while the sender has never set the bit, the board's dark side is worked out from
+the record's tricks (Skate 3's go as 269 + TU3's id, names from the scorable table): a `*_darkcatch` or a darkslide puts it
+dark side up, a `darktolight*` / `darkslideout_*` is the flick out, and a bail, stepping off or half a second on the wheels
+ends it too. A sender that has set the bit (this port; a Skate 2 game with the dark-catch change) is taken at its word.
+
+RUN (the real Skate 2 game on Skate 3 physics dark-catching and flicking out beside this port, local server; notes folder
+`rust_duo.ps1` with `SKATE2_DIAGNOSTIC_PHYSICS=Skate3:Easy`, `SKATE2_DIAGNOSTIC_RIGHT_STICK`, `SKATE2_DIAGNOSTIC_HOLD` in
+`-RustEnv`): before, dark on 0, inverted foot catches 0, flick-out scrapes 0 (11 take-offs, 47 plain catches); after, dark
+on / off 11 / 11, inverted catches 22, flick-out scrapes 11 for the 11 dark catches it was there for.
+
+Also since the merge:
+- RECOVERED: the darkcatch landing plays while the board is dark OR was within the last five updates (the audio PlayerPhysics
+  fill sub_824B0DA8: +0x301 dark, +0x304 a count, +0x308 the kept flag; LandGround 824BAC14..2C tests +0x301 then +0x308). This
+  port tested "dark now" only. `CollisionAudioOutput::set_dark` keeps it. Not reached by a scripted run (the flick-out has to
+  end within five ticks of the landing); a landing on the dark board plays cue 861 as before.
+- Class_Treatment's w9, the jump height, is KnownAir's Air +200 (the state's max y 188 - start y 184; skate-core
+  air/known/output.rs); it went as 0 (HOST, "not published"). A rolling ollie's capture shows no measurable change before the
+  landing: not confirmed audible.
+- What Wispp's game plays LOCALLY through a dark catch (its own `SKATE2_TRACE_AUDIO`): scrapes, cloth_trick, the board hit
+  (collisions 683 + 763), pop + L4, Class_Flips per trick part, inverted catches 1163 / 1159, Treatments.abk samples 17 / 16
+  (Skate 2's pre-land whoosh), the flick-out scrape 97, catches 1115 / 1112, the wheel hit, L4 land.
+
+## Revert maps stay Community Edition only (2026-12-06, branch online-revert-maps)
+
+User: Wispp's Skate 2 port keeps Library Exit and the spots like it as manual maps; "force it to be revert map and mark it as a
+different map code or whatever so the skate 2 client cant see and so only skate 3 to skate 3 can see it". A "revert map" is the
+competition players' word for a spot whose trick banks at its landing even if you roll into a manual: the challenge's manuals
+rule off (research/SCORING_1TO1.md "manuals_are_connectors"; Library Exit and the base game's other plain Spot Battles).
+
+- Before: with the Skate 2 data (online_skate2 "all", the default) every Spot Battle the Skate 2 port also offers was replaced by
+  the shared game (the retail key, Skate 2's script). The script starts the round with manuals connecting and never turns them
+  off, so online Library Exit was a manual map here too (found by the demo-playback branch: its demo's `score_rules 1 0`).
+- Now: a Spot Battle whose Skate 3 record turns manuals off is not shared. It stays this port's own game: the "skate3-native/<name>"
+  key (`challenge_wire_key`), which the Skate 2 port does not know and does not list, so only Community Edition players meet in it;
+  the round runs TU3's graph with the record's rule (online_challenge.hpp begin: `manuals_connect_ = manuals_rule_`). The game log
+  names them: "ONLINE revert maps kept Community Edition only ...". Session Spots, the DLC spots, S.K.A.T.E. and Hall of Meat set no
+  rule and stay shared.
+- The turn's "blackscreen drop" (TU3's spot_battle: a 2.0 s timer after the turn's time, then a 0.5 s fade, end_turn) comes with
+  TU3's graph: a revert map has it online as in Party Play (end_turn ~2 s before the next countdown). The shared games on Skate 2's
+  script go from end_turn to the next countdown in one tick (as before; changing that alone would part from the Skate 2 players).
+- Hall of Meat's bail visuals in an online round on TU3's graph: on only in a Hall of Meat (types 31 / 33), as Party Play starts
+  them. They were on for every TU3 game, so a revert map's Spot Battle (and a custom map's boxes, Skate 1's battles) showed a Hall
+  of Meat score on each bail (seen in the first revert-map run's render).
+
+## The join freeze: a swapped skater replaces the model's part alone (2026-12-06, branch online-sync)
+
+User: "when joining a game or someone else join while your playing the game essentially freezes for a sec".
+
+**Cause (MEASURED).** A player's skater is built on a worker; handing it to the viewer (`DebugViewer::replace_extra_actors` ->
+`rebuild_live_upload`) rebuilt and uploaded the WHOLE scene on the game thread. University, one swap, two runs: 531 / 547 ms
+(model merge 20, `build_visual_map` 107, cull islands 79, texture list 9, `upload_visual_map` 312 with 4224 of 4292 textures
+from the texture cache, world texture restream 4). Joining a game is the same swap for the players already there. Nothing else
+stalls at a join: the watcher's `--frame-timing` shows that one frame only.
+
+**Fix (HOST; all of it this port's own renderer design).** Every draw of the skater model (the board, the character, the extra
+actors: the living world's 57 instances / 29 bundles in University, the 7 puppets among them) takes its index range by
+first / count, so the new model does not have to sit inside the map's lists.
+- `render::build_visual_model(VisualModelBase, model)` (renderer/visual_map): the model's part alone, as `build_visual_map`
+  appends it (the shared `append_skater`), its lists placed at a given position: `VisualModelUpdate`. `rendering_tests`
+  `test_visual_model_update` holds it to the whole build's model part (ranges, triangles in order, cull runs, instance runs).
+- `VulkanRenderer::upload_visual_map` keeps room when `VisualMapData::reserve_model_*` ask for it (indices after the uploaded
+  lists, vertices and materials after the model's); `update_visual_model` then, after one wait for the GPU: writes the new
+  lists into that room (the old model's indices stay, undrawn) and the materials over the old ones, sets the model's ranges /
+  cull runs / instance runs / player shadow runs, and puts the textures into the slots after the map's. Nothing of the map
+  (4292 textures, 2.7 M vertices, clusters, shadow blocks) is touched. It refuses (the whole upload again, as before) when the
+  model does not fit the room or the texture slots.
+- Textures by serial (`VisualMapData::model_texture_serials`): a texture whose serial the uploaded model holds keeps its image,
+  whatever its slot is now; only new ones are uploaded. A bundle's textures never change: (bundle number, index), checked at
+  load against the uploaded list by name and size. The board's and the character's are named by their PIXELS (a hash of name,
+  size, bytes: all of them up to 64 KB, 4096 samples above; plus a generation `replace_character` moves on), because their
+  list is not the same from the load to a rebuild: `assets::attach_material_maps` appends, the load attaches once, a rebuild
+  attaches again after the kept board's maps, and a bank's words are texture ids. (FOUND the hard way: naming them by
+  position kept wrong images in the player's slots; a bank read as texture ids indexed outside the texture array and the GPU
+  was lost four frames later, `vkWaitForFences` -4.)
+- The model's still (unposed) vertices are not uploaded at the swap: the game draws the model from the posed stream
+  (`FrameParams::board_vertices`). `flush_live_vertices` writes them when a frame draws the model without the stream.
+- `DebugViewer`: `keep_live_room` (only `options.live_actor_looks`, i.e. online play), `live_upload_base`, the fast path in
+  `rebuild_live_upload` (bundle textures stay in their bundles, passed by pointer); it is used only while the upload's counts
+  are the kept map's. `SKATE3_LIVE_UPLOAD=full`: the old whole upload (A/B).
+- Also on the CPU side: `append_skater` picks each triangle's list from a per-material table (it compared material names per
+  triangle), `attach_actor_instances` makes runs without sorting 620 000 positions, the actors loop reserves.
+- FOUND and fixed: `DebugViewer::replace_extra_actors` did not wait for the render thread's draw in flight
+  (`replace_character` does): the swap changed what that draw reads. It joins it now.
+
+**RUN** (two hidden games on the local skate2-server, University, the joiner as a pro: notes folder `duo.ps1 -RiderArgs
+--character private/npcs/pros_f/chris_cole.s3skater -WatcherArgs --frame-timing`; `joinseq.ps1` for two joins in a row):
+- Before, the old route in the same build (`SKATE3_LIVE_UPLOAD=full`): swaps 463 / 450 ms, the frames they ran in 477 / 464 ms.
+- After, the watcher (144 fps): two joins in a row (Chris Cole, then Danny Way after the first left) 35 / 42 ms, frames 46 /
+  53 ms. First swap by step: actors 6.1, serials 1.4, lists 12.4, instances 1.8, update 12.7 (textures 9.4, copies 1.4);
+  79 textures uploaded (the new skater's 64 and the 15 bank strips a rebuild re-attaches), 1126 kept; the second uploads the
+  new skater's 52 only, 1141 kept. The joiners (60 fps): 35 / 34 ms, frames 54 / 53 ms.
+- Every game ran to its end (`SHUTDOWN clean`, validation_messages 0). The watcher's screenshots: Chris Cole, then Danny Way in
+  the same slot, each with his board and shadow, the local skater unchanged, the same picture as the old route's.
+- ctest 244/244.
+- Kept textures changing slots is exercised by every first swap: the rebuild's list has the 15 re-attached bank strips at 18..32,
+  so the 1108 kept textures after them (the character's, every bundle's) sit 15 slots further than the load put them.
+- The watcher with every built-in mod on (`joinseq.ps1 -Mods on`; the other runs pass `--mods off`): 38 / 44 ms, frames 48 /
+  55 ms, clean, the same picture.
+- NOT RUN: three games at once (a bundle leaving the middle of the list while another player's follows it; the rule of two
+  hidden games at a time), a created skater with a playing Edit Skater video graphic, the real server, a judged frame on the
+  user's own PC and settings.
+
+Left (not done): the swap still rebuilds the whole model on the game thread (University: the actors' 375 000 vertices and
+1.9 M indices, ~20 ms of the above); a first swap after a load uploads the player's own textures once more (the load's are the
+game's stored originals, the kept sources are RGBA: different bytes). A worker could prepare both.
+
+## Protocol 19: the Skate 2 Rust port's 0.3.7 (2026-12-06, branch protocol-19)
+
+The 0.3.7 release raised `PROTOCOL_VERSION` 17 -> 19 (skate2-net transport.rs); a 17 client is refused (`refuse::VERSION`) before
+the build secret matters. Wire changes taken: a lobby listing's game carries its members' nicknames (`LobbyInfo::names`, a varint
+count of at most `players`, then each nickname), server message 32 `LobbyCode` (u32, six digits, to the host), client messages 26
+`EnterChallenge` and 27 `JoinByCode` (u32), PlayNowResult codes 5..7 for Join By Code and the custom items kick (leave 12).
+Behaviour of a 0.3.7 server this game did not take part in at first: a 1-Up in play takes joiners from a participant's carry (taken
+since 2026-12-07: "Joining a 1-Up in play" below), and the host may end any challenge (ChallengeEnded then GameReset(LobbySkate)).
+RUN: two hidden clients on a local 0.3.7 server built from the tag with the release key: signed in, the items extension granted,
+the host told its lobby code, the second client's listing decoded and joined (HANDOFF.md).
+
 ## Custom items between players (2026-12-05, branch item-streaming)
 
 User (2026-12-04): "can we modify the server so that it allows the custom cosmetics to load between clients including streaming
@@ -1544,6 +1933,161 @@ this game plays as before.
   read back exactly; `custom_items_client`: the connect without / with the ask, no grant from an older server, item messages only
   when granted, an upload in order and paced); the Rust port's `cargo test -p skate2-net` (155: the extension, every limit, a
   plain connection never sent an item message, a bad upload refused and its owner ignored, the cache).
+
+## The 1-Up's turn player and its fresh facts: the Rust port's 0.3.5 rules (2026-12-07, branch online-sync)
+
+User: "when playing online, other peoples games lagging make its so you just cant start your round, it will freeze and then
+either lose you time or just not start. seems to only be 1 up round selection only but not sure".
+
+**Cause (read from both ports, then MEASURED).** A round's ticks wait for the facts of every player who paces it ("Pacing"
+above). A turn-based round names its turn player with `AI.RepositionAI`'s setCamera; Skate 3's own `1up` graph never passes
+it (FOUND 2026-11-15, above), so this port's 1-Up had no turn player and **every player paced every tick of the whole 1-Up**.
+One player's game lagging held every other game's round. And what the turn player's own game sent while the round waited was
+sent standing pinned (the round, not the game, unpins the skater), so when the round came back it ran those ticks off, four a
+tick, against the countdown or the run timer: the turn started late, short, or was over before the skater was let go.
+That was the Skate 2 Rust port's own behaviour up to 0.3.4, which this port's round was written against. Its 0.3.5
+(`git diff v0.3.4 v0.3.5 -- crates/skate2-core/src/session/online/online_challenge.rs crates/skate2-core/src/challenge/`)
+changed it for a game that runs Skate 3's own graph (`skate3_natives::own_graph`: the 1-Up, the one game both ports run on
+that graph), and this port never took the change; against a Rust port player (the public server is 0.3.7) the two games then
+paced different players with different runs of facts, which no round survives.
+
+**The rules, as there (HOST in the sense that the Rust port made them; ported exactly, since every game of a round must agree):**
+- `HUD2.LeaderboardSetTurn(group, player, isTurn = true, exclusive = true)` names the turn player
+  (leaderboard_hud.rs `leaderboard_set_turn`: `turn_player = player`, `turn_restart = true`).
+- `HUD2.StartCountdown` and `HUD2.StartTimer` set `turn_restart` (`restart_skate3_turn`; before the group is looked up).
+- After the tick, `Round::set_contributors(next, restart)`: the turn player, where it paces the next tick, begins a NEW RUN of
+  facts (its stint + 1) even though it paced already. On its own game `produced = processed`, what it sent ahead is dropped and
+  what those facts announced is announced again; on the other games the old run's ticks no longer count.
+- Every `AI.RepositionAI` marks its player teleporting and moves it (natives.rs `ai_reposition`, teleport.rs: no "already
+  there"). This port's TU3 path skips a player teleported again to the same locator in the same state entry (Party Play's
+  INFERRED rule); while every player paced that made no difference to a 1-Up, now a 1-Up takes every call.
+- Since 0.3.5 too (script_fixes.rs `h_fix_82798540E62D81B7`): the 1-Up's `end_run` timerexpired, on `ShowLettersTimerID`, leaves
+  out the "Failed to 1-Up. You're out for this round!" / "... is out for the Round." central message and makes the three
+  seconds under it one second. The wait is in the round's ticks, so a game without it was 120 ticks behind a Rust game after
+  each such run.
+- The run timer on the HUD is shown where this game's own play stands (timers.rs `display_time`: the challenge's time less
+  `produced - processed`); the 3-2-1 shows the challenge's own time.
+
+**Here.**
+- `missions/`: `ChallengeGame::hud_turn_named(int)` / `hud_clock_started()` (defaults do nothing), called by the three HUD2
+  natives (challenge_natives.cpp); `sm::one_up_online_graph` (was `one_up_round_lock_graph`) wraps `end_run`'s timerexpired
+  (`h_run_D6052B5C5FF8304A` = the Rust source, this runtime's key) and `setup_round` (the Round Lock: `Online.RoundLock()` 0
+  leaves it as shipped), for every online 1-Up.
+- `online_challenge::Host` (`own_turn_rules()`: TU3's graph and type 32 only; a Skate 2 graph's round is as that port has it,
+  this port's own other TU3 graphs are unchanged): the hooks set `turn_` / `turn_restart_`; `set_contributors` starts the new
+  run ("tick N: player P's facts start afresh, K sent ahead"); `display_lead()` for the timer HUD (main.cpp; turn-based rounds);
+  the "local skater pinned" line says how far the game's facts ran ahead of the round while it was unpinned.
+- `online_play.hpp` GameChange: the Round Lock is dropped only when the challenge changes (the server's RequestChange and the
+  Rust port's `online_game_change`); it was dropped at every GameChange.
+- Diagnostics (HOST): `SKATE3_ONLINE_1UP_OLD_PACING=1` (every game of the round) = the 1-Up as before; `SKATE3_TEST_LAG=
+  <frame ms>[:<every seconds>:<hitch ms>]` makes a game lag; `skate3_challenge_lab <db.big> <1-Up> --party 3 --one-up-online`
+  (ctest `online_one_up_turn`): both handlers are in the graph, a turn is named and a clock started before every run, the online
+  graph ends two seconds sooner per failed run that leaves two players in the round, locked to round 2 every run starts there.
+- **Every CE player needs this build to play a 1-Up together**: an older build paces every player and waits for facts the new
+  one no longer sends.
+
+**RUN (2026-12-07; two hidden games, 60 fps, `--online-speed`, on a local 0.3.7 `skate2-server`, `1up_univ_02`; notes folder
+`ce-online-sync-tools/oneup.ps1`, report `oneup_report.py`).** A run is 1200 round ticks = 1171 frames at 61.5 Hz.
+- No lag: every player paces up to tick 183 (the intro's teleports), then one player at a time ("pacing players 2 from tick 183
+  (turn player 2)" ... "1 from tick 1884 (turn player 1)"), both for the three ticks of a turn's teleports. "player N's facts
+  start afresh, 0 sent ahead" at each countdown and each run. Each game's own runs: unpinned 1171 / 1172 frames. The two games'
+  74 state lines are the same tick for tick; both `SHUTDOWN clean`.
+- Player B's game hitching 1.5 s every 4 s (`SKATE3_TEST_LAG=0:4:1500`), the old pacing on both (`SKATE3_ONLINE_1UP_OLD_PACING=1`):
+  player A's facts ran **up to 104 ticks (1.7 s) ahead of the round** in each of its runs (the timer it saw was that far behind
+  its own time), its runs were unpinned 1225 / 1201 frames with the round stopping and catching up under it; B's own runs were
+  844 / 822 frames.
+- The same lag, the new pacing: A's runs **1172 / 1171 frames, nothing ahead of the round**, "0 sent ahead" at its starts; B's own
+  runs 1103 / 1117 frames (its own hitches still cost it its own time, and it dropped 11 ticks it had sent ahead at its first
+  turn). Same state lines on both games, both `SHUTDOWN clean`.
+- A Spot Battle with the same lag (`ots_univ_01_ol`, TU3's graph here; its rules are unchanged): the turn player already paced
+  alone there, and A's runs had nothing ahead of the round (13 ticks once, before the first sync point); same state lines on
+  both games, both `SHUTDOWN clean`.
+- The host's Round Lock in a real round (first run of it: `SKATE3_ONLINE_TEST_OPTION=2:2` on the host): the server "host set
+  the round lock to 2", both games "The host has locked every round to round 2." and "the 1-Up's rounds are locked to round 2",
+  every run starts at `_1up_univ_02_startlocator_round_2` with the other player at `_waitlocator_rnd2`; 59 state lines the same
+  on both games. NOT reproduced: the user's "round select seems to be broken if you have come from a different session" (both
+  games here were fresh ones; a session change cannot be scripted in a hidden run yet).
+- ctest -E world_query_candidate 246/246 (two new: `online_one_up_turn`, `party_play_tweaks`).
+- NOT RUN: a Rust port game as the other player (the rules are its own sources' and its unit test
+  `a_turn_that_begins_starts_its_players_facts_afresh` describes the same stints; no tick-for-tick run against it since
+  2026-11-15), three or more players in a real round (the lab's `--one-up-online` plays three, headless), a failed run's
+  shorter wait in a real round (the test pads score nothing), the public server.
+
+**Also from 0.3.7:** a 1-Up joined in play is the next section. Still missing: a host may end any Spot Battle (`host_endable`),
+here only one under Infinite Rounds.
+
+## Joining a 1-Up in play: the Rust port's 0.3.7 (2026-12-07, branch online-sync)
+
+User: "round select seems to be broken if you have come from a different session too", then, to the offer to port this: "Yes,
+port it". (Whether this is what he saw is NOT confirmed: his run log of that session was gone and he did not say more. It was
+the one part of a 0.3.7 1-Up this game did not take part in.)
+
+**What 0.3.7 does** (its docs/evidence/one-up-joining-2026-12-06.md; server.rs `announce_joiners` / `restart_with`; the game's
+runtime.rs `one_up_join`, script_fixes.rs `ONE_UP_JOIN_SOURCE`, online_challenge.rs `encode_one_up_carry` /
+`decode_one_up_carry`). A member who joins a game while its 1-Up plays no longer waits for the 1-Up's end:
+1. The server tells the 1-Up's players (`ChallengeJoining`, as for a Spot Battle; `Game::takes_joiners`).
+2. Each player's game holds the 1-Up where the next run is set up (`setup_run`'s stateenter sets none up) and the first to get
+   there sends the 1-Up's state (`ClientMessage::Carry`). A 1-Up that is over or between rounds (`ChallengeOver`, `RoundOver`)
+   or a team 1-Up gives none and goes on.
+3. The server loads the challenge again for the players and the joiners: `ChallengeCarry(data)`, then `GameReset(LoadChallenge)`.
+4. Every game reads the state by user id for the new table, and the 1-Up it loads skips its intro (`nis_overview` goes to
+   `setup_challenge`) and ends its first `setup_round` with the state in place (`pc_one_up_restore`): each carried player's
+   letters, elimination, best score and attempt; a joiner on the most letters of the players still in, not eliminated; the
+   round's start and wait; the players still in the 1-Up; the round's order from the next run's player on, a joiner just before
+   the round's leader (it runs in this round, against the leader's score; with no leader yet, last); the leader and the score
+   to beat. Where the leader left, or fewer than two of the round's players are left, the round starts again.
+- The carry (`ONE_UP_CARRY_VERSION` 2; its first byte tells it from a Spot Battle's 1): u8 2, varint start, varint wait, u8
+  restarted, u8 n + n x (u64 user id, u8 letters, u8 eliminated, zigzag best, u8 attempted), u8 n + n x u64 (the players still
+  in), u8 n + n x u64 (the round from the next run), u8 has_leader [u64 user id, zigzag score].
+
+**Before this port** this game took part in none of it for a 1-Up: it sent no state (among CE players the joiner waited for
+the 1-Up's end), and when a Rust port player's game sent one it read it as a Spot Battle's, dropped it and started the 1-Up
+at round 1 with nobody's letters, while that player's game went on from the carried round: two different 1-Ups under one
+round.
+
+**Here (ported exactly; every game of the round must agree).**
+- `online/` `OneUpCarry`, `encode_one_up_carry`, `decode_one_up_carry` (protocol.hpp / .cpp); ctest `online_net` has the Rust
+  port's three tests of them (the same table, a joiner before the leader / with no leader / the leader gone, bytes that are no
+  such state) and the bytes of one carry.
+- `missions/src/skate2_challenge.cpp` `kOneUpJoinSource`: `ONE_UP_JOIN_SOURCE` verbatim (`pc_one_up_setup_round`,
+  `pc_one_up_restore`), `pc_one_up_capture` (= runtime.rs `capture_one_up`), `pc_one_up_table` (= `one_up_table`) and the three
+  wrappers `h_join_<setup_run CDDBC4FEB37B7AB5 / nis_overview 05E32F9BB8DEF2DD / setup_round 3A771A0DE883277C>`;
+  `sm::one_up_online_graph` adds them after the Round Lock's (setup_round's handler is then the join's wrapper, which runs the
+  lock's inside). Natives the game provides: `Online.OneUpHold` (1 held, 2 a player waits, 0 go on), `Online.OneUpCarry(table)`
+  (true when it was a state and is taken), `Online.HasCarry`, `Online.TakeCarry`.
+- `tools/deck_viewer/online_one_up_carry.hpp`: the capture's table to an `OneUpCarry` (a row for every player of the round,
+  every listed player one of them) and a decoded one to the table `pc_one_up_table` reads.
+- `online_challenge::Host`: `one_up_join_` (a 1-Up on TU3's graph that has the three handlers); `joining()` arms it as it does a
+  Spot Battle's; `one_up_carry` (the 1-Up holds, "the 1-Up holds at start N for a player joining it (B bytes)", the state goes
+  out through `take_carry`); `begin` reads a carried state with `decode_one_up_carry` ("the 1-Up goes on from start N, A players
+  in it, R in the round, J joined"). The session's `ChallengeJoining` / `ChallengeCarry` / `Carry` path was already the Spot
+  Battle's and needed nothing.
+
+**RUN.**
+- Headless (`skate3_challenge_lab <db.big> 1up_univ_01 --one-up-join`, ctest `online_one_up_join`): three players (users 10,
+  20, 30); the fifth run's `setup_run` hands over a state with three rows (letters 0 1 1, start 2, the round from the next run
+  1 2 0, leader 0 on 5000) and the 1-Up then stays in `setup_run` (600 updates, no state change); 103 bytes; for the table
+  10, 20, 30, 40: joined 3, the round 1 2 3 0. The 1-Up loaded again with it: `... nis_overview -> setup_challenge ->
+  setup_round -> setup_run`, letters 0 1 1 1, the players in it 1 2 3 4, the round 2 3 4 1, start 2, leader 1 on 5000; it
+  plays to its end, 2 of its 7 runs the joiner's. `ONE_UP_JOIN OK`.
+- A real round (notes folder `ce-online-sync-tools/onejoin.ps1`: two hidden games on a local 0.3.7 `skate2-server` in
+  `1up_univ_02`, and `skate3_online_probe --join 1 --frames --load` as the member who joins: never three games at once, the
+  user's limit is two). The server: "a player waits to join challenge 1113137609", "challenge 1113137610 loading, the challenge
+  before it with 1 more, 3 in all", "started". Both games: "TurnC has joined pre-game lobby.", "a player waits to join the
+  challenge in play"; game A at its third run's `setup_run`: "tick 3445: the 1-Up holds at start 1 for a player joining it (64
+  bytes)", "sent the challenge's state"; both: "the next challenge starts from a carried state (64 bytes)", "the 1-Up goes on
+  from start 1, 3 players in it, 3 in the round, 1 joined", "started ... with 3 players". The probe sends no facts, so the new
+  1-Up waited at tick 0 until the probe left ("player 3 disconnected at tick 0"; a real joiner's game paces), then went on
+  from the carried round with the two: `nis_overview -> setup_challenge -> setup_round -> setup_run`, the next run the player's
+  whose run was next before the hold. The two games' lines of the restarted 1-Up are the same tick for tick; both
+  `SHUTDOWN clean`, 0 validation messages.
+- ctest -E world_query_candidate 247/247.
+- NOT RUN: a third real game as the joiner (so the joiner's own side, a game that loads the 1-Up with the state and takes its
+  runs, ran only headless), a Rust port game as a player or as the joiner (its sources are the ones ported; no 0.3.7 build of
+  that game is on this PC), a join while a run is being skated by hand, the public server.
+- Seen in that run and left: while a round waits at a tick for a player who sends none (here 72 s), a game that paces goes
+  on sending its facts, and when the round runs again it works through them four a tick (4476 ticks here, about 18 s); the
+  Rust port does the same.
 
 ## Not done / open
 

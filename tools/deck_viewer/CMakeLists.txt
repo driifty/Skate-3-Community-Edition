@@ -16,7 +16,9 @@ endif()
 add_executable(skate3_deck_viewer main.cpp graph_skater.cpp air_trajectory.cpp grind_world.cpp grind_core.cpp grind_game.cpp
                grind_state.cpp living_world_data.cpp # living_world_data.cpp: ==== retail direct ==== the living world's district files from the world streams
                realistic_screen.cpp # ==== Realistic Mod ==== the mod's settings window (realistic_screen.hpp)
-               weather_sounds.cpp) # ==== weather ==== the thunder / rain recordings (weather_sounds.hpp)
+               weather_sounds.cpp # ==== weather ==== the thunder / rain recordings (weather_sounds.hpp)
+               plugin_host.cpp # ==== plugins ==== loading plugin mods (code from a .sce: plugin_host.hpp)
+               alloc_report.cpp) # ==== memory ==== SKATE3_ALLOC_REPORT_MB: the live big allocations by call stack
 if(MSVC)
   target_sources(skate3_deck_viewer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../long_paths/long_path_aware.manifest") # research/LONG_PATHS.md
 endif()
@@ -215,7 +217,7 @@ target_compile_definitions(skate3_discord_presence_tests PRIVATE UNICODE _UNICOD
 add_test(NAME discord_presence COMMAND skate3_discord_presence_tests)
 # ==== iso playtest ==== the pack on the end of skate 3.exe and its unpacking (playtest_layout.hpp); --where diagnoses a start.
 add_executable(skate3_playtest_layout_tests playtest_layout_tests.cpp)
-target_link_libraries(skate3_playtest_layout_tests PRIVATE skate3_assets)
+target_link_libraries(skate3_playtest_layout_tests PRIVATE skate3_assets skate3_xex)
 target_compile_definitions(skate3_playtest_layout_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 add_test(NAME playtest_layout COMMAND skate3_playtest_layout_tests)
 add_executable(skate3_grind_audio_probe grind_audio_probe.cpp)

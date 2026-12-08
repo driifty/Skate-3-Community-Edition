@@ -224,6 +224,7 @@ std::string AssetExportResult::summary() const {
     std::ostringstream s;
     s << model_name << " (" << slot << ", " << hex16(model) << ':' << hex16(variant) << "): " << vertices << " vertices, " << triangles
       << " triangles" << (textured ? ", textured" : ", no texture");
+    if (!pack_mesh.empty()) s << ", the pack's mesh " << pack_mesh.filename().string();
     for (const auto& f : files) s << " | " << f.string();
     return s.str();
 }
@@ -268,7 +269,16 @@ AssetExportResult export_cas_asset(const CasSources& sources, std::string_view r
     const auto path = cas_model_path(*model);
     const auto rx2 = sources.read(path);
     if (!rx2) throw std::runtime_error("the game data has no part file " + path + " for " + model->name);
-    const CasPartGeometry part = read_cas_part_geometry(*rx2, model->slot, false);
+    const CasPartGeometry retail = read_cas_part_geometry(*rx2, model->slot, false);
+    // a pack's shape (asset_export.hpp): a mesh wear style's .glb on the base model's frames, an item's own mesh on its base model,
+    // as CasLiveSkater::geometry builds them (no cloth: the bind pose)
+    std::optional<CasPartGeometry> pack;
+    if (const auto shape = custom_cosmetic_shape(result.model, result.variant)) {
+        const CasPartGeometry* bones[] = {&retail};
+        pack = build_custom_cosmetic_geometry(shape->mesh, shape->name, retail, bones, custom_cosmetic_model(result.model) != nullptr);
+        result.pack_mesh = shape->mesh;
+    }
+    const CasPartGeometry& part = pack ? *pack : retail;
     const auto& vertices = part.model.vertices;
     if (vertices.empty() || part.model.indices.size() < 3) throw std::runtime_error(model->name + " has no triangles");
     Mesh mesh;
@@ -308,6 +318,7 @@ AssetExportResult export_cas_asset(const CasSources& sources, std::string_view r
     if (const auto m = db.materials.find(result.variant); result.variant && m != db.materials.end())
         for (const auto& [channel, id] : m->second.textures) {
             if (channel != "diffuse") continue;
+            if (is_custom_cosmetic_texture(id)) { diffuse = load_custom_cosmetic_texture(id); break; } // a pack item's image
             if (const auto bytes = sources.read(cas_texture_path(id))) try {
                 diffuse = decode_cas_texture(*bytes, model->name + "_diffuse");
             } catch (const std::exception&) {}

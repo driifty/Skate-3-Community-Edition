@@ -20,7 +20,7 @@ endif()
 # Raise _online_release_default with each Rust port release: its servers turn older builds away. A build folder made before
 # a raise keeps its cached version, so a cached value nobody chose (the previous default) follows the new one; a version
 # given with -DSKATE3_ONLINE_RELEASE_VERSION stays.
-set(_online_release_default "0.3.6")
+set(_online_release_default "0.3.7")
 if(DEFINED CACHE{SKATE3_ONLINE_RELEASE_VERSION})
   if(DEFINED CACHE{SKATE3_ONLINE_RELEASE_DEFAULT_SEEN})
     set(_online_release_old "${SKATE3_ONLINE_RELEASE_DEFAULT_SEEN}")

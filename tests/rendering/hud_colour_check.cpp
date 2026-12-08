@@ -234,6 +234,138 @@ int main() {
         check(!switch_art.empty() && !fakie_art.empty() && switch_art != fakie_art, "riding switch shows SWITCH and riding fakie shows FAKIE, each its own art");
         check(stance_art({true, true, false, false}).empty() && stance_art({false, false, false, false}).empty(),
               "both flags (or none) show no stance word");
+
+        // ==== theme movies ==== (2026-12-06, the Party Play leaderboard with the glow on Red: "some ui elements missing from recolor,
+        // mostly the online shi"): the leaderboard's blue frame and panel (mHolder / mBacker bitmaps) take the glow swatch as a blue-only
+        // swap (no `always`: the yellow turn marker and the rows' team tint keep theirs); its text keeps the text swatch's rule.
+        if (auto* board = host->hud_leaderboard_screen()) {
+            assets::HudLeaderboardScreen::Data data;
+            data.count = 1; data.title = "#Fun Track"; data.variant = "Session Spot";
+            assets::HudLeaderboardScreen::Row me; me.name = "#S4M"; me.rank = 1; me.highlight = true; me.turn = true;
+            data.rows = {me};
+            board->set(data); board->show(true);
+            for (int i = 0; i < 120; ++i) board->update(1. / 60.);
+            std::set<std::uint32_t> frame_art, turn_art;
+            assets::set_apt_draw_trace([&](const assets::AptDrawTraceItem& drawn) {
+                if (drawn.text || drawn.texture == 0xffffffffu) return;
+                for (const auto* at = drawn.instance; at; at = at->parent()) {
+                    if (at->name() == "mHolder" || at->name() == "mBacker") { frame_art.insert(drawn.texture); break; }
+                    if (at->name() == "mTurn") { turn_art.insert(drawn.texture); break; }
+                }
+            });
+            std::vector<render::UiVertex> board_retail, board_red, board_text_only; std::vector<render::UiBatch> bb;
+            assets::set_apt_hud_palette({});
+            board->render(board_retail, bb);
+            assets::set_apt_draw_trace({});
+            assets::set_apt_hud_palette({0xFFFFFF, 0xFF2D2D, 10}); // White text, Red glow (the user's screenshot)
+            board->render(board_red, bb);
+            assets::set_apt_hud_palette({0xFF2D2D, -1, 10});       // the text alone: the frame stays retail
+            board->render(board_text_only, bb);
+            check(!frame_art.empty() && board_retail.size() == board_red.size() && board_retail.size() == board_text_only.size(),
+                  "the party leaderboard draws its frame, the same geometry in every palette");
+            const auto theme_flags = render::ui_recolour | render::ui_recolour_glow;
+            const auto text_flags = render::ui_recolour | render::ui_recolour_text;
+            bool frame_themed = true, frame_retail = true, turn_kept = true, text_kept = false;
+            for (std::size_t i = 0; i < board_retail.size(); ++i) {
+                const auto slot = board_retail[i].texture;
+                if (slot == 0xffffffffu) continue;
+                if (frame_art.contains(slot)) {
+                    frame_themed &= (board_red[i].texture & render::ui_recolour_mask) == theme_flags;
+                    frame_retail &= (board_text_only[i].texture & render::ui_recolour_mask) == 0u;
+                }
+                if (turn_art.contains(slot) && !frame_art.contains(slot)) {
+                    std::array<float, 3> c{board_red[i].colour[0], board_red[i].colour[1], board_red[i].colour[2]};
+                    render::recolour_ui_colour(c.data(), board_red[i].texture & render::ui_recolour_mask);
+                    turn_kept &= c[0] == board_red[i].colour[0] && c[1] == board_red[i].colour[1] && c[2] == board_red[i].colour[2];
+                }
+                if (!frame_art.contains(slot) && (board_red[i].texture & render::ui_recolour_mask) == text_flags) text_kept = true;
+            }
+            check(frame_themed, "the leaderboard's blue frame and panel take the glow swatch (blue-only swap)");
+            check(frame_retail, "with the glow at Retail the frame keeps its retail blue");
+            check(turn_kept, "the yellow turn marker keeps its colour");
+            check(text_kept, "the leaderboard's text keeps the text swatch's rule");
+            // a blue texel through the theme flags turns red; a yellow one stays yellow
+            assets::set_apt_hud_palette({0xFFFFFF, 0xFF2D2D, 10});
+            std::array<float, 3> blue{0x13 / 255.f, 0x2D / 255.f, 0x4A / 255.f}, yellow{0xF3 / 255.f, 0xD9 / 255.f, 0x5C / 255.f};
+            render::recolour_ui_colour(blue.data(), theme_flags);
+            const auto yellow_before = yellow;
+            render::recolour_ui_colour(yellow.data(), theme_flags);
+            check(blue[0] > blue[1] + .1f && blue[0] > blue[2] + .1f && yellow == yellow_before, "theme swap: the panel blue 132D4A turns red, yellow stays");
+            board->show(false);
+
+            // ==== theme movies ==== the now-playing card (main/chyron; user, 2026-12-08: "make the music player recolor too properly"):
+            // its navy panel and light-blue rim take the glow swatch as the same blue-only swap (the tan EA logo keeps its colour by
+            // the swap's own rule); with the glow at Retail nothing changes
+            {
+                host->show_now_playing(u"#Song", u"#Artist", u"#Album");
+                std::vector<render::UiVertex> cv; std::vector<render::UiBatch> cb;
+                for (int i = 0; i < 90; ++i) { cv.clear(); cb.clear(); host->now_playing_frame_for_test(1. / 60., cv, cb); }
+                std::set<std::uint32_t> card_art;
+                const auto card_with = [&](const assets::AptHudPalette& p, bool trace) {
+                    assets::set_apt_hud_palette(p);
+                    if (trace) assets::set_apt_draw_trace([&](const assets::AptDrawTraceItem& drawn) { if (!drawn.text && drawn.texture != 0xffffffffu) card_art.insert(drawn.texture); });
+                    cv.clear(); cb.clear(); host->now_playing_frame_for_test(0., cv, cb);
+                    assets::set_apt_draw_trace({});
+                    return cv;
+                };
+                const auto card_retail = card_with({}, true);
+                const auto card_red = card_with({0xFFFFFF, 0xFF2D2D, 10}, false);
+                bool themed = !card_art.empty() && card_retail.size() == card_red.size(), retail_kept = true;
+                for (std::size_t i = 0; themed && i < card_retail.size(); ++i) {
+                    if (!card_art.contains(card_retail[i].texture)) continue;
+                    themed = (card_red[i].texture & render::ui_recolour_mask) == theme_flags;
+                    retail_kept &= (card_retail[i].texture & render::ui_recolour_mask) == 0u;
+                }
+                check(themed, "the now-playing card's artwork takes the glow swatch (blue-only swap)");
+                check(retail_kept, "with the glow at Retail the card keeps its retail colours");
+                assets::set_apt_hud_palette({});
+            }
+
+            // ==== online name colour boxes ==== (HUD Colours > Online Name Colour Boxes) online, each slot's colour box beside its name:
+            // Player 2 (slot 1) green, Player 3 (slot 2) transparent, Player 1 the game's colour; Party Play keeps the game's colours
+            assets::HudLeaderboardScreen::Data online;
+            online.layout = 11; online.party_play = false; online.online = true; online.title = "ID_FREESKATE_LOBBY";
+            for (int i = 0; i < 3; ++i) {
+                assets::HudLeaderboardScreen::Row r;
+                r.name = "#Player " + std::to_string(i + 1); r.rank = i + 1; r.value = 1; r.index = i; r.highlight = i == 0;
+                online.rows.push_back(r);
+            }
+            online.count = 3;
+            board->set(online); board->show(true);
+            for (int i = 0; i < 120; ++i) board->update(1. / 60.);
+            const auto boxes = [&] { // each row's box (player_N.tintBox): N -> its colour as drawn, alpha 0 rows left out
+                std::map<std::string, std::array<float, 4>> out;
+                assets::set_apt_draw_trace([&](const assets::AptDrawTraceItem& drawn) {
+                    if (drawn.text) return;
+                    for (const auto* at = drawn.instance; at; at = at->parent())
+                        if (at->name() == "tintBox" && at->parent()) { out[at->parent()->name()] = {drawn.rgba[0], drawn.rgba[1], drawn.rgba[2], drawn.rgba[3]}; break; }
+                });
+                std::vector<render::UiVertex> v; std::vector<render::UiBatch> b;
+                board->render(v, b);
+                assets::set_apt_draw_trace({});
+                return out;
+            };
+            assets::set_apt_hud_palette({});
+            const auto retail_boxes = boxes();
+            assets::AptHudPalette picked;
+            picked.name_boxes[1] = 0x00FF00;
+            picked.name_boxes[2] = assets::AptHudPalette::box_transparent;
+            assets::set_apt_hud_palette(picked);
+            const auto picked_boxes = boxes();
+            const auto green = [](const std::array<float, 4>& c) { return c[0] < .01f && c[1] > .99f && c[2] < .01f; };
+            check(retail_boxes.size() == 3 && retail_boxes.contains("player_1") && !green(retail_boxes.at("player_1")),
+                  "the online leaderboard draws a colour box for each of its three players");
+            check(picked_boxes.contains("player_1") && green(picked_boxes.at("player_1")), "Player 2's box takes the green picked for slot 2");
+            check(!picked_boxes.contains("player_2"), "Player 3's box is transparent: not drawn");
+            check(picked_boxes.contains("player_0") && picked_boxes.at("player_0") == retail_boxes.at("player_0"), "Player 1 (Retail) keeps the game's colour");
+            online.party_play = true;
+            board->set(online);
+            for (int i = 0; i < 30; ++i) board->update(1. / 60.);
+            const auto party_boxes = boxes();
+            check(party_boxes.contains("player_1") && !green(party_boxes.at("player_1")) && party_boxes.contains("player_2"),
+                  "Party Play keeps the game's colours");
+            board->show(false);
+        }
         assets::set_apt_hud_palette({});
         std::cout << "PASS hud colour check\n";
         return 0;

@@ -9,10 +9,12 @@
 #include "skate3/anim/animation_frames.hpp"
 #include "skate3/online/frames.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -54,6 +56,43 @@ float worst_difference(const std::vector<op::Mat4>& a, const std::vector<op::Mat
     return worst;
 }
 
+// ==== online motion ==== The playout on this game's frame clock (Session::frame_time): a rider at the online speed (61.5
+// ticks a second, runs of three) watched at 144 frames a second with uneven frame times. Once the arrivals have settled,
+// every frame's step of the moment shown is the frame's own length at the sender's pace (within the gentle closing on the
+// target, a hundredth), so the other skater moves exactly as far as this game's clock moved; it never stops or goes back.
+// A clock read at another point of the frame (the old steady_clock in Session::update) breaks exactly this.
+void playout_tests() {
+    op::Playout playout;
+    const double pace = 61.5 / 60.0; // the sender's ticks a local tick (local ticks = frame clock x 60)
+    double clock = 0.0, sent = 0.0;  // seconds; the sender's ticks so far
+    std::uint32_t delivered = 0;
+    std::optional<std::pair<double, double>> previous; // (moment, local ticks)
+    double worst = 0.0;
+    int stalled = 0, back = 0, measured = 0;
+    for (int frame = 0; frame < 144 * 20; ++frame) {
+        const double length = (1.0 / 144.0) * (1.0 + 0.35 * static_cast<double>(random_unit())); // an uneven frame
+        clock += length;
+        sent += length * 61.5;
+        // the runs that came since the last frame: three ticks each, all on this frame
+        while (static_cast<double>(delivered + 3) <= sent - 2.0) { // two ticks of link
+            for (int k = 0; k < 3; ++k) playout.arrived(clock * 60.0, ++delivered);
+            playout.allowance = 3;
+        }
+        const auto moment = playout.next(clock * 60.0);
+        if (!moment) continue;
+        if (previous && clock > 8.0) { // settled: the arrivals' window is full
+            const double step = *moment - previous->first, local = clock * 60.0 - previous->second;
+            worst = std::max(worst, std::fabs(step / (local * pace) - 1.0));
+            if (step <= 0.0) ++(step < 0.0 ? back : stalled);
+            ++measured;
+        }
+        previous = std::pair<double, double>{*moment, clock * 60.0};
+    }
+    check(measured > 1000, "the playout shows a moment every frame");
+    check(stalled == 0 && back == 0, "the moment shown never stops or goes back (" + std::to_string(stalled) + " stopped, " + std::to_string(back) + " back)");
+    check(worst < 0.03, "each frame's step is the frame's length at the sender's pace (worst " + std::to_string(worst * 100.0) + "% off)");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -62,6 +101,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     try {
+        playout_tests();
         auto bank = std::make_shared<anim::abin::Bank>(anim::abin::Bank::load(argv[1]));
         bank->validate_positional_parts();
         const auto pres = anim::AnimationFrames::from_banks(anim::AnimationBanks{{bank}, {"SkaterPresentationDB"}});

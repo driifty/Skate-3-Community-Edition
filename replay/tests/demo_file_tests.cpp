@@ -2,6 +2,7 @@
 // read but marked incomplete, and a damaged or foreign file is refused.
 #include "skate3/replay/demo_file.hpp"
 #include "skate3/replay/history.hpp"
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -149,9 +150,13 @@ int main() {
         std::vector<std::uint8_t> track(5000);
         for (std::size_t i = 0; i < track.size(); ++i) track[i] = static_cast<std::uint8_t>(i * 7 % 251);
         const std::vector<demo::Teleport> events{first, second};
+        // ==== round events ==== an online round's hold, wipeout limit, set and play area (and a kind this build does not know)
+        const std::vector<demo::Note> notes{{3, "hold", "1"}, {40, "bail_limit", "40a00000"}, {41, "round_set", "c_2a_02_jam_branded|c_2a_02_jam_branded_props"},
+                                            {42, "bounds", "online_fs_svm_waterfront"}, {50, "hold", "0"}, {60, "some_newer_kind", "with  spaces kept"},
+                                            {300, "hold", "1"}};
         const fs::path v2 = dir / "clip.s3demo";
         std::string error;
-        check(demo::save(v2, clip_header, rows, events, track, &error), "a v2 clip is written (" + error + ")");
+        check(demo::save(v2, clip_header, rows, events, notes, track, &error), "a v2 clip is written (" + error + ")");
         check(!fs::exists(dir / "clip.s3demo.part"), "no part file is left");
         const demo::File clip = demo::read(v2);
         check(clip.header == clip_header, "the v2 header comes back: clip range, checks, why it cannot be verified");
@@ -169,6 +174,33 @@ int main() {
         check(same, "the pads, controls and camera bases come back bit for bit");
         check(kept, "checksums: every tick inside the clip, every 60th and the last outside it");
         check(clip.teleports.size() == 2 && clip.teleports[0] == first && clip.teleports[1] == second, "the events come back");
+        check(clip.notes.size() == notes.size() - 1 && std::equal(clip.notes.begin(), clip.notes.end(), notes.begin()),
+              "the round events come back in order, values with their spaces; one past the last row is not written");
+        { // a history keeps its round events and gives them to every clip; a new run starts without them
+            demo::History h;
+            h.begin(header);
+            for (int i = 0; i < 10; ++i) h.record(rows[static_cast<std::size_t>(i)]);
+            h.note(demo::Note{2, "hold", "1"});
+            h.note(demo::Note{8, "hold", "0"});
+            const auto c = h.copy_clip(5, 10);
+            check(c && c->notes.size() == 2 && c->notes[1] == demo::Note{8, "hold", "0"}, "a clip carries the history's round events");
+            h.begin(header);
+            check(h.notes().empty(), "a new run's history has no round events");
+        }
+        { // the HUD's notes before a clip: per kind only from its last full value on (a '+' value changes the one before it)
+            demo::History h;
+            h.begin(header);
+            for (int i = 0; i < 10; ++i) h.record(rows[static_cast<std::size_t>(i)]);
+            const std::vector<demo::Note> all{{0, "hud_dpo", "1|0|0|#|0|1"}, {1, "hold", "1"}, {1, "hud_trick", "k 1,2"}, {2, "hud_dpo", "-"},
+                                              {3, "hud_trick", "+0=5"}, {4, "hud_trick", "k 7,8"}, {4, "hud_trick", "+1=9"}, {6, "hud_dpo", "1|5|0|#|0|1"},
+                                              {7, "hud_trick", "+0=6"}};
+            for (const auto& n : all) h.note(n);
+            const auto c = h.copy_clip(5, 10);
+            const std::vector<demo::Note> hud_kept{{1, "hold", "1"}, {2, "hud_dpo", "-"}, {4, "hud_trick", "k 7,8"}, {4, "hud_trick", "+1=9"},
+                                               {6, "hud_dpo", "1|5|0|#|0|1"}, {7, "hud_trick", "+0=6"}};
+            check(c && c->notes == hud_kept, "a clip keeps of the HUD notes before it only what its first tick shows, the round events all");
+            check(h.notes().size() == all.size(), "the history itself keeps them all");
+        }
         check(clip.track == track, "the presentation track comes back");
         check(demo::read(v2, true).rows.empty() && demo::read(v2, true).header == clip_header, "v2 header only: no rows");
         const auto raw_ticks = demo::encode_rows(rows, clip_header.clip, 60);

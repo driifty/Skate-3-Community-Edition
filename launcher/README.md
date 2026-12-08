@@ -37,8 +37,29 @@ Edition** window (`gui/first_launch.py`, `backend/game_files.py`) opens on the f
 or Title Update 3 is missing: it picks the Skate 3 ISO (remembered in `gamedata\iso.txt`, read in place), Title Update 3 and
 DLC (linked or copied into `gamedata\` / `gamedata\DLC\`), the Skate 2 ISO or folder (`config.ini` `skate2_data`), Skate 2
 DLC (kept in `gamedata\skate2\DLC\` for later) and the Skate 1 ISO (`config.ini` `skate1_data`; Skate 1 had no DLC, the game
-reads the disc image where it is), and sets the online name, Discord status and online speed. Settings > Game > Game files and setup... opens it again. Verification is repeated before every
-launch and cannot be bypassed. Hashing is streamed in chunks. The selected absolute executable path and safely parsed launch arguments are portable settings; the game itself is never downloaded or updated.
+reads the disc image where it is), and sets the online name, Discord status and online speed. Settings > Game > Game files and setup... opens it again.
+With the Discord status on (`config.ini` `discord_status`), the launcher shows "Playing Skate 3 Community Edition" / "In the launcher" (and the
+playtest build with the playtest Discord button) on the player's Discord while the game is closed, and lets the game show its own while it
+runs (`backend/discord_presence.py`: Discord's local pipe, no library; `tests/test_discord_presence.py`). Verification is repeated before every
+launch and cannot be bypassed. Hashing is streamed in chunks. The selected absolute executable path and safely parsed launch arguments are portable settings.
+
+## Updates
+
+On start the launcher asks the Community Edition's GitHub releases for a newer build (Settings > Launch > Automatic updates; test
+folders have it off) and offers it: Update / Later / Skip this version, with the release notes. Settings > Launch also has Check now
+and, after an update, Roll back to the build before it (`backend/updater.py`, `gui/update_dialog.py`; tests `test_updater.py`,
+`test_update_dialog.py`).
+- A release is two exes, `launcher.exe` and `skate 3.exe` (GitHub shows `skate.3.exe`), and its signature `sce-release-<build>.sig`
+  (or the same text in an HTML comment in its notes), written by `tools/sign_release.py` with the release signing key, which is never in
+  the repository. The launcher carries only the public key (`backend/release_signing.py`, `backend/ed25519.py`: RFC 8032, pure Python)
+  and installs a file only when the signature verifies and the file has the signed SHA-256.
+- Build ids are random, so the folder's exes are matched to a release by SHA-256: a folder on an older release is offered the latest;
+  a build that is no release (a test or dev build) is never prompted at start, only told on Check now.
+- Only `launcher.exe`, `skate 3.exe`, `gamedata\sce-build.json` and `gamedata\launcher\update\` are written (never `config.ini`, the
+  profile, mods, maps or the game files). The replaced exes are kept in `gamedata\launcher\update\previous\` for Roll back. If the
+  launcher ever fails to start after an update, copy `previous\launcher.exe` back by hand.
+- The running launcher.exe is renamed (Windows allows that, not overwriting it), the new one put in place and started with
+  `--after-update <pid>`: it waits for the old one to end, then takes the single-instance lock.
 
 ## CLI
 
@@ -148,6 +169,7 @@ data/mods.json
 data/activity.json
 data/profiles/*.json
 data/logs/launcher.log
+data/logs/crash.log
 mods/<mod-id>/
 ```
 
@@ -160,6 +182,8 @@ The window is frameless with smooth rounded corners and a thin outline (square w
 **Mods** shows every mod as a card (`gui/mod_cards.py`): its picture (`thumb.png`, or a tile with its initials), a type badge (BUILT IN, PATCH, COSMETICS, ...), its name, version and author, and an on / off switch that works without opening the card. The game's own mods (config.ini `[mods]`) come first; All / Enabled / Built in / Installed and the search narrow the list, Grid / List change the view (the list adds a line of each description). Clicking a card opens its details beside the list: picture, description, tags, dependencies, website, a cosmetics pack's items, Enable / Disable and Uninstall. Import mod (or a drop on the window) installs `.sce` / `.zip` packages and mod folders.
 
 **Settings** has three tabs. **Game** shows the game's own `config.ini` (in `gamedata\`, or beside `skate 3.exe`): every key as a row with its name, the comment the game wrote and a switch (on / off), a number (with the range its comment gives), a choice or a text box, in a card per section; the `[mods]` switches are the Mods page's cards and are not repeated, and Game files and setup... reopens the first-launch window. **Launch** has the game executable (Browse, Verify), launch options and the logs folder. **Developer** has developer mode (the Cosmetic Builder) and the `[dev]` testing settings. A change is written at once, only that value's line, onto the file as it is on disk (backend/game_settings.py, gui/game_settings_panel.py); the file is watched, so changes the game makes show too.
+
+**Errors.** An error no code catches (in a button, a box, a timer) is written into `data/logs/launcher.log` with its traceback and shown as "Something went wrong" (the same one at most once in 10 s); the launcher keeps running (`gui/error_report.py`, installed first thing in `main.py`). Before 2026-12-08 PyQt ended the launcher on such an error with nothing logged. A native crash still ends it, but `faulthandler` writes the stacks into `data/logs/crash.log` (a line per launcher start; started again past 1 MB).
 
 Only the **Controllers** page scales itself down to fit a small window (`gui/ui_scale.py`); the sidebar and the other pages stay full size and scroll.
 

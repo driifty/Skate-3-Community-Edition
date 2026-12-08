@@ -75,6 +75,15 @@ inline bool fast_forward(sm::ChallengeRuntime& rt, int keep = -1) {
     for (const auto& t : rt.timers()) if (t.frames_left > 0 && t.id != keep) rt.reset_timer(t.id, 0.0);
     return true;
 }
+// The timer a round reset's fast-forward leaves running (fast_forward's `keep`): the countdown's, when this game removed its 3-2-1
+// (`skipped_serial`: the GO! hold, skip_countdown) or keeps the 3-2-1 (`countdown_kept`: the mod page's "3-2-1 Countdown" on). The
+// reset is then instant up to the countdown, which counts the player in as at the game's start. Before 2026-12-07 a kept 3-2-1 was
+// expired with the setup's other waits, so GO! came at once after every round reset (reported: "after restarting Spot Battle or
+// 1-UP, the countdown no longer works and immediately displays GO!"). -1: nothing is kept.
+inline int fast_forward_keep(const sm::ChallengeContext& ctx, int skipped_serial, bool countdown_kept) {
+    const auto& cd = ctx.hud.countdown;
+    return cd.on && (countdown_kept || cd.serial == skipped_serial) ? cd.value : -1;
+}
 
 inline bool can_retry_turn(const sm::ChallengeRuntime& rt, const sm::ChallengeContext& ctx) {
     return is_1up(ctx) && !rt.failed() && (rt.state() == "countdown" || rt.state() == "perform_run");

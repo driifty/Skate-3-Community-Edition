@@ -46,10 +46,16 @@ add_library(skate3_assets STATIC
   src/cas_part_material.cpp
   src/local_cas_graphics.cpp
   src/custom_cosmetics.cpp
+  src/full_character.cpp
   src/asset_export.cpp
   src/foreign_cosmetics.cpp
+  src/face_hair.cpp
+  src/griptape.cpp
   src/local_cas_video.cpp
   src/host_graphics.cpp
+  src/hud_layout.cpp
+  src/font_raster.cpp
+  src/custom_fonts.cpp
   src/exr_dwa.cpp
   src/exr_piz.cpp
   src/ropa.cpp
@@ -134,6 +140,18 @@ add_custom_command(
   COMMENT "Other page card -> other_panel_art.cpp"
   VERBATIM)
 target_sources(skate3_assets PRIVATE "${SKATE3_OTHER_PANEL_SOURCE}")
+# ==== cigarette smoke ==== the Community Edition's effect art (art/fx/*.png: the cigarette prop's smoke flipbook, Unity Labs' CC0
+# CandleSmoke01; credits in art/fx/README.md), built into the game the same way (fx_art_file() in fx_art.hpp).
+set(SKATE3_FX_ART_DIR "${CMAKE_CURRENT_LIST_DIR}/art/fx")
+set(SKATE3_FX_ART_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/fx_art.cpp")
+add_custom_command(
+  OUTPUT "${SKATE3_FX_ART_SOURCE}"
+  COMMAND "${CMAKE_COMMAND}" "-DDIR=${SKATE3_FX_ART_DIR}" "-DGLOB=*.png" "-DOUTPUT=${SKATE3_FX_ART_SOURCE}"
+          -DNAMESPACE=skate3::assets -DFUNCTION=fx_art_file -P "${CMAKE_CURRENT_LIST_DIR}/../cmake/embed_files.cmake"
+  DEPENDS "${SKATE3_FX_ART_DIR}/cigarette_smoke.png" "${CMAKE_CURRENT_LIST_DIR}/../cmake/embed_files.cmake"
+  COMMENT "Effect art -> fx_art.cpp"
+  VERBATIM)
+target_sources(skate3_assets PRIVATE "${SKATE3_FX_ART_SOURCE}")
 # Unity's crunch transcoder (third_party/crunch, zlib licence): Skater XL maps' Crunched textures (src/unity_crunch.cpp only)
 set_source_files_properties(src/unity_crunch.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/crunch")
 # The Replay Editor's take (replay/take: keys, channels, the ICE camera): the trick guide reads the retail game's takes into it.
@@ -142,7 +160,7 @@ if(NOT TARGET skate3_replay_take)
 endif()
 target_link_libraries(skate3_assets PUBLIC skate3_replay_take)
 if(WIN32)
-  target_link_libraries(skate3_assets PRIVATE windowscodecs ole32 mfplat mfreadwrite mfuuid)
+  target_link_libraries(skate3_assets PRIVATE windowscodecs ole32 mfplat mfreadwrite mfuuid dwrite) # (dwrite: ==== Custom Font ==== font_raster.cpp)
 endif()
 target_compile_features(skate3_assets PUBLIC cxx_std_20)
 if(MSVC)
@@ -323,6 +341,13 @@ if(MSVC)
   target_compile_options(skate3_custom_cosmetics_tests PRIVATE /W4 /WX /permissive-)
 endif()
 add_test(NAME custom_cosmetics COMMAND skate3_custom_cosmetics_tests "${_cas_game_data}" "${_cas_dlc_dir}")
+# ==== full characters ==== (full_character.hpp) ids, the pack entry, the build, the retarget and the bundle chunk, on synthetic data
+add_executable(skate3_full_character_tests tests/full_character_tests.cpp)
+target_link_libraries(skate3_full_character_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_full_character_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME full_character COMMAND skate3_full_character_tests)
 
 # ==== foreign cosmetics ==== (foreign_cosmetics.hpp) Skate 2's / Skate 1's Edit Skater items: the filter's source set, the merge and the
 # part rows on synthetic databases always; with the game data and the player's Skate 2 / Skate 1 (SKATE2_DATA / SKATE1_DATA, found
@@ -333,6 +358,24 @@ if(MSVC)
   target_compile_options(skate3_foreign_cosmetics_tests PRIVATE /W4 /WX /permissive-)
 endif()
 add_test(NAME foreign_cosmetics COMMAND skate3_foreign_cosmetics_tests "${_cas_game_data}")
+
+# ==== Custom Font ==== font files drawn into atlases (font_raster.hpp): Windows' own Arial as .ttf and wrapped as a .woff, a .ttc,
+# a file that is not a font, the extensions taken
+add_executable(skate3_font_raster_tests tests/font_raster_tests.cpp)
+target_link_libraries(skate3_font_raster_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_font_raster_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME font_raster COMMAND skate3_font_raster_tests)
+set_tests_properties(font_raster PROPERTIES PASS_REGULAR_EXPRESSION "ALL PASSED" FAIL_REGULAR_EXPRESSION "FAIL ")
+
+# ==== griptape ==== the grip's colour and picture (griptape.hpp); the deck's own checks with the game data
+add_executable(skate3_griptape_tests tests/griptape_tests.cpp)
+target_link_libraries(skate3_griptape_tests PRIVATE skate3_assets)
+if(MSVC)
+  target_compile_options(skate3_griptape_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME griptape COMMAND skate3_griptape_tests "${_cas_game_data}")
 
 # ==== skater photo ==== TU3's Edit Skaters card photo (skater_photo.hpp, research/CAS_SKATER_PHOTO.md): crop / resize / TeamData
 # slot / camera checks always; the skater_photo records from the user's db.big and the backgrounds from fedynamic.big when present.

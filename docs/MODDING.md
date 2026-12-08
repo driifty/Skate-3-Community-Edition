@@ -14,10 +14,12 @@ carry over.
 | --- | --- | --- | --- |
 | Christmas | `christmas` | `christmas` | Christmas trees and strings of hanging lights around the world, from the Christmas pack (`Christmas.sce`): its models and where each decoration stands. On or off. See [Christmas](#christmas). |
 | Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
+| Custom Font | `custom-font` | `custom_font` | Any font for the game's text: menus, the HUD, popups and the names over skaters. Drop a `.ttf`, `.otf`, `.ttc`, `.otc`, `.woff` or `.woff2` file on the game window (it is copied into the fonts folder and becomes the body font) or put it in `gamedata\fonts`. Its page picks a Body Font, a Title Font (the big headings: Same as Body, Game Font or another font) and the HUD and menu text sizes (50 % to 150 %). With the Game Font and 100 % it changes nothing. See [Custom Font](#custom-font). |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. The pictures are also tattoos (Body Modification > Upper / Lower Body Tattoo > Custom Tattoos; a picture dropped there opens that list). Adds Control Settings > Mouse Lock. |
 | Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections (with a real sea at the harbours: waves, sun glitter, foam along the walls and round the pilings, light rippling on the pier's underside), skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Its Water page can turn its water off entirely (Water Shader) for the game's own. |
-| HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch, and so do the SWITCH / FAKIE word beside the trick-score badge, the arrows either side of a setting's value and the segments of the sliders (Audio Settings, Edit Skater's Trucks and Wheels). The Mods > Other page follows both swatches too (its text, glow and arrows). The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). |
+| HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch, and so do the SWITCH / FAKIE word beside the trick-score badge, the arrows either side of a setting's value and the segments of the sliders (Audio Settings, Edit Skater's Trucks and Wheels). The Mods > Other page follows both swatches too (its text, glow and arrows). The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). The online and Party Play HUD (the leaderboard's frame, the score-to-beat bars, the S.K.A.T.E. panels), the Hall of Meat bail score and the replay editor (its button chips, bottom bar and playhead) turn their blue artwork into the glow colour; player and team colours, button pictures and the replay editor's camera colours stay as they are. Press A on HUD Text Colour or HUD Glow Colour to type a hex code (#RRGGBB or #RGB) instead of a preset; Left / Right still step the presets. **Online Name Colour Boxes** opens a page with Player 1 to Player 8 (the online lobby's eight slots) and, beside it, the online leaderboard with all eight players: each player's colour box beside their name is Retail (the game's colour), Transparent (no box) or a colour (A types a hex code), shown on the leaderboard as you change it. Only on your screen, online only (Party Play keeps the game's colours). |
 | Media Controls | `media-controls` | `media_controls` | Off by default. The game's music controls play your own music: whatever plays in Windows (Spotify, a browser, any app your keyboard's media keys reach). In the LB quick menu, D-pad Left goes back a track and D-pad Right skips to the next, and LB + A plays or pauses. The now-playing popup shows the Windows track. Its rows: Now Playing (what Windows plays), Game Music (the game's own soundtrack: Muted, When Paused, On) and Now Playing Popup. See below. |
+| Movable HUD | `movable-hud` | `movable_hud` | Move and size every part of the gameplay HUD: the trick display (trick names, score ring and stance tag, as one block), trick analyser, manual meter, timer, score to beat, leaderboard, 3-2-1 countdown, centre messages, S.K.A.T.E. trick column, Hall of Meat score, online event log and voting, FPS counter, save icon and controller cam. Layouts: Retail (where it starts: the game's own), Minimal, Streamer and three of your own. See [Movable HUD](#movable-hud). |
 | Better Party Play (was Party Play+) | `party-play-plus` | `party_play_plus` | Party Play for 1 to 4 players (1 to start with) with The Legend (your own skater) first in every player's list. The Party Play settings page (after the Challenge Map pick) also has Difficulty (Easy / Normal / Hardcore physics for the whole party, saved), for a 1-Up Round (All Rounds or one of its rounds, as many as the event has), for a Spot Battle Infinite Rounds (no last round; the pause menu's End Challenge ends the battle after the turn in play), Cutscenes (On / Off, saved) and each player's name (A on a player, saved); the mod's own page (Game Settings > Mods > Better Party Play) has the saved ones on one page too. Solo 1-Up plays 1-Up's own rules; no 3-2-1 before a run; LB + D-pad Up resets the round (1-Up: the run again; other events: the event again); one spawn per turn setup; alone, no ready screen between turns. The id and config key are unchanged. With your Skate 1 disc image set (`skate1_data`), Skate 1's local Spot Battles are on Party Play's Challenge Map too (the Spot Battle tab, under San Van), played on Skate 3's Spot Battle rules with Skate 1's spots, turn times and rounds (Drifty). A skips a Party Play cutscene. |
 | Realistic Mod | `realistic-mod` | `realistic_mod` | Off by default. Skater XL-style physics for your own skater with the Flick-It controls kept (one stick does the tricks, never two): gravity, pop height, push strength, top speed, rolling friction, carve, air spin, board weight, landing tolerance, powerslide friction and manual wobble sliders; trick speed, or the speed of your flick setting the trick's speed; Manual Catch; grind magnetism; the auto revert, air auto-align, grind air assist and auto push assists; the follow camera's height, distance and field of view; built-in presets (Realistic, where the mod starts, Skate 3 Default and Krinsher Realistic) and your own saved as preset files; Krinsher's Tunables (the sliders and switches of his realistic mod, the Reflipped table, credited). Demos and TAS runs keep their own settings; online play is always stock. See [Realistic Mod](#realistic-mod). |
 | Regular Board Catch | `regular-board-catch` | `regular_board_catch` | Off by default. In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck, so a board that is merely near does not pull you off your jump. Goofy, held-board mounts and hippy jumps keep the stock catch. From Drifty's `mount-assist` branch (a Lua drop-in there). |
@@ -49,6 +51,8 @@ media_controls = off
 realistic_mod = off
 weather = on
 christmas = on
+movable_hud = on
+custom_font = on
 ```
 
 `off` stops that mod for the next start. A key that is not in the file leaves the choice that is saved in the game. The
@@ -76,8 +80,9 @@ show it), **A** steps to the next value, **B** goes back.
 | Row | `config.ini` key | Takes effect |
 | --- | --- | --- |
 | Frame Rate Cap | `max_fps` | at once (Off = no cap; F3 still switches a cap off and on) |
-| Input Delay | `input_delay_ms` | at once: the game reads every controller this many ms late, in whole game ticks (Off, 17 ms = 1 tick, 33, 50, 67 ... 200, then 250, 300, 400, 500) |
+| Input Delay | `input_delay_ms` | at once: the game reads every controller this many ms late, in 1 ms steps (Off, 1, 2 ... 500 ms); the game reads the pad once a tick (about 17 ms), so it plays as the nearest whole tick |
 | Online Speed | `online_speed` | at once |
+| Custom Meshes | `online_custom_meshes` | the next look a player sends: off, other players' full characters show as the default skater (their files are not even fetched) and their custom items with a mesh of their own as the game's own item; custom pictures still show |
 | 1.0 Bounce Pop | `v10_bounce_pop` | at once (F5 does the same in play) |
 | Barrier Break | `skate_barrier_break` | at once (the next challenge) |
 | Brightness | `exposure_ev` | at once (the Up / Down keys do the same) |
@@ -378,7 +383,9 @@ All Mart uses sharpened, upscaled copies of its storefront atlases, shop neon an
 
 ## Custom cosmetics
 
-Your own textures on the game's decks, shirts, pants, hats, shoes and socks, as new items in Edit Skater. A cosmetics pack is a
+Your own textures on the game's decks, shirts, pants, hats, shoes and socks, as new items in Edit Skater. To model your own clothes,
+props, piercings and accessories in Blender, on the game's own skaters, use the cosmetic kit (docs/COSMETIC_KIT.md): its Export button
+makes the whole pack. A cosmetics pack is a
 launcher mod of type `cosmetics_texture`:
 
 ```text
@@ -510,6 +517,27 @@ sends each item once through the server (its pictures at most 1024 pixels a side
 theirs checks it and builds it onto your skater. They are not added to their Edit Skater. Skate 2 players and servers without the
 extension see you as before.
 
+**Full characters.** A pack entry with `"character": true` is a whole skater in one `.glb`: its own body, clothes and hair, on a
+skeleton you may reshape. Pick one in Edit Skater under **Body Mods > Characters** (the first row once a pack brings one; **None** gives
+you your own skater back, dressed as you left them). Your board stays yours, and the Merchandise and Body Mods rows say "hidden under
+your character" while one is picked.
+
+```json
+{"id": "robot", "name": "Robot", "character": true, "gender": "male", "mesh_file": "robot.glb", "thumbnail": "robot_thumb.png"}
+```
+
+The `.glb` has one armature with every mesh skinned to it (or parented to one of its bones), UVs on every mesh, glTF PBR materials
+with their pictures in the file (at most 16 materials, 250,000 points and 255 bones). Bones named as the game's (Hips, Spine, LeftArm
+... as the Blender kit's skeleton names them) are animated by the game. You may move them, which makes the character taller, shorter or
+longer-armed: the game turns each bone as it turns its own and places it from your bone positions, and the hips are raised or
+lowered by your difference, so longer legs still stand on the board. Bones of other names (a tail, ears, a chain) must hang under a
+game bone and follow it. `gender` is the game skeleton it was made on. The Blender kit makes these: its **Full Character** panel
+(docs/COSMETIC_KIT.md) starts from the game's skater, checks the rules above and exports the pack.
+
+Online, other Community Edition players see your character on a server that carries custom items: it goes as items the server
+already takes (its skeleton, then each material). Over 50,000 points it is not sent and others see the default skater, and so does
+anyone who turns **Custom Meshes** off in Mods > Other.
+
 **Cosmetic Builder.** The launcher makes packs for you in developer mode (Settings > Developer > Developer mode, then the
 Cosmetic Builder button in the sidebar): name the pack, add items, pick each item's model from the alias list, drop its images
 on the Base colour / Normal / Roughness / Metallic / Ambient occlusion / Emissive / Edit Skater picture slots and the pack picture
@@ -590,21 +618,80 @@ Game Settings > Mods > Weather (`weather`, on by default). It draws only while t
 (or paused by Performance Mode) its entry in the Mods list is greyed out, reads Weather (Needs Graphics Overhaul), and nothing is
 drawn, heard or left drying. With the Weather mod off the overhaul stays as it is, with no weather.
 
-- **Weather** is Clear, Sunny, Cloudy, Rain, Thunderstorm or Snow, and **Weather Intensity** goes from 1 to 10.
+- **Weather** is Clear, Sunny, Cloudy, After Rain, Rain, Thunderstorm or Snow, and **Weather Intensity** goes from 1 to 10 (with After
+  Rain picked that row is **Wetness** instead, 1 to 10, 3 by default).
   - Sunny is a bright clear day: a stronger sun with deeper shadows and a deeper blue sky (none at night).
   - Cloudy is clouds without anything falling: scattered white clouds with the sun mostly out when light, one grey deck that takes
     the sun away when heavy.
   - Rain, Thunderstorm and Snow cloud the sky over and dim the sun.
-  - Snow falls and lies on the ground, ledges and roofs, and gets under thin things such as rails. The board's wheels leave tracks in it and your feet leave shoe prints when you walk. Heavy snow lies a few centimetres deep: the wheels and feet cut grooves into it. It never lies on the skater or the board.
-  - Rain falls and leaves the ground wet, darker and shiny, with reflections of the world and the skater, and puddles with rain rings in them. Slopes are wet in patches, more so the steeper they are, and the wheels throw spray off wet ground, more the faster you go.
+  - Snow falls and lies on the ground, ledges and roofs, and gets under thin things such as rails. The board's wheels leave tracks in it and your feet leave shoe prints when you walk, each where and when that foot lands (the same moment as its footstep sound). Heavy snow lies a few centimetres deep: the wheels and feet cut grooves into it. It never lies on the skater or the board.
+  - Rain falls and leaves the ground wet, darker and shiny, with reflections of the world and the skater, and puddles with rain rings in them. Slopes are wet in patches, more so the steeper they are, and the wheels throw spray off wet ground, more the faster you go. Walking or running splashes too: each foot that lands throws drops round it and kicks a few back as it pushes off.
+  - After Rain: the rain has gone and so have the clouds. The ground has dried, but puddles are left here and there on flat open ground,
+    each with a damp edge, still as mirrors. **Wetness** sets how many: a few small ones at 1, more and bigger up to 10. Only a wheel or a
+    foot in a puddle splashes. After Rain straight after Rain dries the ground over about a minute and a half, leaving the puddles.
   - Thunderstorm is rain with lightning, and each strike's thunder comes later the further away it was.
   - Nothing falls, lies or gets wet under roofs and bridges.
   - A change made in the game builds up and clears over a few seconds. It is the same in every world, it is only looks, and it never changes how the board rides. See research/modding/WEATHER.md.
   - The falling rain and snow, the lightning bolt and the thunder and rain sounds come from the Weather pack (`Weather.sce`, see "Weather pack" below). Without it the sky, the snow cover, the wet ground and the flashes still show, but nothing falls, no bolt is drawn and it is silent.
 - **Random Weather** (Off by default) picks another weather every few minutes, at a random intensity within 3 of Weather
-  Intensity: Clear 24 %, Cloudy 24 %, Sunny 22 %, Rain 16 %, Thunderstorm 9 %, Snow 5 %. **Random Every** (2, 5, 10 or 20
+  Intensity: Clear 21 %, Cloudy 21 %, Sunny 20 %, Rain 15 %, After Rain 10 %, Thunderstorm 8 %, Snow 5 %. **Random Every** (2, 5, 10 or 20
   minutes) sets how often; each change comes after 0.6 to 1.4 times it. While it is on, Weather shows the weather now, and picking
   another one there keeps it until the next change. It carries on across map loads. Turning it off keeps the weather it is on.
+
+## Movable HUD
+
+Game Settings > Mods > Movable HUD (`movable-hud`, on by default; on the Retail layout it changes nothing).
+
+- **Layout**: Retail (the game's own places), Minimal (everything at 80 %), Streamer (the leaderboard and the score to beat up in
+  the top right, so the bottom-right corner is free for a facecam), Custom 1, Custom 2 and Custom 3 (your own).
+- **Edit Layout** closes the pause menu and holds the game (an online game runs on, with your skater's pad neutral). Every element
+  gets a box with its name: bright for the one you are moving, faint for one that is not on screen right now. A card at the top
+  (at the bottom while the element is up there) shows the element, how far it is moved and its size.
+  - LB / RB (or F / Tab): pick the previous / next element. A click on a box picks it.
+  - Left stick, D-pad (or the arrow keys) or dragging with the mouse: move it.
+  - LT / RT (or - / +): smaller / bigger (40 % to 250 %, about its middle).
+  - Y: put it back where the game draws it. X (or G): Snap to Edges on / off.
+  - A (or Enter): save. On a Custom layout it saves there; on a built-in one (Retail, Minimal, Streamer) it saves to Custom 1,
+    starting from that layout. B (or Esc): leave without saving.
+- **Snap to Edges** (On by default): while you move an element its edges and middle snap to the screen edges, the game's safe frame
+  (7.5 % in from each edge, where the retail HUD sits) and the middle of the screen; a yellow line shows the one in use. An element
+  always keeps 24 units on screen.
+- **Reset Layout** puts every element of the Custom layout back; on a built-in layout it goes back to Retail.
+
+The elements move as a whole, after the game has drawn them, so their own animation (the trick names sliding up, the leaderboard
+growing) plays as before. The KILLED IT / OWNED crests, the photo challenge's viewfinder and the Spot Battle banner stay where the
+game puts them. Saved in `local/mod-data/movable-hud/storage.txt` (`custom1` .. `custom3`: `element=x,y,scale;...`). See
+`research/modding/MOVABLE_HUD.md`.
+
+## Custom Font
+
+Game Settings > Mods > Custom Font (`custom-font`, on by default; with Game Font and 100 % it changes nothing).
+
+- **Add a font**: drop a font file on the game window (anywhere, any screen) or copy it into the fonts folder: `gamedata\fonts` in a
+  release (a checkout's game: `local\fonts`, or `--fonts-dir DIR`). TrueType (`.ttf`), OpenType (`.otf`, CFF outlines too), font
+  collections (`.ttc`, `.otc`: the first font in the file) and web fonts (`.woff`, `.woff2`) are read. A dropped font is copied there,
+  picked as the Body Font at once, and an open Custom Font page shows it. The lists name each font by its family name.
+- **Body Font**: Game Font (the game's Futura) or a font from the folder: every text but the big titles, the glow and shadow styles
+  included (they draw a blurred copy of the font).
+- **Title Font**: Same as Body, Game Font, or another font: the text the game draws in its title face (Futura Overprint: page headings,
+  the big centre messages).
+- **HUD Text Size** and **Menu Text Size**: 50 % to 150 % in steps of 5. The HUD size is for the gameplay HUD's movies (the trick
+  display, challenge HUD, scores, leaderboards); the menu size for the rest (pause and front-end menus, popups, the names over
+  skaters).
+
+The letters are drawn to the game's size: a custom font's capitals are as tall as the game font's, and text sits on the same baseline
+with the same line spacing, so a layout built for Futura still fits. A wide font can still run past a box made for Futura's widths.
+The game's own picture characters stay: the **skate.** logo (skate.Feed, skate.Profile ...) and the lightning bolt are copied from
+the game's font into the custom one.
+
+The HUD's words that the game draws as pictures follow the Body Font too: the trick display's x2 / x3 multiplier and its SWITCH /
+FAKIE word (curved along the ring as before), the 3-2-1-Go! countdown (and its other languages' words), and the leaderboard's
+S.K.A.T.E. and 1UP letter strips (earned letters still light up). Each is drawn where its picture was, in its colours. The big
+S.K.A.T.E. / 1-Up intro letters and the KILLED IT / OWNED crests stay the game's art.
+A character the font does not have, or one outside the set the game draws (ASCII, Latin-1, curly quotes, dashes, the euro, the
+trademark sign and the Latin-1 extras), is left out. A file that cannot be read leaves the game's font in place, and the game's log says
+why. Saved in `local/mod-data/custom-font/storage.txt` (`body` / `title`: file names in the fonts folder, title `game` = the game's;
+`hud_size` / `menu_size`). See `research/modding/CUSTOM_FONT.md`.
 
 ## Weather pack (`weather`)
 
@@ -673,6 +760,47 @@ spare low-poly tree (about 400 triangles, 34 fairy lights), `tools/christmas/mak
 refuses a pack without the tree, a model that is not a glTF binary or a card that is not a PNG, and warns when its placements place
 nothing.
 
+## Plugin mods (`plugin`)
+
+Some mods are code that comes in their own `.sce` instead of in the game: without the pack the mod is not in the game at all (no entry on
+Game Settings > Mods). Install the `.sce` in the launcher (Import SCE) and keep it enabled; at each launch the launcher copies it into
+`gamedata\plugins` (a folder placed there by hand is left alone). The game lists each one on Game Settings > Mods like the other mods: its
+own page with Enabled, its settings, Version and By.
+
+A plugin runs code on your PC, so the launcher installs only plugins signed by the Community Edition (`mod/plugin.dll.sig`); a changed or
+unsigned one is refused. A checkout's game reads `plugins` beside the exe (the build puts its plugins there) and `local\plugins`, or
+`--plugins-dir DIR`. Making one: research/modding/PLUGINS.md.
+
+    info.json ("type": "plugin"), thumb.png
+    mod/plugin.dll, mod/plugin.dll.sig   the code and its signature
+    mod/...                               the plugin's own files
+
+## First Person Bhop (`first-person-bhop`, Bhop.sce)
+
+A fun mod, a plugin (above): with `Bhop.sce` installed, Game Settings > Mods > First Person Bhop. Switch it on and you leave your board and
+play on foot in first person, moving like a Source game, with bunny hopping. Switch it off and your skater is back, standing where you are.
+It works in free roam: a challenge, the Replay Editor, Edit Skater or an online game gives you your skater back.
+
+- **Movement**: **Half-Life 2**, **CS:GO** (the default) or **Portal**.
+  - Half-Life 2: Half-Life 2's movement. Run backwards and jump, then keep jumping as you land while facing away from where you are going,
+    holding nothing (or forward): every jump adds the speed you have over the limit again (Accelerated Back Hopping). Hopping forward is
+    held to the limit; a tap of S at each jump turns it into a boost (AFH), but S held in the air brakes you hard.
+  - Portal: Half-Life 2's jumping for Portal's player (150 u/s, no sprint) with Portal's low air control. Back hop to build speed, then
+    turn round and keep hopping forward just holding S (AFH): you keep speeding up. Air strafing gains a little, and with S at each jump
+    the gains stay.
+  - CS:GO: CS:GO's movement as a bhop server runs it (sv_airaccelerate 150). In the air hold A or D and turn the view the same way,
+    smoothly: each hop gains speed. Jumping the moment you land keeps your speed.
+- **Auto Hop** (On): hold jump to hop on every landing. Off: press jump as you land (the mouse wheel works, one notch a jump).
+- **Air Accelerate**: the movement's own (Half-Life 2 10, CS:GO 150, Portal 3), or 10, 12, 100, 150 or 1000 (bhop and surf servers).
+- **Mouse Sensitivity** (Source's numbers: 0.022 degrees a count), **Stick Sensitivity**, **Field of View** (Source's: horizontal at 4:3,
+  70 to 110), **Speedometer** (units a second at the bottom), **Crosshair**, **Player Height** (40 % to
+  100 % of a Source player's size; 50 % to start: your speed and jumps stay the same).
+
+Keys: W A S D move, the mouse looks, Space or the mouse wheel jumps, Ctrl (or C) ducks, Shift sprints (Half-Life 2) or walks (CS:GO), Alt
+walks (Half-Life 2). Pad: left stick moves, right stick looks, A (or RB) jumps, B (or the right stick) ducks, LB sprints / walks. Start
+pauses as usual. Each movement's numbers are in the pack's `mod/styles/hl2.cfg` and `csgo.cfg` (Source cvar names: `sv_airaccelerate 12`):
+edit them to try your own. The movement is a port of Valve's public Source SDK 2013. See research/modding/FIRST_PERSON_BHOP.md.
+
 ## Skate 2 and Skate 1 items, and the Y filter in Edit Skater
 
 If you set up your own Skate 2 (`skate2_data`) and / or Skate 1 (`skate1_data`) in the launcher's settings (or `config.ini`), Edit Skater also
@@ -726,6 +854,10 @@ Skate 2 player sees the slot's default item in place of a marquee one.
   class `Christmas` (on / off), `tools/deck_viewer/christmas_pack.hpp` (the pack, its glTF reader, the decorations' geometry),
   `render::VulkanRenderer::upload_decorations` (their own buffer), `launcher/backend/christmas.py` (the launcher), ctest `mods_builtin`,
   launcher `tests/test_christmas.py`, `research/modding/CHRISTMAS.md`.
+- Plugin mods: the ABI `modding/include/skate3/modding/plugin_abi.h`, the game's host `tools/deck_viewer/plugin_host.hpp` (and its hooks in
+  main.cpp, `ModManager::add_pack_mod`), `launcher/backend/plugins.py` + `plugin_signing.py`, `tools/sign_plugin.py`, launcher
+  `tests/test_plugins.py`, ctest `mods_builtin`, `research/modding/PLUGINS.md`. First Person Bhop: `plugins/bhop` (ctest `bhop_movement`),
+  `research/modding/FIRST_PERSON_BHOP.md`.
 - Custom cosmetics: `assets/include/skate3/assets/custom_cosmetics.hpp` (the game), `launcher/backend/cosmetics.py` (the
   launcher), ctest `custom_cosmetics`, launcher `tests/test_cosmetics.py`, `research/modding/CUSTOM_COSMETICS.md`. A new alias
   goes in both alias lists (a launcher test keeps them equal) and the table in the research note.

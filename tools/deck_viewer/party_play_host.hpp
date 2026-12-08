@@ -463,6 +463,10 @@ public:
                               std::to_string(index_.locations.size()) + " locators (" + std::to_string(skate2_game->spatial.global_locators) + " global, " +
                               std::to_string(skate2_game->spatial.world_locators) + " BAM_Sim.loc)");
             }
+            if (challenge_.type == 53) { // the Spot Battle's scoring (UseCumulativePoints): a Session Spot or a plain one (Library Exit)
+                const auto cumulative = self_->field("CumulativeScoring");
+                log.push_back(std::string("PARTY_PLAY scoring: ") + (cumulative && cumulative->truthy() ? "Session Spot (CumulativeScoring)" : "plain Spot Battle (not cumulative, as Library Exit)"));
+            }
             // ==== Better Party Play ==== 1-Up's chosen round (its spot only), and the rounds to play (solo / a chosen round)
             if (better) {
                 self_ = tweaks::with_round(self_, challenge_.type, round_choice);
@@ -520,10 +524,15 @@ public:
                     endless_ = false;
                 }
             }
+            // ==== QOL: the last run's two seconds ==== (sm::set_last_run_window) every Spot Battle (TU3's graph: Skate 3, Skate 2 and
+            // Skate 1 spots alike) gives its last run the 2 s after the timer too; Infinite Rounds' graph has it already
+            if (!endless_ && challenge_.type == 53)
+                if (auto window = sm::spot_battle_last_run_graph(graph)) graph = std::move(*window);
             runtime_ = std::make_unique<sm::ChallengeRuntime>(std::move(graph), runtime_self, challenge_.key);
         }
         round_plan_ = tweaks::round_plan(*self_, static_cast<int>(players_.size()), round_choice); // ==== Better Party Play ====
         skip_serial_ = 0; countdown_skips_ = 0; // a new context counts its countdowns from 0
+        ready_hold_ = false; ready_entry_ = ~0ull; // ==== Better Party Play ==== the 1-Up ready screen: none up in a new context
         manuals_.fill(manuals_rule_.value_or(true)); // ==== manuals connect ==== the activity starts: every player's row takes the rule
         sm::register_challenge_natives(*runtime_, *this, *context_);
         if (endless_) { // the join sources' natives (spot_battle_online_graph): Party Play has no join in play, no carried state
@@ -551,14 +560,26 @@ public:
     std::string error;
     int min_players = 2; // ==== Better Party Play ==== 1 with the built-in mod (TU3: 2..4)
     // ==== Better Party Play ==== (set before start()): the mod is on; 1-Up's round to play (1-based, 0 = All Rounds); the Party Play
-    // cutscenes (the intro fly-through, the presentations' scenes) played or not.
+    // cutscenes (the intro fly-through, the presentations' scenes) played or not; countdown: the 3-2-1 kept (the mod page's
+    // "3-2-1 Countdown", off by default: the mod removes it).
     bool better = false;
     int round_choice = 0;
     bool cutscenes = true;
+    bool countdown = false;
+    // ==== Better Party Play ==== (set before start()) "Press A to Start" in 1-Up: the ready screen before each run (tick). RECOVERED
+    // (skate3_challenge_lab 1up_univ_01 --party 2 --trace): TU3's 1up graph never calls FrontEnd.OpenPressADialog (spot_battle /
+    // hall_of_meat / skate do, between turns), so the switch had nothing to switch there (user 2026-12-08: "the press a to start
+    // toggle doesnt work in 1 up"). HOST: the host asks for the same ready screen itself.
+    bool ready_1up = false;
     // ==== Better Party Play ==== (set before start()) the mod page's Names: player i's name where it is not "" (else "Player N")
     std::array<std::string, 4> names;
-    // GO! for main.cpp's countdown HUD: once per removed 3-2-1.
-    bool take_countdown_skip() { const bool any = countdown_skips_ > 0; countdown_skips_ = 0; return any; }
+    // GO! for main.cpp's countdown HUD: once per removed 3-2-1 (kept back while the 1-Up ready screen holds the run: it shows after A).
+    bool take_countdown_skip() {
+        if (ready_hold_) return false;
+        const bool any = countdown_skips_ > 0; countdown_skips_ = 0; return any;
+    }
+    // The host's own 1-Up ready screen is up: the graph is held (no timers, no messages) until A (post "hudcomplete").
+    bool ready_held() const { return ready_hold_; }
     // The skater stays put while a turn is set up and counted in (TU3 pins him with AI.PinAI / the countdown; 1-Up pins only at the
     // game's start, so after a round reset the port's skater could roll during setup_run): with the mod on, held through setup_run
     // and countdown in every event, as through the graph's own pin.
@@ -725,7 +746,15 @@ public:
     bool finished() const { return context_ && context_->challenge_completed; }
 
     // A message from the HUD (the ready screen's A: hudcomplete; the end screen: hudcontinue / hudretry).
-    void post(const std::string& message) { if (runtime_) { runtime_->post(message, V::table()); runtime_->pump(); drain(); } }
+    void post(const std::string& message) {
+        if (!runtime_) return;
+        if (ready_hold_ && message == "hudcomplete") { // the host's own 1-Up ready screen answered: the graph never asked, so it gets nothing
+            ready_hold_ = false;
+            log.push_back("PARTY_PLAY 1-Up ready screen answered: the run goes on (Better Party Play)");
+            return;
+        }
+        runtime_->post(message, V::table()); runtime_->pump(); drain();
+    }
 
     void tick(const Tick& t) {
         if (!runtime_) return;
@@ -746,16 +775,18 @@ public:
             for (auto& d : delayed_) d.frames = std::min(d.frames, 1);
             const bool playing = tweaks::in_play(*runtime_);
             if (!playing) fast_reset_left_play_ = true; // the graph has left the run (its restart / setup_run took effect)
-            const auto& cd = context_->hud.countdown; // the skipped countdown's spawn hold runs its full time
-            if (fast_reset_left_play_) tweaks::fast_forward(*runtime_, cd.on && cd.serial == skip_serial_ ? cd.value : -1);
+            // the skipped countdown's spawn hold runs its full time, and so does a 3-2-1 the mod keeps ("3-2-1 Countdown" on)
+            if (fast_reset_left_play_) tweaks::fast_forward(*runtime_, tweaks::fast_forward_keep(*context_, skip_serial_, countdown));
             if ((fast_reset_left_play_ && playing) || ++fast_reset_frames_ > 900) { fast_reset_ = false; log.push_back("PARTY_PLAY round reset: playing again after " + std::to_string(fast_reset_frames_) + " updates (Better Party Play)"); }
         }
+        if (ready_hold_) { drain(); return; } // ==== Better Party Play ==== the 1-Up ready screen is up: the run waits (its timers too)
         update_nis();
         gameplay(t);
         runtime_->tick();
-        // ==== Better Party Play ==== no 3-2-1: the countdown's timer expires in the same update HUD2.StartCountdown named it, so the
-        // HUD never shows a number (main.cpp shows GO! on take_countdown_skip) and the graph starts the run on the next update
-        if (better && tweaks::skip_countdown(*runtime_, *context_, skip_serial_, tweaks::countdown_hold_seconds(spawn_hold_pending_))) {
+        // ==== Better Party Play ==== no 3-2-1 (unless its "3-2-1 Countdown" switch keeps it): the countdown's timer expires in the
+        // same update HUD2.StartCountdown named it, so the HUD never shows a number (main.cpp shows GO! on take_countdown_skip) and the
+        // graph starts the run on the next update
+        if (better && !countdown && tweaks::skip_countdown(*runtime_, *context_, skip_serial_, tweaks::countdown_hold_seconds(spawn_hold_pending_))) {
             if (spawn_hold_pending_) log.push_back("PARTY_PLAY round reset: GO! held " + std::to_string(tweaks::kResetSpawnHoldSeconds) + " s for the spawn");
             spawn_hold_pending_ = false; ++countdown_skips_; log.push_back("PARTY_PLAY 3-2-1 removed (Better Party Play)"); }
         // ==== Better Party Play ==== Infinite Rounds: End Challenge, taken at the first update the battle is in a turn (or its
@@ -771,6 +802,21 @@ public:
         if (better && tweaks::follow_rounds(*runtime_, *context_, round_plan_)) // ==== Better Party Play ==== solo 1-Up / a chosen round
             log.push_back("PARTY_PLAY rounds: " + std::string(tweaks::challenge_over(*runtime_) ? "the game ends after round " : "carried on after round ") +
                           std::to_string(round_plan_.rounds_done) + " (Better Party Play)");
+        // ==== Better Party Play ==== "Press A to Start" in 1-Up (ready_1up): the ready screen as the other games' graphs ask for it
+        // between turns ("Round N / Player N ready!"), here at each run's countdown (the player on show is the one to run, already at
+        // the round's start), every player count, not after a round reset (LB + D-pad Up answers the others' screens too). Asked in
+        // the update the countdown starts, after the 3-2-1's removal, so a screen answered at once (TAS) leaves every update as it
+        // was; while it is up the graph is not updated (tick's top), so the 3-2-1 or GO!'s hold starts after A.
+        if (ready_1up && better && tweaks::is_1up(*context_) && !fast_reset_ && !runtime_->failed() && runtime_->state() == "countdown" &&
+            runtime_->state_entries() != ready_entry_) {
+            ready_entry_ = runtime_->state_entries();
+            ready_hold_ = true;
+            context_->results.dialog = "press_a";
+            context_->results.press_a_player = std::max(0, shown_) + 1;
+            context_->results.press_a_round = round_plan_.rounds_done + 1;
+            log.push_back("PARTY_PLAY 1-Up ready screen asked by the host: round " + std::to_string(context_->results.press_a_round) + ", player " +
+                          std::to_string(context_->results.press_a_player) + " (Better Party Play: Press A to Start)");
+        }
         drain();
         if (finished() && !finished_reported_) { finished_reported_ = true; log.push_back("PARTY_PLAY challenge complete (winner " + std::to_string(context_->winner) + ")"); }
     }
@@ -778,6 +824,14 @@ public:
     // ==== manuals connect ==== whether the skater on show keeps a combo going through a manual (the scoring's
     // manuals_are_connectors): the challenge's rule from its start (manuals_rule_), changed by ChallengeManager.SetManualsAreConnectors
     bool manuals_connect() const { return shown_ >= 0 && shown_ < 4 ? manuals_[static_cast<std::size_t>(shown_)] : manuals_[0]; }
+    // ==== demo files v2 ==== what kind of spot it is, for a demo's label: the challenge's manuals rule (false = a "revert map", the
+    // competition players' word: the turn's trick banks at its landing even into a manual, Library Exit) and a Session Spot's
+    // CumulativeScoring (every trick of the turn adds up)
+    std::optional<bool> manuals_rule() const { return manuals_rule_; }
+    bool cumulative() const {
+        try { if (self_) if (const auto f = self_->field("CumulativeScoring")) return f->truthy(); } catch (const std::exception&) {}
+        return false;
+    }
     // A custom map's box (Custom): a plain Spot Battle box as the base game's plain Spot Battles (manuals do not keep the combo),
     // a Session Spot box (CumulativeScoring) as the retail Session Spots (not set); the other types are not set either.
     static std::optional<bool> custom_manuals_rule(const Custom& c) {
@@ -1174,6 +1228,7 @@ private:
     tweaks::RoundPlan round_plan_; // ==== Better Party Play ==== solo 1-Up / a chosen round (tweaks::follow_rounds)
     bool endless_ = false, end_pending_ = false, end_taken_ = false; // ==== Better Party Play ==== Infinite Rounds (a Spot Battle)
     int skip_serial_ = 0, countdown_skips_ = 0; // the 3-2-1 removed in tick (StartCountdown serial), GO! still to show
+    bool ready_hold_ = false; std::uint64_t ready_entry_ = ~0ull; // ==== Better Party Play ==== the 1-Up ready screen up; the countdown entry it was asked for
     // ==== Better Party Play ==== one spawn per turn setup. RECOVERED (the graphs, headless lab): a turn's setup moves the players in
     // steps: every player to the waiting spot, then the active one to the start (AI.RepositionAI), and Spot Battle / Hall of Meat's
     // countdown repeats that reposition on its 0.5 s timer; S.K.A.T.E. / 1-Up's SetPlayer calls go through each player. TU3 moves one

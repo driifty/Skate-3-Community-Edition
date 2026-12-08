@@ -135,6 +135,19 @@ host-visible buffer 11 %; CPU skinning (player + actors) 18 %; `cull_clusters` 8
   frames and the last frame draw on the host thread as before; `presented` counts at launch and is taken back if the draw
   reports no present. `SKATE3_RENDER_THREAD=0` = the old single-thread draw.
 - Golden run identical; `--validation` ride 1500 frames: 0 messages. Interleaved A/B: +6 to +15 %.
+- Only the host thread joins (2026-12-07, the Swap Skater hover's device lost; user: "hovering over a saved skater in swap skater
+  after saving another crashes the game", `vkQueueSubmit(upload) failed (VkResult -4)`). `load_character_swap` joined, and it runs on
+  the pickers' worker threads (Free Play / Swap Skater / Call Skater reads, Party Play's, an online player's look): the worker took
+  the draw in flight (`in_flight()` cleared), the host's next frame found nothing to join and went on (posed vertices, the draw's
+  inputs, the next draw queued) while the render thread still drew; `RenderWorker::run` then set `busy` false with that next job
+  still to run, so every later join returned at once, `replace_character`'s upload included: two threads on the queue, device lost.
+  Needs a host faster than the render thread (uncapped, vsync on, a visible window: the user's config), so hidden paced runs
+  never showed it. Fix: no join in `load_character_swap` (load_bundles reads files alone), `join_render` ignores (and logs
+  `RENDER_THREAD a join from another thread is ignored`) a call off the thread that launches the draws, and the worker stays busy
+  while a job is queued. Old since the render thread (786d1120, 2026-11-19), not the join-freeze change.
+- Check (HOST diagnostic `SKATE3_RENDER_THREAD_DELAY_MS=N`: each draw waits N ms first): Swap Skater, 24 hovers 90 frames apart,
+  delay 20, `SKATE3_HIDDEN_UNCAPPED=1`, `max_fps 0`. Old code: the worker took the in-flight draw on every hover, 20+ draws were
+  launched over a running one, `vkWaitForFences failed (VkResult -4)`, exit 1. Fixed: two runs, 24 previews each, no stolen join, no draw over a running one, exit 0.
 
 ### 4.7 Windows power throttling (EcoQoS)
 
@@ -413,3 +426,60 @@ San Vanelona); Windows logged AppHangB1 twice, so the game stopped responding (n
 - Other in-frame compiles: paint glow (ensure_paint_emission, paint_emission.frag: 1.7 KB of source) stays; it is small.
 - Also seen (not changed): starting the online game reads Skate 2's spatial index on the main thread (online_challenge::Host::
   load_skate2_own -> load_mission_spatial_index, 3.5 s without a frame).
+
+## 11. The online join freeze: a swapped skater no longer re-uploads the map (2026-12-06)
+
+User: "when joining a game or someone else join while your playing the game essentially freezes for a sec". Another player's skater
+swapped in (`DebugViewer::replace_extra_actors`) rebuilt and uploaded the whole scene on the game thread: University 531 / 547 ms.
+Now the skater model's part alone is replaced in place (`render::build_visual_model`, `VulkanRenderer::update_visual_model`): see
+research/ONLINE.md "The join freeze" for the design, the measurements and what is left. Diagnostics: `LIVE_UPLOAD` log lines (each
+swap's cost by step), `SKATE3_LIVE_UPLOAD=full` (the old whole upload), `--frame-timing` (`FRAME_SLOW` lines).
+
+## 12. Memory: the 10 GB (2026-12-08, branch `ram-usage`)
+
+User: "ram usage is high asf like 10gb if thats needed then explain why otherwise get that shi down". Private bytes (Task Manager's
+"Memory" column is close to it), hidden 1280x720 runs sampled once a second, and the user's own last_run.log (CE My version).
+
+- Where it came from:
+  - The map shader's driver compiles. map.frag is 1.2 M SPIR-V words (character) / 0.97 M (world); with no cache hit NVIDIA takes
+    25-60 s and ~0.6-0.9 GB for every pipeline built from it. (a) The first start after map.frag changed compiles the base set's
+    13 heavy pipelines on hardware_concurrency / 2 = 14 workers at once: 11.0 GB private, 9.7 GB working set, 64 s (5 workers
+    8.0 GB / 120 s, 3 workers 6.6 GB / 152 s; made cold with a throwaway specialization bit, the driver's own disk cache otherwise
+    answers). (b) The frame feature variants (4.16): every new mask compiled a whole set on two threads (+~2 GB for 1-3 minutes) and
+    up to 8 sets were kept. The user's session (weather, time of day, Edit Skater, Party Play, Skate 1) met a new mask every few
+    minutes, so a compile was running most of the time: Industrial 5.2 -> 7.2 -> 9.7 GB, Skate 1's San Vanelona 12.1 GB. University,
+    60 s: 4.7-6.9 GB with variants, 4.13 GB flat with `SKATE3_MAP_VARIANTS=0`.
+  - ChallengeDb (assets/src/challenge_db.cpp): every challenge vault it opened (hundreds, on the mission catalogue's thread) parsed
+    its own copy of data/db/skaterschema.vlt / .bin and of the whole name table: ~640 MB of small objects.
+- Changes:
+  - Variants (vk_renderer.cpp select_map_variant): a frame whose own mask has no set draws with the kept set that leaves out the
+    most blocks, every one of them off this frame too (what it leaves out could not have run; everything else is gated in the
+    shader as in the base set, so the picture is the base set's). The frame's own mask then compiles after 1800 frames of it
+    (`map_variant_settle_covered`), 90 as before when only the base set would draw. 4 sets kept (was 8), 1 compile thread (was 2).
+    The remembered masks compiled ahead come from the pipeline cache or not at all (VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_
+    REQUIRED_BIT, Vulkan 1.3 pipelineCreationCacheControl): a new build no longer cold-compiles masks the run may never use; one
+    the cache lacks leaves map-variants.txt ("MAP_VARIANT off=... was not in the pipeline cache: not compiled ahead").
+    `MAP_VARIANT using ... (a kept set within the mask)` marks the covering set.
+  - The base set's workers (compile_map_pipelines): as many as the free memory holds at ~1 GB each with 3 GB left over
+    (GlobalMemoryStatusEx), at most hardware_concurrency / 2. With the memory free the first start keeps its 64 s; a PC without it
+    no longer pages. From the cache each job is ~0.1 s whatever the count.
+  - attrib_vlt.hpp `AttribSchema`: the parsed schema pair and its names, shared by every AttribDatabase loaded over it
+    (`AttribDatabase::load(schema, vlt, bin)`); a `NameTable` can sit over a shared base. ChallengeDb parses the schema once.
+- Results (same exe before / after): loading screen 1.73 -> 0.99 GB; University after the load 3.8 -> 3.0 GB; University 80 s
+  session mean / max 5.70 / 6.90 -> 3.61 / 3.73 GB; six Challenge Map trips University <-> Industrial (`SKATE3_TEST_TELEPORT`, 600 frames
+  each): mean 5.66 -> 4.07 GB, max 7.43 -> 4.73 GB, no cold compile (Industrial's mask 0x80538 drew with the kept 0x80138); Skate 1's
+  San Vanelona after the load 5.2 -> 4.3 GB, 80 s mean / max 7.17 / 8.75 -> 5.77 / 6.37 GB (its own
+  mask compiling cold on one thread meanwhile). ctest -E world_query_candidate 251/251.
+- Kept, because something needs it (operator new, University; Skate 1 in brackets):
+  - the decoded district for a reload of the same map (Edit Skater / Party Play / a trip back): ~200 MB (~560 MB);
+  - the animation clips decoded ahead (4.11, no 1.5-3.5 ms hitches): 178 MB;
+  - the streamed Tex copies of the cells loaded now (WorldTextureStream `streamed_high`): re-applied when the map is uploaded again
+    (`current()`), dropped when the cell unloads: 90-240 MB;
+  - the Glow Painter's world triangles (render::GlowPaintPicker: the brush and the painted street lamps): 96 MB (300 MB);
+  - collision 90 MB (202 MB) and the off-board BoardWorld ~110 MB;
+  - the rest of the private bytes (~1.5-2.5 GB) is the driver's: device memory's host side, the pipelines, the pipeline cache.
+- Tools: `SKATE3_ALLOC_REPORT_MB=N` (tools/deck_viewer/alloc_report.cpp, the exe's operator new / delete): every allocation of N MB or
+  more and a sample of the smaller ones (one per `SKATE3_ALLOC_REPORT_SAMPLE_KB`, default 512, allocated bytes) by call
+  stack, printed every `SKATE3_ALLOC_REPORT_SECONDS` (20) as ALLOC_REPORT lines. Function names need the exe's own PDB: Release
+  builds write none, so link the measuring exe with the environment variable `LINK=/DEBUG:FULL` (a stale skate 3.pdb gives wrong
+  names; /OPT:ICF still folds a few). The `LOADING cpu` / `LOADING gpu phase` lines now end with private_mb / peak_working_set_mb.

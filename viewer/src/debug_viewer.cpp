@@ -9,6 +9,7 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/skater_model.hpp"
+#include "skate3/assets/full_character.hpp" // ==== full characters ==== the retarget of a skeleton of its own
 #include "skate3/assets/ropa.hpp" // ==== cloth / hair ==== TU3 ROPA (research/CLOTH_HAIR.md)
 #include "skate3/render/animation_time.hpp"
 #include "skate3/render/collision_mesh.hpp"
@@ -38,6 +39,7 @@
 #include "skate3/assets/cas_set.hpp" // ==== Create-A-Skater ==== the character-creator set from miscload.big
 #include "skate3/assets/trick_guide.hpp" // ==== trick guide ==== the trick guide stage from miscload.big
 #include "win32_window.hpp"
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -45,6 +47,7 @@
 #include <psapi.h>
 #include <share.h>
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <condition_variable>
 #include <mutex>
@@ -935,6 +938,14 @@ struct DebugViewer::Impl {
     std::vector<assets::SkateVertex> posed_board;
     std::optional<assets::SkaterModel> character; // GPU material ids, after the board
     std::vector<Mat4> character_poses;
+    // ==== demo files ==== set_character_joint_poses_named's map (for the names / table it was made for): per live joint the
+    // recorded index it takes, else -1
+    std::vector<std::string> pose_map_names, pose_map_live;
+    std::vector<std::int32_t> pose_map;
+    // ==== cigarette smoke ==== character_lip_prop_tip's part, found once per character model (its vertex array): the joint and the
+    // bind-space point of the lip prop's lit end, or none
+    const void* lip_prop_model = nullptr; std::size_t lip_prop_vertices = 0;
+    std::optional<std::pair<std::size_t, std::array<float, 3>>> lip_prop_tip;
     // Living world actors (ViewerOptions::extra_actor_models): the shared bundle (GPU material ids, like
     // `character`), the latest poses and, once needed, the collapsed vertices that hide the instance. Their slices of
     // posed_board persist between frames: an instance is re-skinned only when set_extra_actor_poses changed it (`dirty`).
@@ -962,6 +973,7 @@ struct DebugViewer::Impl {
         std::vector<assets::SkateTexture> textures;
         std::uint32_t material_first = 0;
         ActorBundleMaterials gpu;
+        std::uint32_t serial = 0; // ==== live looks ==== its number in the texture serials (live_texture_serials; 0: none yet)
     };
     std::vector<ExtraBundleSource> extra_bundle_sources;
     std::size_t player_vertex_end = 0; // posed_board: [0, board_vertex_count) board, then the character up to here, then the extra actors
@@ -1000,7 +1012,9 @@ struct DebugViewer::Impl {
                 bool r = false;
                 std::exception_ptr e;
                 try { r = j(); } catch (...) { e = std::current_exception(); }
-                { const std::lock_guard lock(m); result = r; error = e; busy = false; }
+                // (a job submitted while this one ran keeps the worker busy: wait() must not return while it draws. It was set
+                // false here, so after one draw launched without a join the host's joins stopped waiting: 2026-12-07)
+                { const std::lock_guard lock(m); result = r; error = e; busy = static_cast<bool>(job); }
                 finished.notify_all();
             }
         }
@@ -1035,7 +1049,18 @@ struct DebugViewer::Impl {
     // One draw in flight at a time, process-wide (viewers can share a renderer: the loading screen's, then the game's): joining
     // waits for it whichever viewer launched it. Only the host thread launches and joins.
     static Impl*& in_flight() { static Impl* owner = nullptr; return owner; }
+    // The thread that launches the draws (the host's). A join from any other thread is ignored: it took the draw in flight from
+    // the host, whose next frame then went on (posed vertices, the draw's inputs, the next draw queued) while the render thread
+    // still drew, and every later join stopped waiting: the Swap Skater hover's device lost (2026-12-07, user: "hovering over a
+    // saved skater in swap skater after saving another crashes the game"; the picker's read called load_character_swap, which
+    // joined, on its worker since 2026-11-19).
+    static std::atomic<std::thread::id>& host_thread() { static std::atomic<std::thread::id> id{}; return id; }
     static void join_render() {
+        if (const auto host = host_thread().load(); host != std::thread::id{} && host != std::this_thread::get_id()) {
+            static std::atomic<int> told{0};
+            if (told++ < 3) std::cout << "RENDER_THREAD a join from another thread is ignored (only the host thread joins its draws)\n";
+            return;
+        }
         Impl* owner = std::exchange(in_flight(), nullptr);
         if (!owner) return;
         owner->draw_in_flight = false;
@@ -1073,7 +1098,14 @@ struct DebugViewer::Impl {
         draw_params.board_vertex_changes = draw_board_changes;
         draw_in_flight = true;
         in_flight() = this;
-        render_worker->submit([this] { return renderer->draw_frame(draw_params, nullptr); });
+        host_thread() = std::this_thread::get_id();
+        // HOST diagnostic SKATE3_RENDER_THREAD_DELAY_MS=N: each draw waits N ms first (a slow GPU frame: widens any host / render
+        // thread overlap, the check of the Swap Skater device lost)
+        static const int delay_ms = [] { char* v = nullptr; std::size_t n = 0; int ms = 0; if (_dupenv_s(&v, &n, "SKATE3_RENDER_THREAD_DELAY_MS") == 0 && v) ms = std::atoi(v); std::free(v); return std::clamp(ms, 0, 200); }();
+        render_worker->submit([this] {
+            if (delay_ms) std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+            return renderer->draw_frame(draw_params, nullptr);
+        });
     }
     void wait_collision_readers() { if (collision_readers.empty()) return; for (auto& w : collision_readers) w(); collision_readers.clear(); }
     // posed_board ranges [first, count) written since the renderer last took them (FrameParams::board_vertex_changes); all of it
@@ -1084,6 +1116,7 @@ struct DebugViewer::Impl {
     float character_hand_curl{};
     std::array<float,2> board_steering{};
     float board_wobble_tilt=0.f,board_wobble_squish=0.f;
+    bool board_at_rest=false; // set_board_at_rest: the trucks as built (a held board)
     std::size_t board_vertex_count = 0;
     std::optional<RetailShadowData> retail_shadows;
     DebugDraw debug;
@@ -1137,6 +1170,8 @@ struct DebugViewer::Impl {
     // ==== replay-camera-menu ==== set_replay_look (one frame) and the inputs of the default colour matrix (post_fx/colour_matrix, the
     // stand-in for TU3's block A at Presentation+0x7A90, whose fill was not traced: PROVISIONAL)
     std::optional<DebugViewer::ReplayLook> replay_look;
+    bool cameraman = false; // ==== cameraman ==== set_cameraman: the fisheye final pass in play
+    bool cameraman_logged = false;
     std::optional<render::FrameParams::ReplayFx> replay_fx; // ==== replay studio ==== set_replay_fx (one frame)
     float host_bloom_medium = 1.f, host_bloom_fine = 1.f;     // ==== Realistic Mod ==== set_host_bloom
     std::array<float, 3> host_lens{1.f, 1.f, 1.f};             // ==== Realistic Mod ==== set_host_lens (x lens_warp)
@@ -1648,6 +1683,69 @@ struct DebugViewer::Impl {
     struct UploadedMap { std::uint32_t id = 0; assets::SkateTexture texture; };
     std::map<std::pair<std::string, std::uint32_t>, UploadedMap> character_maps;
     bool keeps_live() const { return options.live_character || options.live_actor_looks; }
+    // ==== live looks ==== (HOST; user 2026-12-06: "when joining a game or someone else join while your playing the game essentially
+    // freezes for a sec") With options.live_actor_looks (online play: other players' skaters are swapped in mid-game) the scene's
+    // upload keeps room after the skater model's data and these are the counts of that upload (render::VisualModelBase): a swap
+    // then replaces the model's part alone (VulkanRenderer::update_visual_model) instead of building and uploading the whole map
+    // again (University, measured: 540 ms on the game thread; research/ONLINE.md "The join freeze").
+    std::optional<render::VisualModelBase> live_upload_base;
+    // A serial per model texture (render::VisualMapData::model_texture_serials): the renderer keeps the image of a texture whose
+    // serial comes again, so a swap uploads the new skater's textures only.
+    // - A bundle's textures never change: (the bundle's own number, index).
+    // - The board's and the character's (the model's first textures) are named by their pixels, since their list is not the same
+    //   from one build to the next: the load attaches the material maps once, a rebuild attaches them again after the kept
+    //   board's (assets::attach_material_maps appends), and a bank's words hold texture ids that move with it. The name is a
+    //   hash of the texture's name, size and bytes (every byte up to 64 KB: the banks and strips; 4096 spread samples of a
+    //   larger one), of how many equal ones came before it, and of a generation that moves on when replace_character gives
+    //   another board or character (so a large texture edited in a small place is never taken for the old one).
+    std::uint64_t live_player_generation = 1;
+    std::uint32_t live_bundle_serials = 0;
+    static std::uint64_t texture_sample_hash(const assets::SkateTexture& t) {
+        std::uint64_t h = 0x9E3779B97F4A7C15ull;
+        const auto mix = [&](std::uint64_t v) { h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2); h *= 0xFF51AFD7ED558CCDull; h ^= h >> 33; };
+        const auto bytes = [&](const std::uint8_t* data, std::size_t size) {
+            mix(size);
+            const std::size_t step = size <= 65536 ? 1 : size / 4096;
+            for (std::size_t i = 0; i < size; i += step) mix(data[i]);
+        };
+        for (const char c : t.name) mix(static_cast<unsigned char>(c));
+        mix(t.width);
+        mix(t.height);
+        bytes(t.rgba.data(), t.rgba.size());
+        if (t.original) {
+            mix(t.original->width);
+            mix(t.original->height);
+            bytes(t.original->data.data(), t.original->data.size());
+        }
+        return h;
+    }
+    std::vector<std::uint64_t> live_texture_serials(std::span<const assets::SkateTexture> player, bool with_bundles) {
+        std::vector<std::uint64_t> serials;
+        std::unordered_map<std::uint64_t, std::uint64_t> seen;
+        for (const auto& t : player) {
+            std::uint64_t h = texture_sample_hash(t) ^ (live_player_generation * 0xD6E8FEB86659FD93ull);
+            h ^= seen[h]++ * 0xA24BAED4963EE407ull; // the n-th texture with these pixels
+            serials.push_back((h >> 1) | (std::uint64_t{1} << 63));
+        }
+        if (with_bundles)
+            for (auto& src : extra_bundle_sources) {
+                if (!src.serial) src.serial = ++live_bundle_serials;
+                for (std::size_t i = 0; i < src.textures.size(); ++i) serials.push_back((std::uint64_t{src.serial} << 20) | i);
+            }
+        return serials;
+    }
+    void keep_live_room(VisualMapData& data) {
+        live_upload_base.reset();
+        if (!options.live_actor_looks || !data.model_material_first || !data.model_texture_first) return;
+        const std::size_t model_indices = (data.opaque_indices.size() - data.map_opaque_count) + (data.blend_indices.size() - data.map_blend_count) +
+                                          data.hair_indices.size();
+        // HOST sizes: twice this model and 1.5 million indices / 200 000 vertices more (a few MB); a model past them takes the old route
+        data.reserve_model_indices = static_cast<std::uint32_t>(2 * model_indices + 1'500'000);
+        data.reserve_model_vertices = data.model_vertex_count + 200'000;
+        data.reserve_model_materials = 1024;
+        live_upload_base = render::VisualModelBase{data.model_vertex_first, data.model_material_first - 1, data.model_texture_first - 1,
+                                                   static_cast<std::uint32_t>(data.opaque_indices.size() + data.blend_indices.size() + data.hair_indices.size())};
+    }
     bool keeps_actor_sources() const { return (options.live_character && options.swap_with_extra_actors) || options.live_actor_looks; }
     // ==== cloth / hair ==== TU3 ROPA over the posed character (research/CLOTH_HAIR.md): after the skinning, before the upload.
     void apply_character_cloth(std::span<assets::SkateVertex> posed) {
@@ -1727,6 +1825,24 @@ struct DebugViewer::Impl {
             const auto parent = skin.joint_parents[source];
             parents[j] = parent < 0 ? -1 : slot[static_cast<std::size_t>(parent)];
         }
+        // ==== full characters ==== a skeleton of its own (full_character.hpp): its rest positions, its driven set and its own hierarchy
+        // onto the live table; a live joint it lacks (no vertex of it rides one) stays driven at its bind
+        if (!skin.rest.empty() && skin.rest.size() == skin.joint_names.size() && skin.driven.size() == skin.joint_names.size()) {
+            std::vector<std::array<float, 3>> rest(table.size(), std::array<float, 3>{0, 0, 0});
+            std::vector<std::uint8_t> driven(table.size(), 1);
+            for (std::size_t k = 0; k < table.size() && k < inverse.size(); ++k) {
+                const auto& ib = inverse[k]; // its bind position: the inverse bind's inverse (rigid)
+                for (int a = 0; a < 3; ++a) rest[k][std::size_t(a)] = -(ib[std::size_t(a) * 4] * ib[12] + ib[std::size_t(a) * 4 + 1] * ib[13] + ib[std::size_t(a) * 4 + 2] * ib[14]);
+            }
+            for (std::size_t j = 0; j < skin.joint_names.size(); ++j) {
+                rest[slot[j]] = skin.rest[j];
+                driven[slot[j]] = skin.driven[j];
+                const auto parent = skin.joint_parents[j];
+                parents[slot[j]] = parent < 0 ? -1 : slot[static_cast<std::size_t>(parent)];
+            }
+            skin.rest = std::move(rest);
+            skin.driven = std::move(driven);
+        }
         for (auto& joints : skin.joints)
             for (auto& j : joints) j = slot[j];
         skin.joint_names = std::move(table);
@@ -1739,6 +1855,7 @@ struct DebugViewer::Impl {
         const bool new_board = board.has_value();
         if (new_board) live_board = std::move(*board); // the new maps go on it below, as the load attaches its maps to the board
         if (options.live_actor_looks) { live_character_source = next; live_character_maps = maps; } // ==== online ====
+        ++live_player_generation; // ==== live looks ==== the board's and the character's textures are new ones
         return rebuild_live_upload(std::move(next), maps, new_board);
     }
 
@@ -1746,8 +1863,17 @@ struct DebugViewer::Impl {
     // joint table already the live one, its maps attached), then every extra actor bundle and instance. The second half of
     // replace_character, shared with replace_extra_actors.
     bool rebuild_live_upload(assets::SkaterModel next, const std::vector<assets::MaterialMap>& maps, bool new_board) {
+        const auto rebuild_began = std::chrono::steady_clock::now();
+        auto rebuild_mark = rebuild_began;
+        std::ostringstream rebuild_times;
+        const auto lap = [&](const char* what) {
+            const auto now = std::chrono::steady_clock::now();
+            rebuild_times << ' ' << what << ' ' << std::chrono::duration<double, std::milli>(now - rebuild_mark).count();
+            rebuild_mark = now;
+        };
         const auto posed_joints = character->skin->joint_names.size();
         auto merged = *live_board;
+        lap("board");
         // The build's Retail_SkateBoard / Truck / Wheel banks (the deck, trucks and wheels picked, CorrectSkateboard's editor
         // twin) go on the board too: attaching them to the skater alone kept the board as loaded.
         if (!maps.empty()) try { assets::attach_material_maps(merged, maps); }
@@ -1759,6 +1885,7 @@ struct DebugViewer::Impl {
             for (auto& v : next_rigid->vertices) v.material += static_cast<std::uint32_t>(live_map->materials.size());
         }
         merge_character(merged, next);
+        lap("character");
         if (keep_export) export_model = merged; // ==== Cosmetic Builder ==== (before the textures move to the upload)
         character_maps.clear(); // ==== hex colours ==== what patch_character_maps recolours (the upload puts the map's textures first)
         for (const auto& m : merged.materials) {
@@ -1768,16 +1895,32 @@ struct DebugViewer::Impl {
             };
             keep(m.native_params, 4);
             if (m.host_pbr) keep(m.params, 11);
+            if (m.name == "Retail_SkateBoard") { // ==== griptape ==== the map the grip is painted on (its place only: an image patch replaces it)
+                std::uint32_t local = m.host_pbr ? m.albedo : 0u;
+                if (!m.host_pbr && m.native_params && m.native_params <= merged.textures.size()) {
+                    const auto& bank = merged.textures[m.native_params - 1].rgba;
+                    const auto word = [&](std::size_t i) { std::uint32_t v = 0; for (std::size_t b = 0; b < 4; ++b) v |= std::uint32_t(bank[i * 4 + b]) << (8 * b); return v; };
+                    if (bank.size() >= 28 && word(0)) local = m.native_params - word(6) + word(0); // as map.frag's s3_native_texture
+                }
+                if (local && local <= merged.textures.size())
+                    character_maps[{m.name, m.host_pbr ? 12u : 5u}] = {static_cast<std::uint32_t>(live_map->textures.size()) + local, {}};
+            }
         }
         // The extra actors (swap_with_extra_actors) after the new character, as the load appends them: each bundle's materials and
         // textures, then every instance's slice (hidden until posed again).
         std::vector<std::uint32_t> actor_first, actor_count;
         std::vector<ActorBundleMaterials> actor_gpu;
+        // ==== live looks ==== the bundles' textures follow the board's and the character's in the model's texture order, but stay in
+        // their bundles here (no copy): update_visual_model takes them by pointer, a whole upload appends them below.
+        const std::size_t player_textures = merged.textures.size();
+        std::size_t model_texture_count = player_textures;
+        const bool with_bundles = !extra_actors.empty();
         if (!extra_actors.empty()) {
             const auto map_materials = static_cast<std::uint32_t>(live_map->materials.size());
             for (auto& src : extra_bundle_sources) {
                 const auto material_base = static_cast<std::uint32_t>(merged.materials.size());
-                const auto texture_base = static_cast<std::uint32_t>(merged.textures.size());
+                const auto texture_base = static_cast<std::uint32_t>(model_texture_count);
+                model_texture_count += src.textures.size();
                 for (auto m : src.materials) {
                     if (m.albedo) m.albedo += texture_base;
                     if (m.normal) m.normal += texture_base;
@@ -1786,13 +1929,17 @@ struct DebugViewer::Impl {
                     if (m.native_params) m.native_params += texture_base;
                     merged.materials.push_back(m);
                 }
-                merged.textures.insert(merged.textures.end(), src.textures.begin(), src.textures.end());
                 // the bundle's vertices hold GPU ids (the map's count + its first in the skater model): move them to the new first
                 for (auto& v : src.model->vertices) v.material = v.material - src.material_first + material_base;
                 src.material_first = material_base;
                 src.gpu.first = material_base;
                 actor_gpu.push_back(src.gpu);
             }
+            lap("bundles");
+            std::size_t actor_vertices = 0, actor_indices = 0;
+            for (const auto& actor : extra_actors) { actor_vertices += actor.model->vertices.size(); actor_indices += actor.model->indices.size(); }
+            merged.vertices.reserve(merged.vertices.size() + actor_vertices);
+            merged.indices.reserve(merged.indices.size() + actor_indices);
             for (auto& actor : extra_actors) {
                 const auto first = static_cast<std::uint32_t>(merged.vertices.size());
                 for (auto v : actor.model->vertices) {
@@ -1808,10 +1955,52 @@ struct DebugViewer::Impl {
                 actor_count.push_back(static_cast<std::uint32_t>(actor.model->vertices.size()));
             }
         }
+        lap("actors");
+        const std::vector<std::uint64_t> model_serials = live_texture_serials(merged.textures, with_bundles); // (no extra actors: no bundles in this model)
+        lap("serials");
+        // ==== live looks ==== the model's part alone, in place, when the upload kept room for it (keep_live_room) and still is
+        // the map this viewer holds; SKATE3_LIVE_UPLOAD=full (A/B) or a model that does not fit: the whole map again, as before.
+        static const bool whole_upload = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_LIVE_UPLOAD") == 0 && v && std::string_view(v) == "full"; std::free(v); return on; }();
+        bool updated = false;
+        if (!whole_upload && live_upload_base && live_upload_base->materials == live_map->materials.size() && live_upload_base->textures == live_map->textures.size() &&
+            live_upload_base->vertices == live_map->geometry.vertices.size()) {
+            auto update = build_visual_model(*live_upload_base, merged);
+            lap("lists");
+            if (!extra_actors.empty()) {
+                attach_actor_instances(update, merged, actor_first, actor_count);
+                for (const auto& bundle : actor_gpu) // (update.materials[0] is GPU material map count + 1)
+                    for (std::size_t k = 0; k < bundle.colorize.size(); ++k) {
+                        auto& m = update.materials[bundle.first + k];
+                        m.flags |= bundle.slot << render::visual_material_flags::actor_slot_shift;
+                        if (bundle.slot && bundle.colorize[k]) m.flags |= render::visual_material_flags::colorize;
+                    }
+            } else update.skater_triangle_position = {};
+            lap("instances");
+            std::vector<const assets::SkateTexture*> model_textures;
+            model_textures.reserve(model_texture_count);
+            for (const auto& t : merged.textures) model_textures.push_back(&t);
+            if (with_bundles)
+                for (const auto& src : extra_bundle_sources)
+                    for (const auto& t : src.textures) model_textures.push_back(&t);
+            const std::size_t model_vertices = update.vertices.size(), model_indices = update.indices.size();
+            updated = renderer->update_visual_model(std::move(update), model_textures, model_serials);
+            lap("update");
+            // HOST diagnostic: what the swap costs the frame it runs in, by step (ms)
+            if (updated)
+                std::cout << "LIVE_UPLOAD model updated in " << std::chrono::duration<double, std::milli>(rebuild_mark - rebuild_began).count() << " ms:"
+                          << rebuild_times.str() << " (" << model_vertices << " model vertices, " << model_indices << " indices, "
+                          << model_textures.size() << " model textures, the first " << player_textures << " the board's and the character's; the map as uploaded)\n";
+            else std::cout << "LIVE_UPLOAD model update refused (it does not fit the room the upload kept): the whole map is uploaded again\n";
+        }
+        if (!updated) {
         auto data = build_visual_map(*live_map, &merged);
+        lap("visual_map");
         attach_map_islands(data, *live_map);
+        lap("islands");
         render::sort_host_runs_spatially(data); // ==== optimize ==== full HOST cull blocks for maps without islands
+        lap("sort");
         attach_residency(data);
+        lap("residency");
         if (!extra_actors.empty()) {
             attach_actor_instances(data, merged, actor_first, actor_count);
             for (const auto& bundle : actor_gpu) // as the load: their GPU materials follow the map's (map count + skater index + 1)
@@ -1822,13 +2011,24 @@ struct DebugViewer::Impl {
                 }
         } else data.skater_triangle_position = {}; // no living-world instances here
         keep_foliage_cutoffs(data, *live_map);
+        keep_live_room(data); // ==== live looks ====
+        data.model_texture_serials = model_serials;
+        if (with_bundles) // (left in their bundles above)
+            for (const auto& src : extra_bundle_sources) merged.textures.insert(merged.textures.end(), src.textures.begin(), src.textures.end());
         std::vector<assets::SkateTexture> textures = live_map->textures;
         textures.insert(textures.end(), std::make_move_iterator(merged.textures.begin()), std::make_move_iterator(merged.textures.end()));
+        lap("textures");
         renderer->upload_visual_map(data, textures);
+        lap("upload");
         if (world_textures) { // ==== world streaming ==== the re-upload dropped the swapped-in copies: give them back
             for (const auto& c : world_textures->current())
                 if (const auto it = world_texture_ids.find(c.key); it != world_texture_ids.end()) renderer->stream_map_texture(it->second, c.high);
             renderer->flush_streamed_textures();
+        }
+        lap("restream");
+        // HOST diagnostic: what a rebuild of the scene's upload costs the frame it runs in, by step (ms)
+        std::cout << "LIVE_UPLOAD rebuilt in " << std::chrono::duration<double, std::milli>(rebuild_mark - rebuild_began).count() << " ms:" << rebuild_times.str()
+                  << " (" << data.vertices.size() << " vertices, " << textures.size() << " textures)\n";
         }
         for (auto& v : next.vertices) v.material += static_cast<std::uint32_t>(live_map->materials.size());
         if (next_rigid) {
@@ -1867,6 +2067,32 @@ struct DebugViewer::Impl {
         };
         for (const auto& p : patches) {
             auto& kept = character_maps.at({p.material, p.kind});
+            if (p.image) { // ==== griptape ==== the whole map, with its mips (a box filter)
+                for (auto& m : live_character_maps) if (m.material == p.material && m.kind == p.kind) m.texture = *p.image;
+                auto gpu = std::make_shared<assets::GpuTexture>();
+                gpu->format = assets::GpuTextureFormat::b8g8r8a8;
+                gpu->width = p.image->width;
+                gpu->height = p.image->height;
+                gpu->data = p.image->rgba;
+                for (std::size_t i = 0; i + 3 < gpu->data.size(); i += 4) std::swap(gpu->data[i], gpu->data[i + 2]);
+                gpu->levels.push_back({gpu->width, gpu->height, 0, gpu->data.size()});
+                for (auto from = gpu->levels.back(); from.width > 1 || from.height > 1; from = gpu->levels.back()) {
+                    const std::uint32_t w = std::max(1u, from.width / 2), h = std::max(1u, from.height / 2);
+                    const std::size_t offset = (gpu->data.size() + 15) & ~std::size_t(15), bytes = std::size_t(w) * h * 4;
+                    gpu->data.resize(offset + bytes);
+                    const auto* src = gpu->data.data() + from.offset;
+                    auto* dst = gpu->data.data() + offset;
+                    for (std::uint32_t y = 0; y < h; ++y)
+                        for (std::uint32_t x = 0; x < w; ++x) {
+                            const std::size_t x0 = x * 2, x1 = std::min(x * 2 + 1, from.width - 1), y0 = std::size_t(y * 2) * from.width, y1 = std::size_t(std::min(y * 2 + 1, from.height - 1)) * from.width;
+                            for (std::size_t c = 0; c < 4; ++c)
+                                *dst++ = static_cast<std::uint8_t>((src[(y0 + x0) * 4 + c] + src[(y0 + x1) * 4 + c] + src[(y1 + x0) * 4 + c] + src[(y1 + x1) * 4 + c] + 2) / 4);
+                        }
+                    gpu->levels.push_back({w, h, offset, bytes});
+                }
+                renderer->stream_map_texture(kept.id, std::move(gpu));
+                continue;
+            }
             assets::patch_material_map_words(kept.texture, p.words);
             patch_kept(p);
             // a one-row RGBA8 map as B8G8R8A8 (the stream path's 8-bit format): R and B trade bytes, sampled values the same
@@ -1928,8 +2154,13 @@ struct DebugViewer::Impl {
         auto value=result.get();
         const auto now=std::chrono::steady_clock::now();
         // ==== loading times ==== at_ms: since this viewer's construction began (the gaps between steps are main-thread work)
+        PROCESS_MEMORY_COUNTERS_EX pm{};
+        pm.cb=sizeof(pm);
+        const bool have_memory=K32GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pm),sizeof(pm));
         std::cout<<"LOADING cpu line="<<site.line()<<" elapsed_ms="<<std::chrono::duration<double,std::milli>(now-began).count()
-                 <<" at_ms="<<std::chrono::duration<double,std::milli>(now-constructed_at).count()<<'\n';
+                 <<" at_ms="<<std::chrono::duration<double,std::milli>(now-constructed_at).count();
+        if(have_memory)std::cout<<" private_mb="<<(pm.PrivateUsage>>20)<<" peak_working_set_mb="<<(pm.PeakWorkingSetSize>>20);
+        std::cout<<'\n';
         return value;
     }
 
@@ -2959,6 +3190,23 @@ struct DebugViewer::Impl {
             if(skater)textures.insert(textures.end(),std::make_move_iterator(skater->textures.begin()),std::make_move_iterator(skater->textures.end()));
             auto visual_data=std::move(*prepared_visual);
             keep_foliage_cutoffs(visual_data,visual);
+            keep_live_room(visual_data); // ==== live looks ==== room for the skaters swapped in later
+            if (live_upload_base && skater) { // the model's textures: the board's and the character's, then each bundle's (as merged above)
+                const std::span<const assets::SkateTexture> model_textures = std::span<const assets::SkateTexture>(textures).last(skater->textures.size());
+                std::size_t bundle_textures = 0;
+                for (const auto& src : extra_bundle_sources) bundle_textures += src.textures.size();
+                bool aligned = bundle_textures <= model_textures.size();
+                if (aligned) { // each bundle's textures where this numbering says they are (by name and size), else no serials
+                    std::size_t at = model_textures.size() - bundle_textures;
+                    for (const auto& src : extra_bundle_sources)
+                        for (const auto& t : src.textures) {
+                            const auto& u = model_textures[at++];
+                            aligned = aligned && u.name == t.name && u.width == t.width && u.height == t.height && u.rgba.size() == t.rgba.size();
+                        }
+                }
+                if (aligned) visual_data.model_texture_serials = live_texture_serials(model_textures.first(model_textures.size() - bundle_textures), true);
+                else std::cout << "LIVE_UPLOAD the load's model textures are not the board's and character's followed by the bundles': no texture serials (the first swap uploads them all)\n";
+            }
             // Living world bundles: their GPU materials follow the map's (build_visual_map: map count + skater index + 1).
             for (const auto& bundle : actor_bundle_materials)
                 for (std::size_t k = 0; k < bundle.colorize.size(); ++k) {
@@ -3792,15 +4040,17 @@ struct DebugViewer::Impl {
                     }
                     poses = board_skin_poses(*rigid_board->board_rig, poses, options.board_truck_frames,
                                             options.board_truck_rest_height, board_steering,
-                                            board_wobble_tilt, board_wobble_squish);
+                                            board_wobble_tilt, board_wobble_squish, board_at_rest);
                 }
                 else for(std::size_t i=0;i<7;++i) poses[i]=multiply(poses[i],options.board_inverse_rest[i]);
                 // ==== cheat codes ==== hoverboards (mcfly): TU3's pose pass 0x8278E270 sets the local scale of Truck_Front and
                 // Truck_Back to (0, 0, 0, 1), and the wheels below them in the skater presentation hierarchy go with them. The port's
                 // board is seven independent rigid bodies (0..3 wheels, 4 / 5 trucks, 6 deck), so the six non-deck bodies get the zero
                 // scale about their own pose origin; the deck and the physics are untouched.
-                if (board_trucks_hidden)
-                    for (std::size_t i = 0; i < 6; ++i)
+                // ==== plugins ==== the player hidden (set_player_hidden: a plugin mod has him, First Person Bhop): his whole board at zero
+                // scale, the deck too (the stream also carries the people and props, which stay)
+                if (board_trucks_hidden || player_hidden)
+                    for (std::size_t i = 0; i < (player_hidden ? 7u : 6u); ++i)
                         for (unsigned c = 0; c < 3; ++c) for (unsigned r = 0; r < 3; ++r) poses[i][c * 4 + r] = 0.f;
                 // posed_board: [board | character | extra actors in instance order]. The board and the character are skinned into it every
                 // frame; an extra actor keeps its slice until its poses change (`dirty`). Skinning writes in place (no per-frame vectors),
@@ -4112,6 +4362,22 @@ struct DebugViewer::Impl {
                 else std::cout << "CHEAT zombie filter unavailable: " << (zombie_colour ? "the post-fx data did not load" : "db.big has no post_fx/colour_matrix_zombiemode") << '\n';
             }
         } else if (!zombie_look) zombie_look_logged = false;
+        // ==== cameraman ==== Game Settings > Cameraman (ProfileBackEnd +0xA5). R: PostFX 0x827F4D28 makes the post-effect set 4414 while
+        // the byte is set, and 4414's bits 0x20 / 0x1000 make the final pass 827EE180 draw postfx_basictex_fisheyePS in play, with no NIS
+        // (research/park_editor/remaining.md, post-effect set). The lens is the Party Play intro's above: f_Fisheye_Warp = postfx/main's
+        // warp, the vignette_gradient edge, tint (0, 1, 0, 0). Not ported from 4414: its full uber and DOF / motion blur passes (the
+        // port's post chain has no switch for them). Over the Replay Editor's or zombie look it adds the lens to that copy.
+        if (cameraman && !photo_frame && lens_warp) {
+            auto& q = photo_params ? *photo_params : photo_params.emplace(params); // a copy: `params` persists
+            if (!q.lens.enabled) {
+                q.lens.enabled = true;
+                q.lens.warp[0] = (*lens_warp)[0]; q.lens.warp[1] = (*lens_warp)[1]; q.lens.warp[2] = (*lens_warp)[2]; q.lens.warp[3] = 0.f;
+                q.lens.vignette_uv_offset[0] = 0.f; q.lens.vignette_uv_offset[1] = 0.25f; q.lens.vignette_uv_offset[2] = 0.f; q.lens.vignette_uv_offset[3] = 0.f;
+                q.lens.tint[0] = 0.f; q.lens.tint[1] = 1.f; q.lens.tint[2] = 0.f; q.lens.tint[3] = 0.f;
+            }
+            if (!std::exchange(cameraman_logged, true)) std::cout << "CAMERAMAN fisheye lens on (Game Settings > Cameraman, post-effect set 4414)\n";
+        } else if (cameraman && !lens_warp && !std::exchange(cameraman_logged, true)) std::cout << "CAMERAMAN no fisheye warp (postfx/main did not load)\n";
+        else if (!cameraman) cameraman_logged = false;
         if(options.defer_character_presentation&&character&&character_poses.empty())return true;
         const auto stream_began = std::chrono::steady_clock::now();
         stream_world_textures();
@@ -4366,6 +4632,7 @@ void DebugViewer::set_gameplay_camera_previous(const render::FreeFlyCamera& came
 void DebugViewer::set_follow_speed(float speed) { impl_->follow_speed = std::max(0.f, speed); }
 void DebugViewer::set_board_steering(std::array<float,2> radians) { impl_->board_steering=radians; }
 void DebugViewer::set_board_wobble(float tilt,float squish) { impl_->board_wobble_tilt=tilt;impl_->board_wobble_squish=squish; }
+void DebugViewer::set_board_at_rest(bool at_rest) { impl_->board_at_rest=at_rest; }
 std::vector<std::string> DebugViewer::character_joint_names() const { return impl_->character ? impl_->character->skin->joint_names : std::vector<std::string>{}; }
 std::vector<std::int32_t> DebugViewer::character_joint_parents() const { return impl_->character ? impl_->character->skin->joint_parents : std::vector<std::int32_t>{}; }
 std::vector<Mat4> DebugViewer::character_joint_inverse_bind() const {
@@ -4379,9 +4646,128 @@ void DebugViewer::set_character_joint_poses(std::vector<Mat4> poses) {
         for (std::size_t j = posed; j < c->skin->joint_names.size(); ++j)
             poses.push_back(ride_on_posed_ancestor(c->skin->joint_parents, j, poses, posed));
     }
+    // ==== full characters ==== a skeleton of its own: the game's pose put on its own bones (full_character.hpp)
+    if (const auto& c = impl_->character; c && c->skin && !c->skin->rest.empty()) assets::retarget_full_character_poses(*c->skin, poses);
     impl_->character_poses = std::move(poses);
 }
+void DebugViewer::set_character_joint_poses_named(const std::vector<Mat4>& poses, const std::vector<std::string>& names) {
+    const auto& c = impl_->character;
+    if (!c || !c->skin || names.empty()) { set_character_joint_poses(poses); return; }
+    const auto& live = c->skin->joint_names;
+    const auto& parents = c->skin->joint_parents;
+    const auto upper = [](std::string n) { for (auto& ch : n) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch))); return n; };
+    auto& map = impl_->pose_map;
+    if (impl_->pose_map_names != names || impl_->pose_map_live != live) { // by name, the case aside (one skater's NECK is another's Neck)
+        impl_->pose_map_names = names;
+        impl_->pose_map_live = live;
+        std::vector<std::string> recorded(names.size());
+        for (std::size_t i = 0; i < names.size(); ++i) recorded[i] = upper(names[i]);
+        const auto find = [&](const std::string& n) -> std::int32_t {
+            const auto at = std::find(recorded.begin(), recorded.end(), n);
+            return at == recorded.end() ? -1 : static_cast<std::int32_t>(at - recorded.begin());
+        };
+        map.assign(live.size(), -1);
+        for (std::size_t j = 0; j < live.size(); ++j) map[j] = find(upper(live[j]));
+    }
+    std::vector<Mat4> out(live.size(), Mat4{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1});
+    std::vector<char> have(live.size(), 0);
+    for (std::size_t j = 0; j < live.size() && j < map.size(); ++j)
+        if (map[j] >= 0 && static_cast<std::size_t>(map[j]) < poses.size()) { out[j] = poses[static_cast<std::size_t>(map[j])]; have[j] = 1; }
+    // a joint the recording does not have: on its nearest ancestor it has; a root (a helper such as LeftUpLegHlp) on the joint its
+    // name helps (LeftUpLeg), else on the hips: never the bind pose at the world's origin (its skin then stretches across the map)
+    std::size_t hips = live.size();
+    for (std::size_t j = 0; j < live.size() && hips == live.size(); ++j) {
+        const auto n = upper(live[j]);
+        if (have[j] && (n == "HIPS" || n == "PELVIS" || n == "ROOT")) hips = j;
+    }
+    for (std::size_t j = 0; j < live.size() && hips == live.size(); ++j) if (have[j]) hips = j;
+    for (std::size_t j = 0; j < live.size(); ++j) {
+        if (have[j]) continue;
+        std::int32_t p = j < parents.size() ? parents[j] : -1;
+        for (std::size_t hop = 0; p >= 0 && static_cast<std::size_t>(p) < live.size() && !have[static_cast<std::size_t>(p)] && hop < live.size(); ++hop)
+            p = static_cast<std::size_t>(p) < parents.size() ? parents[static_cast<std::size_t>(p)] : -1;
+        if (p >= 0 && static_cast<std::size_t>(p) < live.size() && have[static_cast<std::size_t>(p)]) { out[j] = out[static_cast<std::size_t>(p)]; continue; }
+        auto base = upper(live[j]);
+        for (const char* suffix : {"_HLP", "HLP", "HELPER", "_HELPER"})
+            if (base.size() > std::strlen(suffix) && base.ends_with(suffix)) { base.resize(base.size() - std::strlen(suffix)); break; }
+        bool placed = false;
+        for (std::size_t k = 0; k < live.size(); ++k)
+            if (have[k] && k != j && upper(live[k]) == base) { out[j] = out[k]; placed = true; break; }
+        if (!placed && hips < live.size()) out[j] = out[hips];
+    }
+    if (!c->skin->rest.empty()) assets::retarget_full_character_poses(*c->skin, out); // ==== full characters ====
+    impl_->character_poses = std::move(out);
+}
 void DebugViewer::set_character_hand_curl(float radians) { impl_->character_hand_curl = radians; }
+std::optional<std::array<float, 3>> DebugViewer::character_lip_prop_tip() const {
+    const auto& c = impl_->character;
+    if (!c || !c->skin || impl_->character_poses.empty()) return std::nullopt;
+    const auto& m = *c;
+    const auto& skin = *m.skin;
+    if (impl_->lip_prop_model != m.vertices.data() || impl_->lip_prop_vertices != m.vertices.size()) { // a new model: find the part
+        impl_->lip_prop_model = m.vertices.data();
+        impl_->lip_prop_vertices = m.vertices.size();
+        impl_->lip_prop_tip.reset();
+        const auto upper = [](std::string s) { for (auto& ch : s) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch))); return s; };
+        const auto lip = [&](std::size_t j) {
+            if (j >= skin.joint_names.size()) return false;
+            const auto n = upper(skin.joint_names[j]);
+            return n.find("LIP") != std::string::npos || n.find("MOUTH") != std::string::npos;
+        };
+        const auto dominant = [&](std::size_t v) {
+            std::size_t best = 0; float weight = -1.f;
+            for (std::size_t k = 0; k < 4; ++k) if (skin.weights[v][k] > weight) { weight = skin.weights[v][k]; best = skin.joints[v][k]; }
+            return best;
+        };
+        const auto bind_position = [&](std::size_t j) { // the joint's bind position: the inverse bind's inverse (column-major, affine)
+            const auto& ib = skin.inverse_bind[j];
+            const float a = ib[0], b = ib[4], cc = ib[8], d = ib[1], e = ib[5], f = ib[9], g = ib[2], h = ib[6], i = ib[10];
+            const float det = a * (e * i - f * h) - b * (d * i - f * g) + cc * (d * h - e * g);
+            if (std::abs(det) < 1e-12f) return std::array<float, 3>{};
+            const float s = 1.f / det;
+            const float r[3][3] = {{(e * i - f * h) * s, (cc * h - b * i) * s, (b * f - cc * e) * s},
+                                   {(f * g - d * i) * s, (a * i - cc * g) * s, (cc * d - a * f) * s},
+                                   {(d * h - e * g) * s, (b * g - a * h) * s, (a * e - b * d) * s}};
+            std::array<float, 3> out{};
+            for (int row = 0; row < 3; ++row) out[static_cast<std::size_t>(row)] = -(r[row][0] * ib[12] + r[row][1] * ib[13] + r[row][2] * ib[14]);
+            return out;
+        };
+        // the parts by the material their vertices carry (the uploaded model's ids: the bundle's own plus a base, so not its names)
+        std::map<std::uint32_t, std::vector<std::size_t>> parts;
+        if (skin.joints.size() == m.vertices.size() && skin.weights.size() == m.vertices.size())
+            for (std::size_t v = 0; v < m.vertices.size(); ++v) parts[m.vertices[v].material].push_back(v);
+        static const bool trace = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_LIP_PROP_TRACE") == 0 && v; std::free(v); return on; }();
+        for (const auto& [material, part] : parts) {
+            std::set<std::size_t> joints;
+            std::size_t at_lips = 0;
+            for (const auto v : part) { const auto j = dominant(v); joints.insert(j); at_lips += lip(j) && j < skin.inverse_bind.size(); }
+            if (trace) {
+                std::cout << "LIP_PROP_TRACE material id " << material << ": " << part.size() << " vertices, " << at_lips << " on lip / mouth joints:";
+                std::size_t shown = 0;
+                for (const auto j : joints) if (shown++ < 6) std::cout << ' ' << (j < skin.joint_names.size() ? skin.joint_names[j] : std::string("?"));
+                std::cout << '\n';
+            }
+            if (impl_->lip_prop_tip || at_lips != part.size()) continue; // every vertex at the lips: a prop held there
+            std::array<float, 3> mouth{};
+            for (const auto j : joints) { const auto b = bind_position(j); for (std::size_t k = 0; k < 3; ++k) mouth[k] += b[k] / static_cast<float>(joints.size()); }
+            std::size_t tip = part.front(); float farthest = -1.f;
+            for (const auto v : part) {
+                float d2 = 0.f;
+                for (std::size_t k = 0; k < 3; ++k) { const float dk = m.vertices[v].position[k] - mouth[k]; d2 += dk * dk; }
+                if (d2 > farthest) { farthest = d2; tip = v; }
+            }
+            const auto& t = m.vertices[tip].position;
+            impl_->lip_prop_tip = std::pair{dominant(tip), std::array<float, 3>{t[0], t[1], t[2]}};
+            std::cout << "CIGARETTE_SMOKE the lip prop (material id " << material << ", " << part.size() << " vertices on " << joints.size()
+                      << " lip joints): its end " << std::sqrt(farthest) * 100.f << " cm from them, on joint " << skin.joint_names[dominant(tip)] << '\n';
+        }
+    }
+    if (!impl_->lip_prop_tip || impl_->lip_prop_tip->first >= impl_->character_poses.size()) return std::nullopt;
+    const auto& pose = impl_->character_poses[impl_->lip_prop_tip->first]; // bind space -> world (column-major)
+    const auto& b = impl_->lip_prop_tip->second;
+    return std::array<float, 3>{pose[0] * b[0] + pose[4] * b[1] + pose[8] * b[2] + pose[12], pose[1] * b[0] + pose[5] * b[1] + pose[9] * b[2] + pose[13],
+                                pose[2] * b[0] + pose[6] * b[1] + pose[10] * b[2] + pose[14]};
+}
 std::size_t DebugViewer::extra_actor_count() const { return impl_->extra_actors.size(); }
 // Rigid bundles report one pose slot per body ("body0".."bodyN", no parents, identity binds).
 std::vector<std::string> DebugViewer::extra_actor_joint_names(std::size_t i) const {
@@ -4411,6 +4797,8 @@ std::array<float, 6> DebugViewer::extra_actor_bind_bounds(std::size_t i) const {
 void DebugViewer::set_extra_actor_poses(std::size_t i, std::vector<Mat4> poses) {
     auto& actor = impl_->extra_actors.at(i);
     if (poses.empty() && actor.poses.empty()) return; // still hidden: its slice already holds the collapsed vertices
+    // ==== full characters ==== another player's character: the game's pose put on its own bones (full_character.hpp)
+    if (actor.model && actor.model->skin && !actor.model->skin->rest.empty()) assets::retarget_full_character_poses(*actor.model->skin, poses);
     actor.poses = std::move(poses);
     actor.dirty = true;
 }
@@ -4418,13 +4806,16 @@ void DebugViewer::set_cas_graphics(const std::array<render::FrameParams::CasGrap
 bool DebugViewer::replace_character(assets::SkaterModel character, std::vector<assets::MaterialMap> maps, std::optional<assets::SkaterModel> board) { impl_->join_render();
     return impl_->replace_character(std::move(character), std::move(maps), std::move(board));
 }
-bool DebugViewer::replace_extra_actors(std::vector<ActorSwap> swaps) { return impl_->replace_extra_actors(std::move(swaps)); }
+bool DebugViewer::replace_extra_actors(std::vector<ActorSwap> swaps) { impl_->join_render(); // ==== render thread ==== as replace_character: the draw in flight reads what the swap replaces (it did not wait until 2026-12-06)
+    return impl_->replace_extra_actors(std::move(swaps)); }
 bool DebugViewer::patch_character_maps(std::span<const assets::MaterialMapPatch> patches) { impl_->join_render();
     return impl_->patch_character_maps(patches);
 }
 DebugViewer::CharacterSwap DebugViewer::load_character_swap(const std::filesystem::path& character, const std::optional<std::filesystem::path>& board,
                                                             const std::optional<std::filesystem::path>& material_maps,
-                                                            const std::optional<std::filesystem::path>& native_maps) const { impl_->join_render();
+                                                            const std::optional<std::filesystem::path>& native_maps) const {
+    // ==== render thread ==== no join: this runs on the pickers' worker threads (Free Play / Swap Skater / Call Skater, Party Play)
+    // and reads files alone (load_bundles: any thread); joining from there broke the host's draw order (join_render)
     const auto& o = impl_->options;
     auto b = load_bundles(board, character, material_maps, native_maps, o.world_textures && !model_textures_rgba(), o.game_big_dir);
     if (!b.character) throw std::runtime_error("no character read from " + character.string());
@@ -4837,6 +5228,7 @@ bool DebugViewer::export_posed_obj(const std::filesystem::path& dir, bool board,
     return true;
 }
 void DebugViewer::set_replay_look(std::optional<ReplayLook> look) { impl_->replay_look = std::move(look); } // ==== replay-camera-menu ====
+void DebugViewer::set_cameraman(bool on) { impl_->cameraman = on; } // ==== cameraman ====
 void DebugViewer::set_replay_fx(std::optional<render::FrameParams::ReplayFx> fx) { impl_->replay_fx = fx; } // ==== replay studio ====
 void DebugViewer::set_host_bloom(float medium, float fine) { impl_->host_bloom_medium = medium; impl_->host_bloom_fine = fine; } // ==== Realistic Mod ====
 void DebugViewer::set_host_lens(float lens_fov, float distortion, float fisheye) { impl_->host_lens = {lens_fov, distortion, fisheye}; } // ==== Realistic Mod ====

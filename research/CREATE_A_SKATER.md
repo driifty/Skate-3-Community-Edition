@@ -697,6 +697,51 @@ the Props row (create_skater.cpp option 123). Test: `skate3_foreign_cosmetics_te
   with it, then Skate 3's inverse binds). Drehobl's cigarette rides his lip joints (LEFTLOWERLIP / LOWERLIP / LEFTMOUTH, 1 - 2 cm in front of Skate 3's):
   it now sits at the corner of the skater's lips; and the skater's joint table takes a joint's bind from the first part (Equipment before Rostral), so a
   prop with his face binds bent the head's lips toward his.
+- H (**the cigarette's smoke**, 2026-12-06; user: "make the cigerette model thats used in props always have a small smoke effect on it, use
+  a billboard card looping texture so its performant, just find one on the internet"): one camera-facing card a frame at the cigarette's
+  lit end, upright (the smoke rises), turned to the camera about the vertical, 20 x 50 cm, playing a looping flipbook at 24 fps through
+  the retail particle pass (alpha blended, depth tested). The art: Unity Labs' CC0 "CandleSmoke01" flipbook (20 x 4 frames, a thin
+  rising column that loops cleanly: frame 79 -> 0 differs no more than neighbours), `assets/art/fx/cigarette_smoke.png` (credits
+  `assets/art/fx/README.md`), built into the exe (`fx_art_file`); lightened toward white and its alpha x 2.5 at load (the file is a sheer
+  mid grey, alpha median 12 / 255: unchanged it vanished at play distance). The end: `DebugViewer::character_lip_prop_tip` finds, once
+  per character model, the part whose every vertex rides a lip / mouth joint most (the uploaded model's material ids, not names: a CAS
+  part's material is "Retail_<slot>"), its point farthest from those joints' bind positions (6.3 cm from LeftLowerLip on Skate 3's
+  male), and returns it through the joint's current pose. Only the drawn player skater (not Call Skater / online puppets / Free Play
+  pros: the `_prop` recipes' built model puts the cigarette on RIGHT_PROP, the hand). Main.cpp `cigarette_smoke`; diagnostic
+  `SKATE3_LIP_PROP_TRACE=1` lists each part's lip share. Hidden check: the test folder's record.txt with `part Equipment
+  534d024e704b62be 2c7f38170017301a` (the cigarette: marquee model / material), `--saved-skater`.
+  Later the same day (user: "the smoke is too much need to be half as big also can we make it so the smoke being on a option in edit
+  skater"): the card is 10 x 25 cm (half), and Edit Clothing of the Props cigarette (X on it in the Props list; `cac::is_smoking_prop`:
+  Equipment model 534d024e704b62be) ends with a **Smoke** row (On / Off; left / right switch it, A confirms Edit Clothing like its other rows and leaves it as it is;
+  option 130; it was 125 until Drifty's hair colour took 125). The choice is
+  `cac::Record::smoke` (default On): record.txt has `smoke 0` only when it is off; the host text a Swap Skater setup carries keeps the
+  line (host_overlay_text / apply_host_overlay), the profile save has no field for it. main.cpp draws the card only while
+  `PauseMenuHost::cas_session().record.smoke`. Checked: cas_dlc_tests (a setup's Smoke Off swaps in and stays in record.txt, one
+  without the line smokes); hidden runs in a throwaway packed folder with the cigarette in record.txt: "CIGARETTE_SMOKE card at ..."
+  with the default, no card with `smoke 0`. Not run: the Edit Clothing row itself in a hidden Edit Skater session.
+- H (**the Deerman's balaclava**, 2026-12-07; user: "deer man of the dark woods hair crashes/softlocks the game i suspect its cause its
+  actually a mask so move it to props and fix its crashing"): the Deerman's marquee "Hair" component is a black knit balaclava
+  (deerman_of_darkwoods__balaclarva, marquee_cloth, model 534da03d31ca7ca4 / material 2c7f381700090c82). R (the log): "CAS save failed:
+  CAS part Hair: Retail_Hair requires TEXCOORD_1": it has no secondary UVs, which read_cas_part_geometry demands of a Hair part, so the
+  saved skater fell back to the default one and Edit Skater's preview never finished building. Fixes:
+  - foreign_cosmetics.cpp open_marquee_cas: a Hair component named *balac* / *mask* is a prop (Equipment, the Props list) with a
+    MarqueeHead; an old record's Hair line for it now wears it as the prop (the part's slot decides).
+  - cas_live_skater.hpp: a non-Skate 3 part reads its geometry with hair_uv2 off (zero secondary UVs, as Free Play's marquee build
+    does): no foreign / marquee hair fails a skater again (the other 35 marquee haircuts all have the stream: foreign_cosmetics_tests).
+  - Part::head_mask (an Equipment model with a MarqueeHead) -> corrected_record leaves the hair off while it is worn (the record keeps
+    it: taking the mask off brings it back).
+  - Fit: the Deerman's own "head" (his Rostral) is only the face under the mask (12 x 12 cm, the front alone: foreign_cosmetics_tests
+    INFO MARQUEE MASK), so the hat fit from it stretched the mask x1.36 wide / x2.03 deep; and moved point by point by its face joints
+    (the cigarette's way) it sat a few centimetres high, the eye holes over the brows. Now marquee_rebind(rigid_head) puts every point
+    on the Head joint, moved by that joint's bind move alone, and the fit runs from Skate 3's own head (no reshaping, only the push-out
+    where the skater's head would come through).
+  Checked (throwaway packed folder, the clone's record.txt + the mask): the skater builds, the Free Play picker's front view shows the
+  mask as on the Deerman (eye / mouth holes on the eyes / mouth, no hair); an old record with the mask on its Hair line builds with
+  it as the prop. Edit Skater (hidden run: Merchandise > Accessories > Props, the grid's fifth entry, A): "Deerman Balaclava" ticks on,
+  the skater wears it with no hair, no hang. Its picture (user: "have u rendered a thumb for it too"): it had none (its render had
+  failed with the skater build), so the grid showed its plain texture; rendered alone like the other props (tools/render_skate1_icons.py
+  --set marquee --names deerman_of_darkwoods__balaclarva_deermanbalaclarvamat --only-slots Equipment,Accessory,Jewellery,WristItem,
+  Glasses) into assets/art/marquee_cas_icons (MQ_ resource). Its name reads "Balaclava" (marquee.big spells it "balaclarva").
 - R / I (the hand props): the phone, cameras, can, cup, bottle, pen, crowbar, bolt cutter and horn are skinned to the skater rig's root prop joint
   RIGHT_PROP (bound at the origin; MarqueeSkeletonPres.abin lists LEFT_PROP / RIGHT_PROP, no clips). Skate 3's skater has no such joint (they sat on
   the floor: "nothing drawn"). They ride the right hand with the grip TU3's own clips give that joint in the hand's frame: `skate3_clip_bank_list
@@ -820,8 +865,79 @@ the Props row (create_skater.cpp option 123). Test: `skate3_foreign_cosmetics_te
   times the chart's. The player's own pictures among them also get the colour fix the zone's own picture gets (word 13 path): their
   colours over one another (map kind 17 -> bank word 19), laid over the lit result at its brightness.
 
+## Eyebrow colour and more facial hair (HOST, 2026-12-07; user: "make it so eyebrows have there own colour picker for and make more extensive facial hair types port the ones from skate 1 and 2 and also add goatees")
+
+How the games do it (RECOVERED from the three cas_db files and their textures): there is no beard or brow part. Each head (Rostral)
+material is one 512 x 512 diffuse map per skin tone x FacialHairStyle x colour x EyebrowStyle x colour. All three games have the same eight
+facial hair words (clean shaven, stubble, soul patch, stache, handle bar, goatee, full beard, billy goat) with different drawings.
+
+- **Getting the hair** (assets/src/face_hair.cpp): a black bearded light head against the clean shaven one gives the hair's coverage.
+  Skate 2's face layout is Skate 3's; Skate 1's is brought over by a thin plate spline through 19 face landmarks (PROVISIONAL, by eye).
+  Everything is read from the player's own games at run time; nothing is converted or shipped.
+- **Styles**: 10 new ones cut from Skate 3's own beard with outlines (7 goatees, a chin strap, two chops), 7 from Skate 2, 7 from Skate 1.
+  A game's seven are listed only when that game is set up. Men on the Skate 3 body only; worn on the clean shaven head.
+- **Brows**: with a colour picked, the painted brows are taken out (men: Skate 3's browless heads; women have none, so the six styles are
+  compared and each column filled from the skin around it) and the same brow style is drawn again in the colour.
+- **Drawing**: through i_decal of TU3's face program cac_face_defaultPS (RECOVERED, listing 12 / 20 / 22 / 23: mix(diffuse^2 x skin colour,
+  decal.rgb, decal.a x i_params.z), on the diffuse UVs), which nothing else binds on a face. It comes after the skin colour, so a colour does not change with the skin. Brightness of a colour: kShine (PROVISIONAL).
+- **Menu**: Brow gets the hair presets (option 125) and the Colour sliders. With nothing picked the brows are retail's, following the hair
+  colour. The sliders commit every 12 ticks there (each step rebuilds the head). Beards follow the hair colour.
+- **Record**: colour slot 22 = the brow colour, 23 = the style's id; saved, undone and kept in saved setups as the other host colours are.
+- **Profile text / online**: `tint FaceBrow` and `tint FaceHair_<style id>` lines. Tints of slots no part has pass every build's
+  checked_profile_text, so an older build shows the skater without them (INFERRED from that code, not seen with two games).
+- Check: skate3_foreign_cosmetics_tests (`SKATE3_FACE_HAIR_SHEET=<out.pam>` draws every style on a light and a dark head).
+
+## Griptape colour and graphic (HOST, 2026-12-07; user: "a colour picker exclusively for the griptape and also a graphics picker", then "i just want the same stuff from the clothing graphics dropper including drop in pngs")
+
+Edit Skater > Merchandise > Skateboards > Griptape (menu 38, options 126..129): the colour row, the Colour sliders and code (116..119), Add
+Graphic, Remove Graphic. The skater is turned round and the camera moved .48 m sideways (`CasSession::camera_pan`): the board is held with
+its underside to the front.
+
+- **Where it is drawn** (assets/src/griptape.cpp): every skater rides Skate 3's deck mesh with the picked deck's map on it, so one set of
+  texels (`deck_grip_texels`, from that mesh's faces) is the grip of every deck. The deck's diffuse map (kind 5; a PBR pack deck's base
+  colour, kind 12) is enlarged to at least 1024 a side and painted on the CPU: colour with a small grain, the picture over it, the eight
+  bolt heads over both. The map's alpha (gloss) is kept. The rim's up-facing bevel reads the ply strips (u > .905) and is left out.
+- **A deck with its own colour** (the whole-item tint, bank word 14): baked into the painted map, the word left off. A grip with a colour of
+  its own does not take the deck's. No grip look: nothing of this runs and the board is as before.
+- **Graphics**: the clothes' own lists (Graphic Categories > Brand / Team / Custom Logos, with file drop, X Delete and Y Unlimited), known to be
+  for the grip by menu 38 in the menu stack. Then menu 39, Graphic Adjust with the clothes' controls. Videos are refused. The size is free.
+- **Record**: colour slot 24 = "#RRGGBB" (empty: the deck's own grip), 25 = `<material id or local-png:file>|turn|size|along|across`.
+- **Live changes**: while a grip look is on, every change streams the painted map in place (`MaterialMapPatch::image`); the first one and the last one
+  gone rebuild the board.
+- **Profile text / online**: `tint GripColour`, `tint GripGraphic_<material id>` (placement in its numbers); these pass every build's
+  checked_profile_text. The player's own picture is a `stamp_png` line, which is never sent: others see the grip without it.
+- Check: skate3_griptape_tests (`SKATE3_GRIP_SHEET=<out.pam>`: plain and painted deck maps).
+
 ## Port
 
 `assets/include/skate3/assets/create_skater.hpp`, `assets/src/create_skater.cpp`: PartDb, AttribDb, Record, CasSession and
 CreateSkaterScreen (the FE state). HOST policy: every progression unlock is unlocked (there is no career save), so promo /
 special packs stay hidden and the rest is available. The skater is assembled in place ("The skater from its parts" above).
+
+## The held board's trucks (HOST, 2026-12-07; user: "truck falls to the side in edit skater it shouldnt")
+
+- The skater sets (Edit Skater, Swap Skater, the Free Play / Call Skater pickers) draw the board in the hand from the board's
+  physics bodies as they were when the set loaded (main.cpp `scene_board_rest`), turned onto the hand. board_skin_poses leans each
+  truck by its axle (the two wheel bodies) against the deck; wheels that had not settled level leaned a truck for the whole visit,
+  most with Loose trucks (the rig's lean gain). A held board has no ground to lean on: `DebugViewer::set_board_at_rest(true)` in the
+  sets makes board_skin_poses draw the trucks as built (no lean, no compression). Riding is unchanged.
+- Checked: Edit Skater with the "My version" profile (Loose trucks): the old build's lower truck leaned to the side, the new build's
+  trucks are square to the deck; rendering_tests "A board at rest keeps its trucks as built"; ctest 247/247.
+
+## Skate 2's trucker at Option 3 (HOST, 2026-12-08; user: "option 3 on some hats broken", "its male option 3 black hat")
+
+- The Style row of a hat lists its wear-style group in Edit Skater's part order (the .recipe rows, then the other games'). Skate 2's
+  truckers (eleven pictures, men's) run normal, 45 left, **45 right**, backward, pulled down: Option 3 is `trucker_cap_45right_male`.
+  That one model is skinned to Skate 2's whole head rig, 53 joints (HeadEnd 381 points, Face 108, the rest on its eye, brow and hair
+  joints), where every other Skate 2 cap (and its trucker's other four styles) hangs on Head alone. On Skate 3's head those joints do
+  not stand where Skate 2's did: the cap was pulled up out of shape, the head showing through.
+- Fix (`assets::hat_rigid_on_head`, cas_live_skater.hpp): every point of a Skate 2 Hat part goes onto its Head joint with its whole
+  weight, keeping the bind-pose shape. Only that model changes (log: "572 points moved onto Head").
+- Survey: `SKATE3_HAT_STYLES=1 skate3_foreign_cosmetics_tests <game data> <Skate 2 data>` lists every hat's Style options in Edit
+  Skater's order with the hair cut each asks for; `SKATE3_HAT_MESHES=name,...` dumps those meshes (bounds, joints, heaviest joint per
+  point). Skate 3's own Option 3s (its truckers' normal cap, New Era headphone, fitted caps) and Skate 2's New Era and fitted caps at
+  45 degrees draw fine (pictures, and the user's skater turned round in Edit Skater).
+- Also seen, not changed: the marquee pros' hair cuts have no "hat" cut, so under any hat their hair falls back to the first hair part
+  (GetHairModelByStyle's fallback, as TU3).
+- Checked: the picture tool on the Skate 2 trucker's five styles before / after (Option 3 stretched before, a cap at 45 degrees after;
+  the others identical); foreign_cosmetics "hat_rigid_on_head".

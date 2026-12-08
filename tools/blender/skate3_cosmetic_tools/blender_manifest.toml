@@ -1,0 +1,14 @@
+schema_version = "1.0.0"
+
+id = "skate3_cosmetic_tools"
+version = "1.0.0"
+name = "Skate 3 Cosmetic Tools"
+tagline = "Make Custom Cosmetics for Skate 3 Community Edition"
+maintainer = "Skate 3 Community Edition"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-only"]
+
+[permissions]
+files = "Write the cosmetics pack you export"

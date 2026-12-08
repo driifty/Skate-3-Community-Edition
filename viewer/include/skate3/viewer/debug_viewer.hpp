@@ -319,12 +319,23 @@ public:
     // Deck wobble sample (skeleton_output/wobble.rs): rolls the drawn deck about its
     // forward axis, moves it along the rolled up axis, and feeds board.rs truck tilt.
     void set_board_wobble(float tilt,float squish);
+    // HOST: the board's trucks drawn as built, not leaned by its wheel bodies (a board held in a hand: the skater sets)
+    void set_board_at_rest(bool at_rest);
     // Skinned character: joint names of the loaded model, and one bind-space ->
     // world matrix per joint (presentation copy; empty hides the character).
     std::vector<std::string> character_joint_names() const;
     std::vector<std::int32_t> character_joint_parents() const;
     std::vector<render::Mat4> character_joint_inverse_bind() const;
     void set_character_joint_poses(std::vector<render::Mat4>);
+    // ==== demo files ==== poses recorded in another joint order (`names`: the recording's joint table, the Replay Editor's Load
+    // Demo of a skater with another skeleton): each lands on the loaded model's joint of the same name; a joint the recording does
+    // not have rides on its nearest ancestor that it has (as set_character_joint_poses' added joints do).
+    void set_character_joint_poses_named(const std::vector<render::Mat4>& poses, const std::vector<std::string>& names);
+    // ==== cigarette smoke ==== (HOST) the lit end of a prop worn at the lips (Dan Drehobl's cigarette, the only one): a part drawn with
+    // an Equipment material ("Retail_Equipment...") whose every vertex rides a lip / mouth joint most; its point farthest from those
+    // joints' bind positions, where the character is drawn now (its latest joint poses, world space). nullopt: the drawn character wears
+    // none, or it is not posed (hidden). The part is looked up once per character model.
+    std::optional<std::array<float, 3>> character_lip_prop_tip() const;
     // Living world actors (ViewerOptions::extra_actor_models, same order): the skin of each
     // instance and its joint poses (bind-space -> world per joint; empty hides it).
     std::size_t extra_actor_count() const;
@@ -597,6 +608,10 @@ public:
         std::optional<float> bloom_threshold, bloom_intensity;
     };
     void set_replay_look(std::optional<ReplayLook>);
+    // ==== cameraman ==== Game Settings > Cameraman (ProfileBackEnd +0xA5): while on, TU3's PostFX 0x827F4D28 picks post-effect set
+    // 4414 in play, whose bits 0x20 / 0x1000 draw the fisheye final pass (the Party Play intro's lens: postfx/main's warp and the
+    // vignette_gradient edge). Kept until changed; not over a skater photo.
+    void set_cameraman(bool);
     // ==== replay studio ==== (HOST) the reworked Replay Editor's look for the NEXT frame only (render::FrameParams::replay_fx: the
     // editor's colour, lens and film pass), and its LUT / overlay picture (kept until replaced; nullptr = none).
     void set_replay_fx(std::optional<render::FrameParams::ReplayFx>);

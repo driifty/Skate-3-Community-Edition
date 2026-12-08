@@ -157,11 +157,30 @@ ChallengeGraphCode skate2_port_graph(const Skate2OnlineChallenge&, bool skate2_h
 // keys that are not).
 // ==== online 0.3.6 ==== Skate 3's own 1-Up graph with the host's Round Lock (the Skate 2 Rust port's h_fix_C00A2C1293F4FB42 over
 // its setup_round stateenter, reading the native Online.RoundLock()); nullopt when the graph has no such handler.
-std::optional<ChallengeGraphCode> one_up_round_lock_graph(const ChallengeGraphCode& graph);
+// ==== online 1-Up turn ==== (2026-12-07) and that port's end_run correction since 0.3.5 (h_fix_82798540E62D81B7 over the graph's
+// end_run timerexpired: a failed run's "out for this round" message and its three seconds are left out), which every game of an
+// online 1-Up runs, the lock or not (Online.RoundLock() 0 leaves setup_round as it is). `end_run` / `round_lock`: whether the
+// graph has each handler; nullopt when it has neither.
+// ==== online 0.3.7 1-Up join ==== and, where the graph has its setup_run / nis_overview / setup_round stateenters (`join`),
+// that port's 1-Up join in play (ONE_UP_JOIN_SOURCE and its runtime.rs one_up_join): setup_run holds for a player waiting to
+// join and hands the 1-Up's state to the native Online.OneUpCarry (Online.OneUpHold says when), and a 1-Up loaded with a
+// carried state (Online.HasCarry / TakeCarry) skips its intro and ends its first setup_round with that state in place. The
+// game that runs the graph provides those four natives and Online.RoundLock.
+std::optional<ChallengeGraphCode> one_up_online_graph(const ChallengeGraphCode& graph, bool* end_run = nullptr, bool* round_lock = nullptr, bool* join = nullptr);
 // ==== online 0.3.6 ==== Skate 3's own Spot Battle graph with Infinite Rounds' end and the join in play (the Skate 2 Rust port's
 // END_SOURCE / JOIN_SOURCE over its countdown / setup / reset stateenter, the natives Online.SpotBattleHold / SpotBattleCarry /
 // HasCarry / TakeCarry, pc_end_spot_battle_now); nullopt when one of those handlers is missing. Party Play uses the end alone.
 std::optional<ChallengeGraphCode> spot_battle_online_graph(const ChallengeGraphCode& graph);
+// ==== QOL: the last run's two seconds ==== (user, 2026-12-07: "theres a thing at the end of a online challenge in the comp community
+// its gets called challenge and it makes it so the user doesnt the extra 2 seconds you normally get, can you remove that so every round
+// gets 2s extra"; research/PARTY_PLAY.md section 29) TU3's Spot Battle graph gives a run 2.0 s after its timer runs out (a line
+// landed then still scores) unless it is the challenge's last run, which ends at once. With this on (the default) the last run has
+// them too: spot_battle_online_graph wraps the timerexpired / sequencecomplete handlers of challenge_running as well, and
+// spot_battle_last_run_graph is that wrapper alone (Party Play's battles); nullopt when the graph has no timerexpired handler or
+// it is off. Off: config.ini [dev] last_run_window = off (not in the shipped config: a QOL change, the switch for developers).
+void set_last_run_window(bool on);
+bool last_run_window();
+std::optional<ChallengeGraphCode> spot_battle_last_run_graph(const ChallengeGraphCode& graph);
 std::vector<std::uint64_t> skate2_unbound_wrappers(const ChallengeRuntime&, const Skate2OnlineChallenge&);
 
 // A host Lua 5.1 chunk (lua_dump of this build) as TU3 / Skate 2 store chunks (little endian, 4-byte int / size_t, float

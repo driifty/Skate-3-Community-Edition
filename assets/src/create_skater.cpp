@@ -2,6 +2,8 @@
 // Create-A-Skater: a port of TU3's Sk8::FE::FrontEndState_CaC (FE state 15) and the part database / record / filters it reads.
 // Every rule names its TU3 function; research/CREATE_A_SKATER.md has the evidence. HOST stand-ins are marked.
 #include "skate3/assets/create_skater.hpp"
+#include "skate3/assets/face_hair.hpp"
+#include "skate3/assets/griptape.hpp"
 #include "skate3/io/long_path.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include "skate3/assets/attrib_vlt.hpp"
@@ -180,6 +182,7 @@ const Part* PartDb::undershirt(const Part& tee) const {
     const auto i = undershirt_of_.find(tee.index);
     return i == undershirt_of_.end() ? nullptr : &parts[static_cast<std::size_t>(i->second)];
 }
+bool is_smoking_prop(const Part& p) { return p.slot == equipment && p.model == "534d024e704b62be"; } // ==== cigarette smoke ==== (HOST)
 const Part* PartDb::undershirt_source(const Part& inner) const {
     const auto i = undershirt_source_.find(inner.index);
     return i == undershirt_source_.end() ? nullptr : &parts[static_cast<std::size_t>(i->second)];
@@ -303,6 +306,7 @@ std::size_t PartDb::add_foreign_parts(const CasDb& db, std::span<const std::uint
                 p.source = source;
                 p.model = hex16_id(asset);
                 p.material = hex16_id(material);
+                p.head_mask = slot == equipment && !value("MarqueeHead").empty(); // ==== marquee items ==== the Deerman's balaclava
                 const auto cost = value("Cost");
                 p.cost = cost.empty() ? 0xFFFFFFFFu : static_cast<std::uint32_t>(std::strtoul(cost.c_str(), nullptr, 10));
                 for (int k = 0; k < flag_count; ++k) p.flags[static_cast<std::size_t>(k)] = flag_value(value(kFlagNames[static_cast<std::size_t>(k)]));
@@ -565,6 +569,8 @@ bool Record::load(const std::filesystem::path& file, const PartDb& db) {
     for (auto& e : extras) e.clear();
     stamps.clear();
     tattoos.clear();
+    smoke = true; // ==== cigarette smoke ==== a record without the line smokes
+    character.clear(); // ==== full characters ====
     std::string line;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -592,6 +598,8 @@ bool Record::load(const std::filesystem::path& file, const PartDb& db) {
             const auto z = static_cast<std::size_t>(num(1));
             if (z < placements.size()) for (std::size_t k = 0; k < 4; ++k) placements[z][k] = static_cast<float>(num(2 + k));
         } else if (c[0] == "topless") topless = num(1) != 0.0;
+        else if (c[0] == "smoke") smoke = num(1) != 0.0; // ==== cigarette smoke ==== (HOST)
+        else if (c[0] == "character" && c.size() >= 2 && full_character_hex(c[1])) character = c[1]; // ==== full characters ==== (HOST)
         else if (c[0] == "body" && c.size() >= 2) body = c[1];
         else if (c[0] == "tattoo" && c.size() >= 9 && (num(1) == 1.0 || num(1) == 2.0)) // ==== tattoos ==== (HOST) zone, location, placement, material, path
             tattoos.push_back({static_cast<int>(num(1)), static_cast<int>(num(2)), {static_cast<float>(num(3)), static_cast<float>(num(4)), static_cast<float>(num(5)), static_cast<float>(num(6))}, c[8], c[7]});
@@ -617,6 +625,8 @@ void Record::save(const std::filesystem::path& file, const PartDb& db) const {
     for (std::size_t z = 0; z < placements.size(); ++z)
         out << "placement\t" << z << '\t' << placements[z][0] << '\t' << placements[z][1] << '\t' << placements[z][2] << '\t' << placements[z][3] << '\n';
     out << "topless\t" << (topless ? 1 : 0) << '\n';
+    if (!smoke) out << "smoke\t0\n"; // ==== cigarette smoke ==== (HOST) only when switched off: the default needs no line
+    if (!character.empty()) out << "character\t" << character << '\n'; // ==== full characters ==== (HOST)
     out << "body\t" << body << '\n';
     for (const auto& t : tattoos) // ==== tattoos ==== (HOST)
         out << "tattoo\t" << t.zone << '\t' << t.location << '\t' << t.placement[0] << '\t' << t.placement[1] << '\t' << t.placement[2] << '\t'
@@ -642,6 +652,7 @@ enum Filter : int {
     f_all, f_new, f_owned, f_brands, f_locked, f_dlc,
     f_belts, // ==== foreign cosmetics ==== (HOST) the Belts list of the Accessories menu (Skate 1 has belts; Skate 3's table has the slot, no list)
     f_props}; // ==== marquee items ==== (HOST) the Props list of the Accessories menu: the marquee characters' props (the Equipment slot)
+constexpr std::uint64_t kGripCamera = 0xA9A4A1C434A3E055ull, kGripBody = 0xAD454A0ECD0E2EDFull; // ==== griptape ==== (HOST) the Decks list's
 struct OptionDef {
     const char* title; const char* desc; int sub; Filter filter; const char* type;
     std::uint64_t morph_key, camera_key, body_key;
@@ -785,6 +796,21 @@ constexpr OptionDef kOptions[] = {
     // ==== tattoos ==== (HOST, user 2026-12-03: "allow a person while on tattoo editor to just be able to drag a png in and it then be a
     // tattoo you can use that shows up in the list") the last tattoo category: the player's own pictures (the Custom Logos folder)
     {"#Custom Tattoos", "#Your own pictures: drop PNG or JPG files into the game window", -1, f_none, "option", 0, 0, 0}, // 124 HOST
+    // ==== face hair ==== (HOST, user 2026-12-07: "make it so eyebrows have there own colour picker")
+    {"ID_CAC_HAIR_COLOUR", nullptr, -1, f_none, "color", 0, 0, 0}, // 125 HOST
+    // ==== griptape ==== (HOST, user 2026-12-07: "a colour picker exclusively for the griptape and also a graphics picker") the last row of
+    // Skateboards and its menu's own rows (with the Colour sliders 116..119)
+    {"#Griptape", nullptr, 38, f_none, "", 0, kGripCamera, kGripBody}, // 126 HOST
+    {"#Colour", nullptr, -1, f_none, "color", 0, 0, 0},            // 127 HOST
+    {"ID_CAC_ADD_GRAPHIC", nullptr, 12, f_none, "option", 0, 0, 0},     // 128 HOST
+    {"ID_CAC_REMOVE_GRAPHIC", nullptr, -1, f_none, "option", 0, 0, 0},  // 129 HOST
+    // ==== cigarette smoke ==== (HOST, user 2026-12-06: "make it so the smoke being on a option in edit skater") Edit Clothing of the
+    // Props cigarette: its smoke on or off (Record::smoke)
+    {"#Smoke", "#Smoke rising from the cigarette's lit end", -1, f_none, "selector", 0, 0, 0}, // 130 HOST (125 before Drifty's hair colour / griptape rows took 125..129)
+    // ==== full characters ==== (HOST, user 2026-12-08: "a new complete section in body mods, where you can pick full characters that load
+    // from a glb file") Body Mods' first row while a pack brings characters (or one is worn): the Characters grid (full_character.hpp)
+    {"#Characters", "#Be a whole other character from a cosmetics pack: its own model and skeleton (your board stays)", 40, f_none, "option", 0,
+     0xAD454A0ECD0E2EDFull, 0xAD454A0ECD0E2EDFull}, // 131 HOST
 };
 constexpr int kOptionCount = static_cast<int>(std::size(kOptions));
 struct MenuDef { const char* name; const char* title; int layout, shop, a_text, b_type; std::vector<int> options; };
@@ -794,7 +820,7 @@ const std::array<MenuDef, CasSession::FeState::menu_count> kMenus{{
     {"Shops", "ID_CAC_SHOPS_TITLE", 0, 0, 1, 2, {1, 0}},
     {"Slappys", "ID_CAC_MAINMENU_TITLE", 0, 1, 1, 2, {4, 5, 6, 7, 8, 9, 10, 11, 12, 2, 3}},
     {"Accessories", "ID_CAC_ACCESSORIES_TITLE", 0, 1, 1, 2, {13, 14, 43, 44, 121, 123}},
-    {"Skateboards", "ID_CAC_SKATEBOARDS_TITLE", 0, 1, 1, 2, {15, 16, 17}},
+    {"Skateboards", "ID_CAC_SKATEBOARDS_TITLE", 0, 1, 1, 2, {15, 16, 17, 126}},
     {"TattooUpperRegions", "ID_CAC_UPPER_BODY_TATTOO", 0, 2, 1, 2, {27, 28, 29, 30}},
     {"TattooLowerRegions", "ID_CAC_LOWER_BODY_TATTOO", 0, 2, 1, 2, {31, 32}},
     // retail B type 0 (no way back: a tattoo was picked, or removed, to leave). ==== tattoos ==== (HOST) B Back: the adjust screen's A
@@ -817,7 +843,7 @@ const std::array<MenuDef, CasSession::FeState::menu_count> kMenus{{
     {"FacialHair", "ID_CAC_FACIAL_HAIR_TITLE", 3, 2, 2, 0, {67, 96}},
     {"FaceMod", "ID_CAC_FACE_MODIFICATION_TITLE", 0, 2, 2, 2, {69, 70, 71, 72, 73, 74}},
     {"Eyes", "ID_CAC_EYES_TITLE", 3, 2, 2, 0, {76, 116, 117, 118, 119, 77, 78, 79, 96}},
-    {"Brow", "ID_CAC_BROW_TITLE", 3, 2, 2, 0, {80, 81, 82, 83, 96}},
+    {"Brow", "ID_CAC_BROW_TITLE", 3, 2, 2, 0, {80, 125, 116, 117, 118, 81, 82, 83, 96}}, // (rows: set_screen_state m_brow; nine fit, so no Colour Code)
     {"Nose", "ID_CAC_NOSE_TITLE", 3, 2, 2, 0, {84, 85, 86, 87, 96}},
     {"Jaw", "ID_CAC_JAW_TITLE", 3, 2, 2, 0, {88, 89, 96}},
     {"Mouth", "ID_CAC_MOUTH_TITLE", 3, 2, 2, 0, {90, 92, 93, 96}},
@@ -831,15 +857,20 @@ const std::array<MenuDef, CasSession::FeState::menu_count> kMenus{{
     {"BoardGraphicAdjust", "ID_CAC_GRAPHIC_ADJUST", 4, 1, 2, 3, {}},
     {"HatGraphicAdjust", "ID_CAC_GRAPHIC_ADJUST", 4, 1, 2, 3, {}},
     {"CustomLogoThumbnails", "#Custom Logos", 6, 1, 1, 2, {}},
+    {"Griptape", "#Griptape", 3, 1, 2, 2, {127, 116, 117, 118, 119, 128, 129}}, // ==== griptape ==== (HOST)
+    {"GripGraphicAdjust", "ID_CAC_GRAPHIC_ADJUST", 4, 1, 2, 3, {}},
+    {"CharacterThumbnails", "#Characters", 6, 2, 1, 2, {}}, // ==== full characters ==== (HOST) the Custom Logos grid's layout, in Body Mods
 }};
 enum MenuId : int {
     m_shops, m_slappys, m_accessories, m_skateboards, m_tattoo_upper, m_tattoo_lower, m_tattoo_categories, m_tattoo_upper_adjust,
     m_tattoo_lower_adjust, m_piercings, m_part_thumbs, m_tattoo_thumbs, m_graphic_categories, m_brand_graphics, m_team_graphics,
     m_main, m_style, m_body_mods, m_skin, m_body_shape, m_hair, m_facial_hair, m_face_mod, m_eyes, m_brow, m_nose, m_jaw, m_mouth,
     m_chin, m_presets, m_wear_styles, m_filters, m_brand_filters, m_shirt_location, m_shirt_adjust, m_board_adjust, m_hat_adjust,
-    m_custom_logos};
+    m_custom_logos, m_griptape, m_grip_adjust, m_characters};
+constexpr int kCharactersOption = 131; // ==== full characters ==== (HOST) Body Mods > Characters
 constexpr std::uint64_t kStanding = 0xAD454A0ECD0E2EDFull; // cac_camera / cac_body "standing"
 constexpr std::uint64_t kTopsCamera = 0x1CDBC33D837B77BFull; // the cac_camera of the T-Shirts .. Sweaters lists (kOptions 5..9)
+constexpr int kFaceHair = -1000; // ==== face hair ==== (HOST) kFaceHair - i: style i of face_hair_styles() in the Facial Hair row's list
 constexpr int kRemove = -2;                                 // the remove entry of a part list (FrontEndState_CaC+6788)
 // ==== tattoos ==== (HOST) a picture of the player's own in the Custom Tattoos list (stamps_): kLocalTattoo - its index in
 // fe.local_graphics; and fe.tattoo_category while that list is shown
@@ -1282,7 +1313,8 @@ const Collection* zone_colour(const AttribDb& attrib, const Record& r, int zone)
     return name.empty() ? nullptr : attrib.find("cac_colour", name);
 }
 // ==== hex colours ==== (HOST) GetColourZoneForComponent 0x82541310: skin components 3..5 take the skin zone 2
-int colour_zone(int colour_slot) { return colour_slot >= 3 && colour_slot <= 5 ? 2 : colour_slot; }
+// ==== face hair ==== (HOST) the brows' colour is one of the hair's
+int colour_zone(int colour_slot) { return colour_slot >= 3 && colour_slot <= 5 ? 2 : colour_slot == brow_colour_slot ? 1 : colour_slot; }
 // The zone's default colour name (cac_colour_zone, GetDefaultColourForZone); "" for none
 std::string zone_default_name(const AttribDb& attrib, int zone) {
     for (const auto* z : attrib.of_class("cac_colour_zone"))
@@ -1357,6 +1389,8 @@ const Collection* colour_preset(const AttribDb& attrib, int colour_slot, const s
     const auto rgb = hex_colour(name);
     return rgb ? nearest_colour(attrib, colour_zone(colour_slot), *rgb) : nullptr;
 }
+// ==== face hair ==== (HOST) a head without a painted beard: what a style of face_hair.hpp goes on
+bool clean_shaven(const PartDb& db, int head) { return head >= 0 && db.text(db.parts[static_cast<std::size_t>(head)], facial_hair_style) == "clean shaven"; }
 // CASColourHelper::GetColourSlotForPartSlot (HOST: the shoes' 13 and the other shop items' 14..20)
 int part_colour_slot(int part_slot) {
     switch (part_slot) {
@@ -1704,7 +1738,8 @@ std::string host_overlay_text(const PartDb& parts, const std::string& record_txt
         if (!line.empty() && line.back() == '\r') line.pop_back();
         const auto c = split(line, '\t');
         bool keep = (c.size() >= 3 && c[0] == "colour") || (c.size() >= 9 && c[0] == "tattoo") ||
-                    (c.size() == 4 && c[0] == "stamp" && (c[1] == "3" || c[1] == "4"));
+                    (c.size() == 4 && c[0] == "stamp" && (c[1] == "3" || c[1] == "4")) || (c.size() >= 2 && c[0] == "smoke") ||
+                    (c.size() >= 2 && c[0] == "character"); // ==== full characters ====
         if (c.size() >= 4 && (c[0] == "part" || c[0] == "extra")) {
             const auto* p = parts.find(c[2], c[3]);
             keep = p && multi_slot(p->slot);
@@ -1747,6 +1782,8 @@ void apply_host_overlay(Record& record, const PartDb& parts, const AttribDb& att
             }
             continue;
         }
+        if (c.size() >= 2 && c[0] == "smoke") { record.smoke = std::atoi(c[1].c_str()) != 0; continue; } // ==== cigarette smoke ====
+        if (c.size() >= 2 && c[0] == "character") { if (full_character_hex(c[1])) record.character = c[1]; continue; } // ==== full characters ====
         if (c.size() < 3 || c[0] != "colour") continue;
         const int z = std::atoi(c[1].c_str());
         if (z < 0 || z >= colour_slot_count) continue;
@@ -2057,6 +2094,10 @@ Record corrected_record(const PartDb& parts, const AttribDb& attrib, Record r, b
     r.installed = pl;
     for (int slot = 0; slot < slot_count; ++slot) // ==== multi-select ==== (HOST) a slot Correct emptied (a top that takes the necklace off) has no others either
         if (multi_slot(slot) && r.installed[static_cast<std::size_t>(slot)] < 0) r.extras[static_cast<std::size_t>(slot)].clear();
+    // ==== marquee items ==== (HOST, 2026-12-07) a mask over the whole head (Part::head_mask, the Deerman's balaclava among the props): no hair
+    // under it (the hair came out through the mask as a big black shape); the record keeps the hair, so taking the mask off brings it back
+    for (const int w : r.worn(equipment))
+        if (w >= 0 && parts.parts[static_cast<std::size_t>(w)].head_mask) { r.installed[hair] = -1; break; }
     for (const int key : {0, 1, 2}) {
         const int i = r.installed[static_cast<std::size_t>(key == 0 ? hat : key == 1 ? outer_torso : skate_board)];
         if (i < 0 || !parts.parts[static_cast<std::size_t>(i)].flag(is_logoable)) r.remove_stamp(key);
@@ -2341,6 +2382,31 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
                 << h[0] << ',' << h[1] << ',' << h[2] << (whole ? "\twhole" : "") << '\n';
         }
     }
+    // ==== griptape ==== (HOST) written as lines an online peer of an older build accepts (an unknown line refuses the whole skater): the
+    // colour and a game graphic as tint lines of parts there are none of, the player's own picture as a stamp_png line, which is never sent
+    if (r.installed[skate_board] >= 0) {
+        if (const auto c = hex_colour(r.colours[grip_colour_slot])) {
+            const auto rgb = std::to_string((*c)[0]) + ',' + std::to_string((*c)[1]) + ',' + std::to_string((*c)[2]);
+            out << "tint\tGripColour\t" << rgb << '\t' << rgb << '\n';
+        }
+        if (const auto g = parse_grip_graphic(r.colours[grip_graphic_slot])) {
+            const auto& p = g->placement;
+            if (g->local_png.empty()) out << "tint\tGripGraphic_" << hex16_id(g->material) << '\t' << p[0] << ',' << p[1] << ',' << p[2] << '\t' << p[3] << ",0,0\n";
+            else out << "stamp_png\tGripGraphic\t0\t" << p[0] << '\t' << p[1] << '\t' << p[2] << '\t' << p[3] << "\t0\t" << g->local_png << '\t' << local_cas_graphic_revision(g->local_png) << '\n';
+        }
+    }
+    // ==== face hair ==== (HOST, face_hair.hpp) the brows' own colour and a facial hair style beyond the game's, on Skate 3's heads. Written
+    // as tint lines of slots no part has: an online peer of an older build accepts and ignores them (an unknown line refuses the skater)
+    if (const int h = r.installed[rostral]; h >= 0 && parts.parts[static_cast<std::size_t>(h)].source == CosmeticSource::skate3) {
+        std::array<float, 3> b{}, unused{};
+        const auto line = [&](const std::string& slot) {
+            out << "tint\t" << slot << '\t' << b[0] << ',' << b[1] << ',' << b[2] << '\t' << b[0] << ',' << b[1] << ',' << b[2] << '\n';
+        };
+        if (colour_tones(attrib, 1, r.colours[brow_colour_slot], b, unused)) line("FaceBrow");
+        const auto& hair_colour = r.colours[1].empty() ? zone_default_name(attrib, 1) : r.colours[1];
+        if (find_face_hair_style(r.colours[face_hair_slot]) && r.male && clean_shaven(parts, h) && colour_tones(attrib, 1, hair_colour, b, unused))
+            line("FaceHair_" + r.colours[face_hair_slot]);
+    }
     // ==== Custom Cosmetics meshes ==== (HOST) a top with its own shape shows the body's skin wherever it does not cover the torso
     // (an off-shoulder neckline, a cropped hem): the bare torso of the skater's gender in the arms' skin tone and body (the choice
     // CasSession::bare_torso makes), which CasLiveSkater trims to what no other part covers
@@ -2403,11 +2469,26 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
             out << '\n';
         }
     }
+    // ==== full characters ==== (HOST) the picked character: CasLiveSkater builds the skater from its glb (the board from the parts above)
+    if (!r.character.empty()) out << "character\t" << r.character << '\n';
     out << "male\t" << (r.male ? 1 : 0) << "\ncorrected\n"; // tools/cas/cas_build.py builds these parts as they are
     return out.str();
 }
 } // namespace
 std::vector<cac::Colour> CasSession::colours_for_zone(int colour_slot) const {
+    if (colour_slot == brow_colour_slot) colour_slot = 1; // ==== face hair ==== (HOST) the hair's presets
+    if (colour_slot == grip_colour_slot) { // ==== griptape ==== (HOST) no zone of the game's: the deck's own grip (no colour, shown as its grey), then tape colours, kept as hex
+        std::vector<Colour> grip;
+        for (const char* name : {"#44484D", "#1C1C1C", "#E6E6E6", "#B3201E", "#E0701A", "#E8C522", "#3F9B3A", "#2A5FC4", "#6B35B0", "#E05A9C"}) {
+            Colour c;
+            if (!grip.empty()) c.name = c.value = name;
+            c.base = c.highlight = *hex_colour(name);
+            c.swatch = {c.base[0], c.base[1], c.base[2], 1.f};
+            c.order = static_cast<int>(grip.size());
+            grip.push_back(std::move(c));
+        }
+        return grip;
+    }
     // CASColourHelper::GetColoursAvailableForZone: the cac_colour family under the zone's default colour, by sort order.
     std::vector<Colour> out;
     std::string family;
@@ -2550,7 +2631,7 @@ void CreateSkaterScreen::on_open() { // OnEnter 0x825FB0F8, then SetScreenState(
         if (!local_cas_graphics_enabled()) std::erase(menus_[m_graphic_categories].options, 115); // HOST: Custom Logos only with its mod on
         extra_filter_ = f_all;
         preset_ = 0; // the preset instance starts on custom
-        stack_.assign(1, m_main);
+        stack_.assign(1, m_main), s_.camera_pan = 0.f;
         s_.undo = s_.record;
         s_.morph_undo = s_.record.morphs;
         s_.fe.search.clear(); // ==== menu search ==== every Edit Skater starts unfiltered
@@ -2606,6 +2687,10 @@ void CreateSkaterScreen::delete_highlighted_logo() {
             std::erase_if(s_.undo.stamps, matches);
             if (s_.fe.saved_shirt_stamp && matches(*s_.fe.saved_shirt_stamp)) s_.fe.saved_shirt_stamp.reset();
             if (std::erase_if(s_.record.stamps, matches)) changed();
+            if (const auto g = parse_grip_graphic(s_.record.colours[grip_graphic_slot]); g && g->local_png == reference) { // ==== griptape ====
+                s_.record.colours[grip_graphic_slot].clear();
+                changed();
+            }
             local_graphics_changed();
         }});
 }
@@ -2693,13 +2778,14 @@ void CreateSkaterScreen::pop() {
         menus_[m_part_thumbs].window = s_.fe.undershirt_grid_window;
         s_.camera_key = kTopsCamera;
     }
+    if (from == m_griptape) leave_griptape();
     if (from == m_style) s_.record.gestures = gesture_slots_;
     if (from == m_tattoo_categories) { // ==== tattoos ==== (HOST) leaving the tattoo screens: the shirt / pants back on, as A in the adjust screen did
         if (s_.fe.shirt_hidden) toggle_shirt();
         if (s_.fe.pants_swapped) toggle_pants();
     }
     if (from != m_shirt_adjust && from != m_board_adjust && from != m_hat_adjust && from != m_tattoo_upper_adjust && from != m_tattoo_lower_adjust &&
-        from != m_brand_graphics && from != m_team_graphics && from != m_custom_logos && from != m_tattoo_thumbs)
+        from != m_brand_graphics && from != m_team_graphics && from != m_custom_logos && from != m_tattoo_thumbs && from != m_grip_adjust)
         s_.body_key = kStanding;
     set_screen_state(top());
 }
@@ -2957,7 +3043,16 @@ void CreateSkaterScreen::remove_listed() {
 }
 // ==== item codes ==== (HOST, create_skater.hpp)
 int CreateSkaterScreen::highlighted_part() const {
-    if (!is_open() || top() != m_part_thumbs || current_part_ < 0 || static_cast<std::size_t>(current_part_) >= s_.parts.parts.size()) return -1;
+    if (!is_open() || top() != m_part_thumbs) return -1;
+    // (user 2026-12-06: "when hovering over a model tshirt to remove, then pressing control c should copy the shirtless model") the remove
+    // entry of a top or pants list: the part taking it off puts on (the bare torso, the white shorts), the one its preview shows; any
+    // other list's remove entry takes the item off and leaves nothing to copy
+    if (current_part_ == kRemove && !picking_undershirt()) {
+        if (filter_slot(part_filter_, outer_torso)) return bare_torso_part();
+        if (filter_slot(part_filter_, pants)) return bare_pants_part();
+        return -1;
+    }
+    if (current_part_ < 0 || static_cast<std::size_t>(current_part_) >= s_.parts.parts.size()) return -1;
     return current_part_;
 }
 std::string CreateSkaterScreen::item_code(int p) const {
@@ -3202,6 +3297,8 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
     case m_body_mods:
         banner_ = 1;
         options = {56, 57, 59, 58, 75, 61};
+        // ==== full characters ==== (HOST) Characters first, while a pack brings one (or the skater is one)
+        if (!s_.record.character.empty() || !full_characters().empty()) options.insert(options.begin(), kCharactersOption);
         if (s_.record.male) options.push_back(60); // facial hair: males only
         options.insert(options.end(), {19, 20});
         // ==== props ==== (HOST, user 2026-12-04) the game's Piercings menu after the tattoos, when a pack brings piercings (Skate 3
@@ -3211,7 +3308,7 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         break;
     case m_main:
         banner_ = 2;
-        stack_.assign(1, m_main);
+        stack_.assign(1, m_main), s_.camera_pan = 0.f;
         s_.camera_key = s_.body_key = kStanding;
         break;
     case m_style:
@@ -3243,6 +3340,7 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         // ==== undershirt ==== (HOST) the worn wear style decides (a jacket's open style asks for an undershirt, its closed one does not)
         if (cur && cur->slot == outer_torso && installed(outer_torso) >= 0 && wants_undershirt(db.parts[static_cast<std::size_t>(installed(outer_torso))]))
             options.push_back(120);
+        if (cur && is_smoking_prop(*cur)) options.push_back(130); // ==== cigarette smoke ==== (HOST) the Smoke row, last
         break;
     }
     case m_part_thumbs: {
@@ -3345,6 +3443,21 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         stamps_ = stamp_parts(false, true, false, nullptr);
         apply_search(menu, stamps_); // ==== menu search ====
         break;
+    case m_graphic_categories: // ==== griptape ==== (HOST) asked each time: Custom Logos turned on while Edit Skater is open is listed too
+        options = kMenus[menu].options;
+        if (!local_cas_graphics_enabled()) std::erase(options, 115);
+        break;
+    case m_characters: { // ==== full characters ==== (HOST) None, then every pack's characters (the grid opens on the one worn: select)
+        auto& list = s_.fe.characters;
+        list.assign(1, 0);
+        for (const auto& c : full_characters()) list.push_back(c.id);
+        const auto worn = parse_full_character(s_.record.character);
+        if (worn && std::find(list.begin(), list.end(), *worn) == list.end()) list.push_back(*worn); // (its pack gone: still listed)
+        auto& row = menus_[m_characters];
+        row.current = std::clamp(row.current, 0, static_cast<int>(list.size()) - 1);
+        row.window = std::clamp(row.window, 0, row.current);
+        break;
+    }
     case m_custom_logos: {
         s_.fe.local_graphics = local_cas_graphics();
         auto& row = menus_[m_custom_logos];
@@ -3365,7 +3478,24 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         current_part_ = installed(rostral);
         part_filter_ = menu == m_brow ? f_eyebrow_style : f_facial_hair_style;
         update_parts_list();
-        const auto at = std::find(parts_.begin(), parts_.end(), current_part_);
+        // ==== face hair ==== (HOST) after the game's eight: the new styles, Skate 2's and Skate 1's (each with its game set up), on Skate
+        // 3's heads; the brows' colour rows there too
+        const bool skate3_head = s_.body() == CosmeticSource::skate3;
+        int worn = current_part_;
+        if (menu == m_facial_hair && skate3_head && s_.record.male) {
+            const auto set_up = [&](CosmeticSource source) {
+                return std::any_of(db.by_slot[rostral].begin(), db.by_slot[rostral].end(), [&](int i) { return db.parts[static_cast<std::size_t>(i)].source == source; });
+            };
+            const bool skate2 = set_up(CosmeticSource::skate2), skate1 = set_up(CosmeticSource::skate1);
+            const auto styles = face_hair_styles();
+            for (std::size_t i = 0; i < styles.size(); ++i) {
+                if ((styles[i].art == FaceHairArt::skate2 && !skate2) || (styles[i].art == FaceHairArt::skate1 && !skate1)) continue;
+                parts_.push_back(kFaceHair - static_cast<int>(i));
+                if (s_.record.colours[face_hair_slot] == styles[i].id && clean_shaven(db, current_part_)) worn = parts_.back();
+            }
+        }
+        if (menu == m_brow) options = skate3_head ? std::vector<int>{80, 125, 116, 117, 118, 81, 82, 83, 96} : std::vector<int>{80, 81, 82, 83, 96};
+        const auto at = std::find(parts_.begin(), parts_.end(), worn);
         selector_index_ = at == parts_.end() ? 0 : static_cast<int>(at - parts_.begin());
         break;
     }
@@ -3409,6 +3539,17 @@ std::string CreateSkaterScreen::item_text(int index) const { // GetItemText 0x82
 }
 std::string CreateSkaterScreen::description(int index) const { // GetDescriptionText 0x825FF160
     const int menu = top();
+    if (menu == m_characters) { // ==== full characters ==== (HOST) the character's name and pack
+        const auto& list = s_.fe.characters;
+        if (index < 0 || static_cast<std::size_t>(index) >= list.size()) return "#";
+        if (!list[static_cast<std::size_t>(index)]) return "#None: your own skater, as you dressed them";
+        const auto c = full_character(list[static_cast<std::size_t>(index)]);
+        return c ? "#" + c->name + " (" + c->pack_name + ")" : "#A character whose pack is not installed";
+    }
+    // ==== full characters ==== (HOST) the rows a character hides, while one is worn
+    if (!s_.record.character.empty() && ((menu == m_slappys && option_at(menu, index) != 3) || menu == m_accessories ||
+                                         (menu == m_body_mods && option_at(menu, index) != kCharactersOption)))
+        return "#Hidden under your character: pick None in Body Mods > Characters to change it";
     if (menu == m_part_thumbs) {
         const int p = index >= 0 && static_cast<std::size_t>(index) < parts_.size() ? parts_[static_cast<std::size_t>(index)] : -1;
         if (p == kRemove) return picking_undershirt() ? "#Plain white undershirt" : "ID_CAC_REMOVE_PART"; // ==== undershirt ==== (HOST)
@@ -3575,11 +3716,17 @@ std::string CreateSkaterScreen::option_type(int index) const { // GetOptionType 
         const int p = index >= 0 && static_cast<std::size_t>(index) < parts_.size() ? parts_[static_cast<std::size_t>(index)] : -1;
         return p == kRemove ? "none" : part_status(p);
     }
-    if (stamp_menu(menu)) return "none";
+    if (stamp_menu(menu) || menu == m_characters) return "none"; // ==== full characters ==== (HOST) a grid of pictures
     const int o = option_at(menu, index);
     return o >= 0 ? kOptions[o].type : "";
 }
 std::string CreateSkaterScreen::thumbnail(int index) const { // GetThumbnailFileName 0x825FF7D0 / GetThumbnailPath 0x82604958
+    if (top() == m_characters) { // ==== full characters ==== (HOST) None's remove picture, a character's own (the pack's "thumbnail")
+        const auto& list = s_.fe.characters;
+        if (index < 0 || static_cast<std::size_t>(index) >= list.size()) return "no_image";
+        if (!list[static_cast<std::size_t>(index)]) return "fe\\cas\\general\\remove";
+        return "fe\\cas\\" + std::string(custom_cosmetic_thumbnail_prefix) + hex16_id(list[static_cast<std::size_t>(index)]);
+    }
     if (top() == m_custom_logos) {
         if (const auto* reference = local_graphic_at(index)) return "fe/cas/" + *reference;
         return "no_image";
@@ -3610,6 +3757,8 @@ int CreateSkaterScreen::colour_slot(int option) const { // sub_82603E98: option 
     case 66: return 1; // hair
     case 68: return 8; // facial hair
     case 76: return 6; // eye
+    case 125: return brow_colour_slot; // ==== face hair ====
+    case 127: return grip_colour_slot; // ==== griptape ====
     case 98: {         // CASColourHelper::GetColourSlotForPartSlot
         if (current_part_ < 0) return -1;
         return part_colour_slot(s_.parts.parts[static_cast<std::size_t>(current_part_)].slot);
@@ -3621,7 +3770,8 @@ int CreateSkaterScreen::colour_index(int option) const { // GetColourIndex 0x826
     const int slot = colour_slot(option);
     if (slot < 0) return 0;
     const auto colours = s_.colours_for_zone(slot);
-    const auto& chosen = s_.record.colours[static_cast<std::size_t>(slot)];
+    // ==== face hair ==== brows without a colour of their own show the hair's
+    const auto& chosen = s_.record.colours[static_cast<std::size_t>(slot == brow_colour_slot && s_.record.colours[brow_colour_slot].empty() ? 1 : slot)];
     for (std::size_t i = 0; i < colours.size(); ++i) if (colours[i].name == chosen) return static_cast<int>(i);
     if (const auto rgb = hex_colour(chosen)) { // ==== hex colours ==== the nearest preset
         int best = 0;
@@ -3692,7 +3842,9 @@ int CreateSkaterScreen::menu_colour_slot(int menu) const {
 std::array<float, 3> CreateSkaterScreen::colour_rgb(int slot) const {
     if (slot < 0 || static_cast<std::size_t>(slot) >= s_.record.colours.size()) return {1.f, 1.f, 1.f};
     const auto& name = s_.record.colours[static_cast<std::size_t>(slot)];
+    if (slot == brow_colour_slot && name.empty()) return colour_rgb(1); // ==== face hair ==== the hair's until one is picked
     if (const auto rgb = hex_colour(name)) return *rgb;
+    if (slot == grip_colour_slot) return {.8f, .16f, .16f}; // ==== griptape ==== none picked: where the sliders start (any of them shows at once)
     std::string preset = name;
     const bool pack_item = current_part_ >= 0 && part_colour_slot(s_.parts.parts[static_cast<std::size_t>(current_part_)].slot) == slot &&
                            whole_tint_part(s_.parts.parts[static_cast<std::size_t>(current_part_)]); // an item tinted whole
@@ -3725,7 +3877,9 @@ void CreateSkaterScreen::commit_hsv() {
 // while it is held. Also while a rebuild is pending (the value moves, the colour waits).
 // ==== hex colours ==== (HOST) every 2 ticks since a recolour is drawn in place (CasLiveSkater::retinted, no rebuild); it was
 // every 12 while each colour rebuilt the skater.
-constexpr int kColourCommitTicks = 2;
+constexpr int kColourCommitTicks = 2, kBrowCommitTicks = 12, // ==== face hair ==== the brows' colour rebuilds the head's maps
+              kGripCommitTicks = 4, kGripAdjustTicks = 2; // ==== griptape ==== a grip colour paints the deck's map again (CasLiveSkater::grip_map)
+constexpr int commit_ticks(int slot) { return slot == brow_colour_slot ? kBrowCommitTicks : slot == grip_colour_slot ? kGripCommitTicks : kColourCommitTicks; }
 bool CreateSkaterScreen::colour_sliders(float left_x, float dpad_x) {
     const int menu = top();
     if (kMenus[menu].layout != 3) return false;
@@ -3746,7 +3900,7 @@ bool CreateSkaterScreen::colour_sliders(float left_x, float dpad_x) {
         queue_state(50); // UpdateItemValue: the slider and the code row
         flush_states();
     }
-    if (hsv_dirty_ && !s_.swapping() && (dir == 0 || hsv_ticks_ >= kColourCommitTicks)) {
+    if (hsv_dirty_ && !s_.swapping() && (dir == 0 || hsv_ticks_ >= commit_ticks(slot))) {
         const bool released = dir == 0;
         commit_hsv();
         if (released) { set_screen_state(top()); drag_moved_ = false; } // the code row (and the presets' pick) follow once let go
@@ -3903,7 +4057,7 @@ bool CreateSkaterScreen::mouse_sliders() {
         queue_state(50); // UpdateItemValue: the row's value
         flush_states();
     }
-    if (hsv_dirty_ && !s_.swapping() && ++hsv_ticks_ >= kColourCommitTicks) {
+    if (hsv_dirty_ && !s_.swapping() && ++hsv_ticks_ >= commit_ticks(slot)) {
         commit_hsv();
         queue_state(50);
         flush_states();
@@ -3974,7 +4128,9 @@ std::string CreateSkaterScreen::string_value(int index) const { // GetStringValu
                if (part.source == CosmeticSource::skate2 || part.source == CosmeticSource::skate1) return foreign_hair_label(part); // ==== foreign cosmetics ====
                if (part.source == CosmeticSource::marquee) return "#" + marquee_item_name(db.text(part, model_name)); // ==== marquee items ====
                return halify("ID_CAC_HAIRSTYLE_" + db.text(part, hair_style)); }
-    case 67: { const int p = list_part(); if (p < 0) return "#FacialHairStyleNotTaggedError";
+    case 67: { const int p = list_part();
+               if (p <= kFaceHair) return std::string("#") + face_hair_styles()[static_cast<std::size_t>(kFaceHair - p)].label; // ==== face hair ====
+               if (p < 0) return "#FacialHairStyleNotTaggedError";
                const auto& v = db.text(db.parts[static_cast<std::size_t>(p)], facial_hair_style); return v.empty() ? "#FacialHairStyleNotTaggedError" : halify("ID_CAC_FACIAL_HAIR_" + v); }
     case 80: { const int p = list_part(); if (p < 0) return "#BrowStyleNotTaggedError";
                const auto& v = db.text(db.parts[static_cast<std::size_t>(p)], eyebrow_style); return v.empty() ? "#BrowStyleNotTaggedError" : halify("ID_CAC_EYEBROW_" + v); }
@@ -3995,9 +4151,11 @@ std::string CreateSkaterScreen::string_value(int index) const { // GetStringValu
     case 119: { // ==== hex colours ==== the colour as #RRGGBB (the sliders' while they move)
         const int slot = menu_colour_slot(top());
         if (slot < 0) return "#";
+        if (slot == grip_colour_slot && s_.record.colours[grip_colour_slot].empty() && !hsv_dirty_) return "#Original"; // ==== griptape ====
         return "#" + hex_colour_name(hsv_dirty_ && slot == hsv_slot_ ? hsv_to_rgb(hsv_) : colour_rgb(slot));
     }
     case 122: return std::string("#") + cosmetic_source_title(s_.body()); // ==== body base ====
+    case 130: return s_.record.smoke ? "#On" : "#Off"; // ==== cigarette smoke ====
     default: return "#";
     }
 }
@@ -4065,6 +4223,12 @@ void CreateSkaterScreen::step_value(int o, int dir) { // ReceiveInput 0x825FC7E8
         const int n = static_cast<int>(parts_.size());
         selector_index_ = ((selector_index_ + dir) % n + n) % n;
         const int p = parts_[static_cast<std::size_t>(selector_index_)];
+        if (o == 67) s_.record.colours[face_hair_slot].clear(); // ==== face hair ==== (HOST) a game's own style, or the one picked now
+        if (p <= kFaceHair) { // on the clean shaven head
+            s_.record.colours[face_hair_slot] = face_hair_styles()[static_cast<std::size_t>(kFaceHair - p)].id;
+            for (const int c : parts_) if (clean_shaven(s_.parts, c)) { wear(c); current_part_ = c; break; }
+            return;
+        }
         if (p == kRemove && remove_allowed) remove(slot, true);
         else if (p >= 0) { wear(p); current_part_ = p; }
     };
@@ -4085,6 +4249,7 @@ void CreateSkaterScreen::step_value(int o, int dir) { // ReceiveInput 0x825FC7E8
     case 53: r.posture = ((r.posture + dir) % 4 + 4) % 4; changed(false); break; // posture (sub_82539688 re-poses)
     case 54: r.style = ((r.style + dir) % 4 + 4) % 4; changed(false); break;
     case 55: r.stance = r.stance == 0 ? 1 : 0; changed(false); break;
+    case 130: r.smoke = !r.smoke; changed(false); break; // ==== cigarette smoke ==== (HOST) On / Off (the model stays as built)
     case 63: cycle_list(false, -1); break;                 // skin tone (SetSkinNormal)
     case 65: cycle_list(true, hair); break;                // hair style (bald removes the hair)
     case 67: case 80: cycle_list(false, -1); break;        // facial hair / brow style: another head
@@ -4191,6 +4356,19 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
     menus_[static_cast<std::size_t>(menu)].current = index;
     commit_hsv(); // ==== hex colours ==== a slider's colour not yet in the record
     if (o == 119) { open_hex_entry(menu_colour_slot(menu)); return; } // ==== hex colours ==== A on the code row: type one
+    // ==== full characters ==== (HOST) a character is the whole look: Merchandise's clothes and accessories and Body Mods' rows have
+    // nothing to change on it (its board does: Skateboards stays open). They say so instead of opening (the menu has no greyed row).
+    if (!s_.record.character.empty() && o >= 0 && o != kCharactersOption &&
+        ((menu == m_slappys && o != 3) || menu == m_accessories || menu == m_body_mods)) {
+        const auto c = full_character(parse_full_character(s_.record.character).value_or(0));
+        show_popup(Popup{"#Characters", "#Your skater is " + (c ? c->name : std::string("a character")) +
+                                            ", which is the whole look. Pick None in Body Mods > Characters to change this.",
+                         {"ID_COMMON_OK"}, {}});
+        return;
+    }
+    // ==== cigarette smoke ==== (HOST) A on the Smoke row confirms Edit Clothing like its other rows (the wear-styles case below), leaving
+    // Smoke as it is; left / right switch it. (It used to switch Smoke on A, so A never left the menu: user 2026-12-06, "clicking on
+    // cigereete to change the style doesnt allow you to confirm it, so it just softlocked you in that menu".)
     if (o == 120 && menu == m_wear_styles && current_part_ >= 0) { // ==== undershirt ==== (HOST) the normal T-shirt list, to pick the shirt under this top
         s_.fe.undershirt_top = current_part_;
         s_.fe.undershirt_filter = part_filter_; // the list under Edit Clothing is given back as it was (pop)
@@ -4238,7 +4416,8 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
         push(m_graphic_categories);
         return;
     }
-    if (menu == m_graphic_categories && current_part_ >= 0) // rows 101 / 102: the first cac_stamp_zone of the edited part's slot
+    if (menu == m_graphic_categories && for_griptape()) s_.fe.stamp_zone = 3; // ==== griptape ==== (the board's)
+    else if (menu == m_graphic_categories && current_part_ >= 0) // rows 101 / 102: the first cac_stamp_zone of the edited part's slot
         s_.fe.stamp_zone = kKeyZone[std::max(0, stamp_key_of_slot(s_.parts.parts[static_cast<std::size_t>(current_part_)].slot))];
     if (o == 56) { // Gender: ID_CAC_GENDERSWITCH_CONFIRMATION, then CASSimManager::SwitchGender
         show_popup(Popup{"ID_COMMON_WARNING_TITLE", "ID_CAC_GENDERSWITCH_CONFIRMATION", {"ID_COMMON_YES", "ID_COMMON_NO"}, [this](int choice) {
@@ -4277,6 +4456,10 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
         return;
     }
     if (o == 96) { s_.record.installed = s_.undo.installed; s_.record.extras = s_.undo.extras; s_.record.colours = s_.undo.colours; s_.preview = -1; changed(); set_screen_state(menu); return; } // RestoreToLastUndoPoint
+    if (o == 129) { // ==== griptape ==== (HOST) remove graphic
+        if (!s_.record.colours[grip_graphic_slot].empty()) { s_.record.colours[grip_graphic_slot].clear(); changed(); }
+        return;
+    }
     if (o == 97) { s_.record.morphs = s_.morph_undo; changed(true, false); set_screen_state(menu); return; } // RestoreMorphsToLastUndoPoint
     if (o == 104) { // remove graphic: the location cleared, the sentinel placement, RemoveStamp, then back to Merchandise
         const int key = current_part_ >= 0 ? stamp_key_of_slot(s_.parts.parts[static_cast<std::size_t>(current_part_)].slot) : -1;
@@ -4299,8 +4482,21 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
             if (kOptions[o].camera_key) s_.camera_key = kOptions[o].camera_key;
             if (kOptions[o].body_key) s_.body_key = kOptions[o].body_key;
         }
+        if (kOptions[o].sub == m_griptape) { // ==== griptape ==== (HOST) the skater turned round: the board is held with its underside to the front
+            grip_rotation_ = s_.rotation;
+            s_.rotation = 3.14159265f;
+            s_.camera_pan = .48f;
+        }
         if (menu == m_body_mods || menu == m_main) { s_.undo = s_.record; s_.morph_undo = s_.record.morphs; } // the undo point
         push(kOptions[o].sub);
+        if (kOptions[o].sub == m_characters) { // ==== full characters ==== (HOST) the grid opens on the character worn (None when none)
+            const auto worn = parse_full_character(s_.record.character);
+            auto& row = menus_[m_characters];
+            row.current = row.window = 0;
+            for (std::size_t i = 0; i < s_.fe.characters.size(); ++i)
+                if (worn && s_.fe.characters[i] == *worn) row.current = static_cast<int>(i);
+            set_screen_state(m_characters);
+        }
         // ==== take a top / pants off ==== (HOST) these lists open on the item that is worn, not on the remove entry before it (whose
         // preview would take it off at once)
         if (kOptions[o].sub == m_part_thumbs && parts_.size() > 1 && parts_[0] == kRemove)
@@ -4313,6 +4509,7 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
     case m_style: s_.record.gestures = gesture_slots_; changed(false); back(); return;
     case m_skin: case m_body_shape: case m_hair: case m_facial_hair: case m_presets: pop_to(m_body_mods); return;
     case m_eyes: case m_brow: case m_nose: case m_jaw: case m_mouth: case m_chin: pop_to(m_face_mod); return;
+    case m_griptape: pop(); return; // ==== griptape ====
     case m_wear_styles: // ==== multi-select ==== (HOST) Edit Clothing opened from a ring / necklace list goes back to it
         if (current_part_ >= 0 && multi_slot(s_.parts.parts[static_cast<std::size_t>(current_part_)].slot) && stack_.size() >= 2 && stack_[stack_.size() - 2] == m_part_thumbs) {
             pop();
@@ -4412,8 +4609,51 @@ void CreateSkaterScreen::adjust_tattoo(int index) {
     }
     push(lower ? m_tattoo_lower_adjust : m_tattoo_upper_adjust);
 }
+// ==== griptape ==== (HOST, user 2026-12-07: "i just want the same stuff from the clothing graphics dropper including drop in pngs") Add
+// Graphic goes through the clothes' own lists (Brand Graphics, Team Graphics, Custom Logos) to an Adjust Graphic screen
+bool CreateSkaterScreen::for_griptape() const { return std::find(stack_.begin(), stack_.end(), m_griptape) != stack_.end(); }
+void CreateSkaterScreen::place_grip_graphic(const GripGraphic& g) {
+    auto& kept = s_.record.colours[grip_graphic_slot];
+    if (auto text = grip_graphic_text(g); text != kept) { kept = std::move(text); changed(); }
+}
+void CreateSkaterScreen::adjust_grip_graphic(float turn, float size, float along, float across) {
+    const bool moving = turn != 0.f || size != 0.f || along != 0.f || across != 0.f;
+    if (!moving && grip_ticks_ == 0) return;
+    if (!grip_edit_) grip_edit_ = parse_grip_graphic(s_.record.colours[grip_graphic_slot]);
+    if (!grip_edit_) return;
+    auto& p = grip_edit_->placement;
+    p = checked_grip_placement({p[0] + turn, p[1] * std::exp(size), p[2] + along, p[3] + across});
+    if (moving && ++grip_ticks_ < kGripAdjustTicks) return;
+    if (s_.swapping()) return; // (the first picture's board is still being built)
+    grip_ticks_ = 0;
+    place_grip_graphic(*grip_edit_);
+    if (!moving) grip_edit_.reset();
+}
+void CreateSkaterScreen::leave_griptape() {
+    s_.camera_key = kStanding;
+    s_.rotation = grip_rotation_;
+    s_.camera_pan = 0.f;
+}
 void CreateSkaterScreen::select_thumbnail(int index) { // CAC_OnThumbnailSelect 0x825FD9F0
     if (top() == m_tattoo_thumbs) { select_tattoo(index); return; } // ==== tattoos ==== (HOST) several at once
+    if (top() == m_characters) { // ==== full characters ==== (HOST) A wears the character (None: the record's own look again), then back
+        const auto& list = s_.fe.characters;
+        if (index < 0 || static_cast<std::size_t>(index) >= list.size()) return;
+        const auto id = list[static_cast<std::size_t>(index)];
+        if (id && !full_character(id)) { // listed only because it is worn
+            show_popup(Popup{"#Characters", "#This character's pack is not installed", {"ID_COMMON_OK"}, {}});
+            return;
+        }
+        const std::string next = id ? hex16_id(id) : std::string();
+        if (next != s_.record.character) {
+            s_.record.character = next;
+            s_.preview = -1;
+            changed();
+        }
+        menus_[m_characters].current = index;
+        pop_to(m_body_mods);
+        return;
+    }
     if (stamp_menu(top())) { // a stamp: ApplyStamp (the character reloads), then the op-completion handler sub_825FAAF0
         const int menu = top();
         const int p = menu != m_custom_logos && index >= 0 && static_cast<std::size_t>(index) < stamps_.size()
@@ -4422,6 +4662,23 @@ void CreateSkaterScreen::select_thumbnail(int index) { // CAC_OnThumbnailSelect 
         auto& r = s_.record;
         // (the tattoo list, with its remove placeholder that took the zone's one tattoo off and went back to Body Mods: select_tattoo)
         if (p < 0 && !local) return;
+        if (for_griptape()) { // ==== griptape ====
+            GripGraphic g;
+            if (local) {
+                const bool video = is_local_cas_video(*local);
+                if (video || !load_local_cas_graphic(*local, 32, 32)) {
+                    show_popup(Popup{"ID_COMMON_WARNING_TITLE", video ? "#A video cannot go on the griptape" : "#Could not open this graphic", {"ID_COMMON_OK"}, {}});
+                    return;
+                }
+                g.local_png = *local;
+            } else g.material = hex64(s_.parts.parts[static_cast<std::size_t>(p)].material);
+            if (const auto had = parse_grip_graphic(r.colours[grip_graphic_slot])) g.placement = had->placement; // (as a deck's or a hat's stays)
+            place_grip_graphic(g);
+            grip_edit_.reset();
+            grip_ticks_ = 0;
+            push(m_grip_adjust);
+            return;
+        }
         const int slot = current_part_ >= 0 ? s_.parts.parts[static_cast<std::size_t>(current_part_)].slot : -1;
         const int key = stamp_key_of_slot(slot);
         if (key < 0) return;
@@ -4656,6 +4913,16 @@ bool CreateSkaterScreen::on_input(FeInput in) { // ReceiveInput 0x825FC7E8
         if (in == FeInput::legend) { toggle_logo_scaling(); set_screen_state(menu); return false; }
     }
     if (menu == m_tattoo_thumbs && in == FeInput::option) { adjust_tattoo(menus_[static_cast<std::size_t>(menu)].current); return false; } // ==== tattoos ====
+    if (menu == m_grip_adjust && (in == FeInput::select || in == FeInput::back || in == FeInput::legend)) { // ==== griptape ==== A keeps it, B Change Graphic, Y Reset
+        auto g = grip_edit_ ? grip_edit_ : parse_grip_graphic(s_.record.colours[grip_graphic_slot]);
+        grip_edit_.reset();
+        grip_ticks_ = 0;
+        if (g && in == FeInput::legend) g->placement = GripGraphic::start;
+        if (g) place_grip_graphic(*g);
+        if (in == FeInput::select) pop_to(m_griptape);
+        else if (in == FeInput::back) back();
+        return false;
+    }
     if (const int zone = adjust_zone(menu); zone >= 0) { // the graphic / tattoo adjust screens (ReceiveInput keys 2, 4, 5)
         if (in == FeInput::select) { // A keeps it: Merchandise, or Body Mods with the shirt / pants back on
             // ==== tattoos ==== (HOST) a tattoo goes back to its list instead, for the next one (the clothes come back on leaving the
@@ -4711,6 +4978,11 @@ void CreateSkaterScreen::analog(float left_x, float dpad_x, float left_trigger, 
     if (left_trigger >= .02f) s_.rotation += left_trigger * rate;
     if (right_trigger >= .02f) s_.rotation -= right_trigger * rate;
     const int menu = top();
+    if (menu == m_grip_adjust) { // ==== griptape ==== the same sticks; the board stands on its tail: up on the screen is along it
+        const auto held = [](float v) { return std::abs(v) > .01f ? v : 0.f; };
+        adjust_grip_graphic(held(shoulders) * -.02f, held(left_y) * .025f, held(right_y) * -.035f, held(right_x) * -.02f);
+        return;
+    }
     if (const int zone = adjust_zone(menu); zone >= 0) { // the adjust screens, per frame without dT: LB - RB rotate, L-stick Y
         if (std::abs(shoulders) > .01f) adjust_stamp(zone, 0, shoulders * .01f);   // scale, R-stick translate (sub_82536C40)
         if (std::abs(left_y) > .01f) adjust_stamp(zone, 1, left_y * -.1f);
@@ -4864,6 +5136,7 @@ std::optional<AptValue> CreateSkaterScreen::native(std::string_view object, std:
     if (method == "CAC_GetNumItems") {
         if (menu == m_part_thumbs) return AptValue::of(static_cast<int>(parts_.size()));
         if (menu == m_custom_logos) return AptValue::of(static_cast<int>(std::max<std::size_t>(1, s_.fe.local_graphics.size())));
+        if (menu == m_characters) return AptValue::of(static_cast<int>(s_.fe.characters.size())); // ==== full characters ==== (HOST)
         if (stamp_menu(menu)) return AptValue::of(static_cast<int>(stamps_.size())); // 0x825A73D8: the 400-byte stamp list
         if (menu == m_brand_filters) return AptValue::of(static_cast<int>(s_.brands.size()));
         return AptValue::of(static_cast<int>(rec.options.size()));

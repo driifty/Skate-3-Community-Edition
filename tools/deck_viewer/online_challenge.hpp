@@ -28,6 +28,7 @@
 #include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== skate2_world_location
 #include "party_play_host.hpp"
 #include "online_facts_frame.hpp"
+#include "online_one_up_carry.hpp" // ==== online 0.3.7 1-Up join ====
 #include "online_trigger_overlap.hpp"
 #include "skate3/missions/skate2_challenge.hpp"
 #include "skate3/online/facts.hpp"
@@ -185,15 +186,18 @@ public:
     }
     // ChallengeJoining: a player waits to join this Spot Battle (online_challenge_joining): at the next countdown that would
     // start a turn the battle holds and its state goes to the server, which loads it again with the player in it.
+    // ==== online 0.3.7 1-Up join ==== the same for a 1-Up on Skate 3's own graph (the 0.3.7 server tells a 1-Up's players too):
+    // at the next setup_run that would set a run up the 1-Up holds and its state goes to the server.
     void joining() {
         join_wanted_ = true;
-        if (running() && spot_battle_join_) carry_wanted_ = true;
+        if (running() && (spot_battle_join_ || one_up_join_)) carry_wanted_ = true;
     }
     // The held battle's state for the server (ClientMessage::Carry), once.
     std::optional<std::vector<std::uint8_t>> take_carry() { return std::exchange(carry_out_, std::nullopt); }
     // After load(), before begin(): the Skate 2 challenge's graph (skate2_port_graph) and `self` replace the Skate 3 game's,
     // and the round runs as a Skate 2 graph round.
     void use_skate2_challenge(sm::ChallengeGraphCode graph, std::shared_ptr<const sm::ChallengeDataProvider> data) {
+        cumulative_ = cumulative_ || cumulative_of(data); // ==== demo files v2 ====
         graph_ = std::move(graph);
         self_ = std::move(data);
         skate2_graph_ = true;
@@ -213,6 +217,11 @@ public:
     // (the Rust port's TURN_BAIL_LIMIT 5.0 s for S.K.A.T.E., SPOT_BATTLE_BAIL_LIMIT 4.0 s for Spot Battle, none for HoM).
     std::optional<int> trick_pattern_index() const { return trick_pattern_; }
     bool manuals_connect() const { return manuals_connect_; }
+    // ==== demo files v2 ==== what kind of spot it is, for a demo's label (as party_play::Host's): the challenge's manuals rule (false =
+    // a "revert map", Library Exit) and a Session Spot's CumulativeScoring, as the challenge was loaded (a Skate 2 script's data
+    // replaces `self` afterwards: its ContestCumulativeScoring counts too)
+    std::optional<bool> manuals_rule() const { return manuals_rule_; }
+    bool cumulative() const { return cumulative_; }
     bool hom_visuals_enabled() const { return hom_visuals_; }
     // Physics::IsScoringMultiplierActive for the local skater while the round runs: does a sequence score with the multiplier
     // (and count a line)? A Skate 2 graph (the Rust port's challenge/system.rs, Skate 2's 0x827accc8): off for OwnTheSpot (and
@@ -242,6 +251,7 @@ public:
             index_ = sa::load_mission_spatial_index(content_dir, dlc_bigs);
             missions_big_ = content_dir / "missions.big";
             self_ = db_->data(challenge_);
+            cumulative_ = cumulative_of(self_); // ==== demo files v2 ====
             graph_ = db_->graph(challenge_);
             manuals_rule_ = db_->manuals_are_connectors(challenge_); // ==== manuals connect ==== (Library Exit: false)
             loaded_ = true;
@@ -268,6 +278,7 @@ public:
             challenge_ = *found;
             index_ = sa::load_mission_spatial_index(content_dir, dlc_bigs);
             self_ = party_play::Host::custom_data(db_->data(challenge_), custom);
+            cumulative_ = cumulative_of(self_); // ==== demo files v2 ====
             graph_ = db_->graph(challenge_);
             manuals_rule_ = party_play::Host::custom_manuals_rule(custom); // ==== manuals connect ==== a plain Spot Battle box: false
             log.push_back("ONLINE_CHALLENGE " + custom.id + " (custom map) runs on the retail game " + retail + party_play::Host::custom_fields_text(custom) + "; " +
@@ -299,6 +310,7 @@ public:
             challenge_ = *found;
             index_ = party_play::skate1::spatial(battle);
             self_ = std::make_shared<party_play::skate1::SpotData>(db_->data(challenge_), battle);
+            cumulative_ = cumulative_of(self_); // ==== demo files v2 ====
             graph_ = db_->graph(challenge_);
             manuals_rule_.reset(); // ==== manuals connect ==== Skate 1's battles: the Session Spot record it runs on sets none
             challenge_.name = challenge;
@@ -432,7 +444,12 @@ public:
                 trick_pattern_.reset();
                 manuals_connect_ = hom_visuals_ = true;
                 pending_votes_.clear();
-            } else manuals_connect_ = manuals_rule_.value_or(true); // ==== manuals connect ==== the challenge's rule (TU3 8256C840)
+            } else {
+                manuals_connect_ = manuals_rule_.value_or(true); // ==== manuals connect ==== the challenge's rule (TU3 8256C840)
+                // Hall of Meat's bail visuals (its score over a bail) only in a Hall of Meat, as Party Play's context starts them (the
+                // round set them on for every TU3 game: a revert map's Spot Battle showed a Hall of Meat score on each bail, 2026-12-06)
+                hom_visuals_ = challenge_.type == 31 || challenge_.type == 33;
+            }
             for (auto& s : seats_) s.coder = net::FactsCoder(scope_); // ==== online facts ==== the round's scope
             local_coder_ = net::FactsCoder(scope_);
             local_ = local;
@@ -495,21 +512,44 @@ public:
                     spot_battle_join_ = true;
                 } else {
                     log.push_back("ONLINE_CHALLENGE no countdown / setup / reset handlers in " + challenge_.graph + ": no Infinite Rounds or join in play");
+                    // ==== QOL: the last run's two seconds ==== (the online graph has it; without that graph, the window alone)
+                    if (auto window = sm::spot_battle_last_run_graph(graph_)) runtime_graph = std::move(*window);
                 }
+                log.push_back(std::string("ONLINE_CHALLENGE the last run's 2 s after the timer: ") + (sm::last_run_window() ? "on" : "off ([dev] last_run_window)"));
             }
             infinite_rounds_ = spot_battle_join_ && option_infinite_rounds_;
             ended_ = end_pending_ = end_due_ = end_taken_ = parked_ = false;
-            carry_wanted_ = spot_battle_join_ && join_wanted_;
             carry_out_.reset();
             restore_.reset();
             round_lock_ = 0;
-            if (!skate2_graph_ && challenge_.type == 32 && option_round_lock_ >= 1 && option_round_lock_ <= net::option::MAX_ROUND_LOCK) {
-                if (auto locked = sm::one_up_round_lock_graph(graph_)) {
-                    runtime_graph = std::move(*locked);
-                    round_lock_ = option_round_lock_;
-                    log.push_back("ONLINE_CHALLENGE the 1-Up's rounds are locked to round " + std::to_string(round_lock_));
+            one_up_join_ = false;
+            if (!skate2_graph_ && challenge_.type == 32) {
+                // ==== online 1-Up turn ==== the Rust port's corrections of Skate 3's own 1-Up graph, which every game of the
+                // round runs (sm::one_up_online_graph): end_run's shorter wait after a failed run (since its 0.3.5) and the
+                // host's Round Lock over setup_round (0 = off: the handler as shipped).
+                // ==== online 0.3.7 1-Up join ==== and that port's join in play over setup_run / nis_overview / setup_round
+                bool has_end_run = false, has_setup_round = false;
+                if (auto fixed = sm::one_up_online_graph(graph_, &has_end_run, &has_setup_round, &one_up_join_)) runtime_graph = std::move(*fixed);
+                else one_up_join_ = false;
+                if (!has_end_run) log.push_back("ONLINE_CHALLENGE no end_run timerexpired handler in " + challenge_.graph + ": a failed run's wait is the game's own three seconds");
+                if (!one_up_join_) log.push_back("ONLINE_CHALLENGE no setup_run / nis_overview / setup_round handlers in " + challenge_.graph + ": no join in play");
+                if (option_round_lock_ >= 1 && option_round_lock_ <= net::option::MAX_ROUND_LOCK) {
+                    if (has_setup_round) {
+                        round_lock_ = option_round_lock_;
+                        log.push_back("ONLINE_CHALLENGE the 1-Up's rounds are locked to round " + std::to_string(round_lock_));
+                    } else {
+                        log.push_back("ONLINE_CHALLENGE no setup_round handler in " + challenge_.graph + ": the round lock is not applied");
+                    }
+                }
+            }
+            carry_wanted_ = (spot_battle_join_ || one_up_join_) && join_wanted_;
+            if (one_up_join_ && !carry_bytes_.empty()) { // ==== online 0.3.7 1-Up join ==== (start_online_round: a 1-Up's carry)
+                if (const auto carry = net::decode_one_up_carry(carry_bytes_, users_)) {
+                    restore_ = one_up_carry_to_script(*carry);
+                    log.push_back("ONLINE_CHALLENGE the 1-Up goes on from start " + std::to_string(carry->start) + ", " + std::to_string(carry->alive.size()) + " players in it, " +
+                                  std::to_string(carry->in_round.size()) + " in the round, " + std::to_string(carry->joined.size()) + " joined");
                 } else {
-                    log.push_back("ONLINE_CHALLENGE no setup_round handler in " + challenge_.graph + ": the round lock is not applied");
+                    log.push_back("ONLINE_CHALLENGE the 1-Up's carried state (" + std::to_string(carry_bytes_.size()) + " bytes) does not read: it starts at its first round");
                 }
             }
             if (spot_battle_join_ && !carry_bytes_.empty()) {
@@ -545,6 +585,14 @@ public:
                 return out;
             });
             runtime_->add_native("Online", "RoundLock", [this](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::number(round_lock_)}; });
+            // ==== online 0.3.7 1-Up join ==== (kOneUpJoinSource's setup_run wrapper) 1 the 1-Up holds until the server loads it
+            // again, 2 a player waits to join (hand the state over), 0 go on; the state: true when it was one and is taken.
+            runtime_->add_native("Online", "OneUpHold", [this](sm::ChallengeRuntime&, std::span<const V>) -> std::vector<V> {
+                return {V::number(parked_ ? 1.0 : carry_wanted_ && one_up_join_ ? 2.0 : 0.0)};
+            });
+            runtime_->add_native("Online", "OneUpCarry", [this](sm::ChallengeRuntime&, std::span<const V> args) -> std::vector<V> {
+                return {V::boolean(!args.empty() && one_up_carry(args[0]))};
+            });
             drain();
             // As the Rust port runs a round (its challenge/system.rs flush, activity.rs start_main_challenge): the graph's
             // first state change waits in the queue for the first tick's flush; the game's own listeners hear a message
@@ -600,6 +648,13 @@ public:
     }
     // How many simulation ticks the round has waited at its next tick for another player's facts.
     int waiting_ticks() const { return waiting_; }
+    // ==== online 1-Up turn ==== How many ticks this game's own play is ahead of the round's ticks in a turn-based round (the
+    // round runs behind this game's facts while it also waits on another pacing player's): the HUD shows a run's timer that much
+    // further on, so it reads zero when this skater's own time is up and not when the round gets there, as the Rust port's
+    // TimerManager::display_lead (challenge/timers.rs display_time; its 3-2-1 shows the challenge's own time, as here).
+    int display_lead() const {
+        return runtime_ && !stopped_ && turn_based_ && paces(local_) && produced_ > processed_ ? static_cast<int>(produced_ - processed_) : 0;
+    }
     const std::string& player_name_of(int index) const { return seats_[static_cast<std::size_t>(index)].name; }
 
     std::vector<OutFacts> take_outgoing() { return std::exchange(outgoing_, {}); }
@@ -668,6 +723,7 @@ public:
         }
         int ran = 0;
         while (ran < 4 && !sync_round_ && next_tick()) ++ran;
+        if (!pinned_) run_lead_max_ = std::max(run_lead_max_, display_lead());
         waiting_ = ran ? 0 : waiting_ + 1;
         if (waiting_ == 240) log.push_back("ONLINE_CHALLENGE waiting at tick " + std::to_string(processed_) + " for another player's facts");
     }
@@ -685,6 +741,8 @@ public:
     // the Rust port follows it (online_challenge.rs online_switch_camera). This game's own skater until then. When it is
     // another player, the game shows that player's own camera (the frames carry it): spectating.
     int view_player() const { return view_player_ < 0 ? local_ : view_player_; }
+    // ==== run end at real time ==== whether the turn in play is this game's own (main.cpp's game clock: the end of a run)
+    bool local_turn() const { return turn_based_ && turn_ == local_; }
     void set_active_player(int) override {}
     bool online() const override { return true; }
     int local_player() const override { return tick_local_; }
@@ -772,7 +830,9 @@ public:
         const auto entry = rt.state_entries();
         // As Party Play (INFERRED there): a player teleported again to the same locator in the same state entry is
         // already there, so nothing new is reported for it.
-        const bool moved = called.teleport_entry != entry || called.teleport_locator != locator;
+        // ==== online 1-Up turn ==== the 1-Up's pacing is shared with the Rust port, whose AI.RepositionAI marks the player
+        // teleporting at every call (natives.rs ai_reposition) and moves it every time (teleport.rs): no "already there".
+        const bool moved = own_turn_rules() || called.teleport_entry != entry || called.teleport_locator != locator;
         called.teleport_entry = entry;
         called.teleport_locator = locator;
         if (set_local) turn_ = id;
@@ -871,7 +931,9 @@ public:
     void pin_player(int id, bool pin) override {
         if (id != local_ || pinned_ == pin) return;
         pinned_ = pin;
-        log.push_back(std::string("ONLINE_CHALLENGE local skater ") + (pin ? "pinned" : "unpinned"));
+        log.push_back(std::string("ONLINE_CHALLENGE local skater ") + (pin ? "pinned" : "unpinned") +
+                      (pin && run_lead_max_ > 0 ? " (unpinned, its facts ran up to " + std::to_string(run_lead_max_) + " ticks ahead of the round)" : std::string()));
+        run_lead_max_ = 0;
     }
     // Presentations (cChallengePresentationDirector, as the Rust port's challenge/presentation.rs runs a group in an
     // online round): the group's events in order, inside the call; an event that waits (a fade, a timer, a faded
@@ -1004,6 +1066,30 @@ public:
                 if (volume.kind == V::Kind::Number) return static_cast<float>(std::stoull(id, nullptr, 16)) == static_cast<float>(volume.n);
                 return false;
             });
+    }
+    // ==== online 1-Up turn ==== (the Skate 2 Rust port since 0.3.5: challenge/leaderboard_hud.rs leaderboard_set_turn and
+    // restart_skate3_turn, session/online/online_challenge.rs Round::set_contributors; research/ONLINE.md "The 1-Up's turn
+    // player"). A round of Skate 3's OWN 1-Up graph, the one game both ports run on that graph:
+    // - HUD2.LeaderboardSetTurn names the turn player. The 1-Up's AI.RepositionAI never passes setCamera, so until 2026-12-07
+    //   this port had no turn player in a 1-Up: every player paced every tick of it, a player whose game lagged held every
+    //   other player's run, and a Rust port player's game paced another set of players (the round waited for good).
+    // - Where the turn player's turn, countdown or run begins (that call, HUD2.StartCountdown, HUD2.StartTimer) its facts begin
+    //   a new run with the next tick, alike on every game: what its game sent ahead while the round waited on the other players
+    //   was sent standing pinned, and would run off, four ticks a tick, against the countdown or the run timer starting there.
+    // Any other round (a Skate 2 graph's, as that port has it; this port's own other TU3 graphs): unchanged.
+    bool own_turn_rules() const {
+        // diagnostic A/B (HOST): SKATE3_ONLINE_1UP_OLD_PACING=1 = the 1-Up as before 2026-12-07, every player pacing every tick
+        // (every game of the round has to set it: the pacing is the round's)
+        static const bool old = [] { char* e = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&e, &n, "SKATE3_ONLINE_1UP_OLD_PACING") == 0 && e && *e == '1'; std::free(e); return on; }();
+        return !old && !skate2_graph_ && challenge_.type == 32;
+    }
+    void hud_turn_named(int player) override {
+        if (!own_turn_rules()) return;
+        turn_ = player;
+        turn_restart_ = true;
+    }
+    void hud_clock_started() override {
+        if (own_turn_rules()) turn_restart_ = true;
     }
 
 private:
@@ -1436,18 +1522,24 @@ private:
     // from the tick the others wait at.
     void set_contributors() {
         const bool turn = turn_based_ && turn_ >= 0 && turn_ < player_count() && !seats_[static_cast<std::size_t>(turn_)].disconnected;
+        // ==== online 1-Up turn ==== the turn player whose turn, countdown or run began at this tick (taken every tick)
+        const int restart = std::exchange(turn_restart_, false) && turn_based_ && turn_ >= 0 && turn_ < static_cast<int>(net::MAX_PLAYERS) ? turn_ : -1;
         std::uint8_t next = 0;
         for (int i = 0; i < player_count(); ++i) {
             const Seat& s = seats_[static_cast<std::size_t>(i)];
             if (!s.disconnected && (!turn || i == turn_ || s.teleporting)) next |= static_cast<std::uint8_t>(1u << i);
         }
         for (int i = 0; i < player_count(); ++i)
-            if (((next >> i) & 1) && !((contributors_ >> i) & 1)) {
+            if (((next >> i) & 1) && (!((contributors_ >> i) & 1) || i == restart)) {
+                if (i == restart && ((contributors_ >> i) & 1))
+                    log.push_back("ONLINE_CHALLENGE tick " + std::to_string(processed_) + ": player " + std::to_string(i + 1) + "'s facts start afresh" +
+                                  (i == local_ ? ", " + std::to_string(produced_ - std::min(produced_, processed_)) + " sent ahead" : std::string()));
                 ++seats_[static_cast<std::size_t>(i)].stint;
                 if (i == local_) {
                     produced_ = processed_;
                     local_frames_.clear();
                     local_notes_.clear();
+                    for (NisLog& entry : nis_log_) entry.sent = false; // what a dropped tick's facts announced goes out again with the new run's
                 }
             }
         if (next != contributors_) log.push_back("ONLINE_CHALLENGE pacing players " + std::to_string(int(next)) + " from tick " + std::to_string(processed_) + " (turn player " + std::to_string(turn_ + 1) + ")");
@@ -1572,6 +1664,8 @@ private:
     std::unique_ptr<sm::ChallengeRuntime> runtime_;
     std::vector<Seat> seats_;
     int local_ = 0, turn_ = -1, camera_player_ = 0, view_player_ = -1;
+    bool turn_restart_ = false; // ==== online 1-Up turn ==== (own_turn_rules) the turn player's facts begin a new run after this tick
+    int run_lead_max_ = 0;      // the most display_lead() was while the local skater was unpinned (for the log)
     std::map<int, std::map<std::string, Indicator>> indicator_groups_; // VisualIndicators groups by CreateGroup id
     int tick_local_ = 0;             // Online.GetLocalPlayerID this tick (see set_input_player)
     std::vector<double> hud_loaded_; // the HUD groups created since the last tick's flush: their hudloaded hashes
@@ -1619,6 +1713,13 @@ private:
     // ==== online ==== a Skate 2 graph round (set_skate2_graph) and what its natives asked of the local skater
     bool skate2_graph_ = false, manuals_connect_ = true, hom_visuals_ = true;
     std::optional<bool> manuals_rule_; // ==== manuals connect ==== the loaded challenge's rule (sm::ChallengeDatabase::manuals_are_connectors)
+    bool cumulative_ = false;          // ==== demo files v2 ==== a Session Spot (cumulative()), as loaded
+    static bool cumulative_of(const std::shared_ptr<const sm::ChallengeDataProvider>& data) {
+        try {
+            if (data) for (const char* name : {"CumulativeScoring", "ContestCumulativeScoring"}) if (const auto f = data->field(name); f && f->truthy()) return true;
+        } catch (const std::exception&) {}
+        return false;
+    }
     // ==== online 0.3.6 ==== the extended rounds (the Rust port's Round / OnlineChallenge fields of the same names)
     bool option_infinite_rounds_ = false;
     std::uint32_t option_round_lock_ = 0, round_lock_ = 0;
@@ -1626,6 +1727,7 @@ private:
     std::vector<std::uint64_t> users_;
     bool spot_battle_join_ = false, infinite_rounds_ = false, ended_ = false, end_pending_ = false, end_due_ = false, end_taken_ = false;
     bool join_wanted_ = false, carry_wanted_ = false, parked_ = false;
+    bool one_up_join_ = false; // ==== online 0.3.7 1-Up join ==== the round is a 1-Up whose graph takes the join's wrappers
     std::optional<V> restore_;                               // the carried state for Online.TakeCarry (pc_spot_battle_restore)
     std::optional<std::vector<std::uint8_t>> carry_out_;     // the held battle's state for the server
     // A decoded carry as pc_spot_battle_restore reads it (runtime.rs carry_table): the script's own one-based players.
@@ -1648,6 +1750,26 @@ private:
         root.set("Order", std::move(order)).set("Ranking", std::move(ranking)).set("Score", std::move(score)).set("Bonus", std::move(bonus));
         if (carry.vote) root.set("VoteScore", V::number(carry.vote->first)).set("VotePlayer", V::number(carry.vote->second + 1));
         return root;
+    }
+    // ==== online 0.3.7 1-Up join ==== Online.OneUpCarry(pc_one_up_capture's table): where it is a 1-Up's state with a row for
+    // every player of the round (runtime.rs one_up_join), the 1-Up holds (parked) and the state goes to the server, its
+    // players named by user id (send_challenge_carry); else false, and setup_run sets the run up as ever (the next one asks again).
+    bool one_up_carry(const V& table) {
+        const auto carry = one_up_carry_from_script(table, player_count());
+        if (!carry) {
+            log.push_back("ONLINE_CHALLENGE tick " + std::to_string(processed_) + ": the 1-Up's state does not read as one between two runs: it goes on, the player waits");
+            return false;
+        }
+        parked_ = true;
+        carry_wanted_ = false;
+        if (auto bytes = net::encode_one_up_carry(*carry, users_)) {
+            log.push_back("ONLINE_CHALLENGE tick " + std::to_string(processed_) + ": the 1-Up holds at start " + std::to_string(carry->start) + " for a player joining it (" +
+                          std::to_string(bytes->size()) + " bytes)");
+            carry_out_ = std::move(*bytes);
+        } else {
+            log.push_back("ONLINE_CHALLENGE the 1-Up's state names a player its table has not: not sent");
+        }
+        return true;
     }
     // Online.SpotBattleCarry(pc_spot_battle_capture's table): the battle holds (parked) and its state goes to the server,
     // its players named by user id (send_spot_battle_carry); a state naming a player the table has not is not sent.

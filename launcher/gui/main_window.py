@@ -6,8 +6,8 @@ import html
 
 from PyQt5.QtCore import QByteArray, QDir, QEasingCurve, QEvent, QFileSystemWatcher, QObject, QPropertyAnimation, QRunnable, QSize, QThreadPool, QTimer, Qt, QUrl, pyqtSignal
 from PyQt5.QtGui import QCloseEvent, QDesktopServices, QIcon, QMouseEvent, QPixmap, QResizeEvent
-from PyQt5.QtWidgets import (QButtonGroup, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit, QListView, QListWidgetItem, QMainWindow,
-                             QMessageBox, QPushButton, QSizePolicy, QStyle, QVBoxLayout, QWidget)
+from PyQt5.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView,
+                             QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QSizePolicy, QStyle, QVBoxLayout, QWidget)
 
 from backend import cosmetics
 from backend.cosmetics import COSMETICS_TYPE
@@ -15,6 +15,7 @@ from backend.replay_fx import REPLAY_FX_TYPE, summary_of as replay_fx_summary
 from backend.tas import TAS_TYPE
 from backend.weather import WEATHER_TYPE
 from backend.christmas import CHRISTMAS_TYPE
+from backend.plugins import PLUGIN_TYPE
 from backend.errors import ConfirmationRequired, LauncherError, ValidationError
 from backend.play_time import PlayTime, format_duration, format_last_played
 from backend.services import Services
@@ -57,6 +58,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.services = services; self.selected_mod = ""; self.force_exit = False; self.details_animation = None
         self.pool = QThreadPool.globalInstance(); self.last_verification = None
+        self.discord = None  # ==== discord ==== the launcher's Discord status (start_discord_status: main.py, never the tests)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setWindowTitle("Skate 3 Community Edition")
@@ -206,8 +208,114 @@ class MainWindow(QMainWindow):
         layout.addWidget(card); layout.addSpacing(10)
         layout.addWidget(section_title("Launcher"))
         card = SettingsCard(); card.add_row(setting_row("Logs", "The launcher's log files, for bug reports.", self.open_logs_button))
+        self._add_update_rows(card)
         layout.addWidget(card); layout.addStretch(1)
         tabs.addTab(launch, "Launch"); tabs.setCurrentIndex(0)
+
+    # ==== updates ==== (user, 2026-12-07: "checks for updates on launch and then asks the user to download the new version",
+    # "make auto updating disablable and all test builds have that off", "keep the last build for rollback"; backend/updater.py)
+    def _add_update_rows(self, card: SettingsCard) -> None:
+        from backend.updater import Updater
+        self.updater = Updater.for_services(self.services); self._pending_update = None
+        self.auto_update_box = ToggleSwitch(bool(self.services.settings.load()["updates"].get("check_on_launch", True)))
+        self.auto_update_box.toggled.connect(lambda on: self.services.settings.set("updates.check_on_launch", bool(on)))
+        card.add_row(setting_row("Automatic updates", "Check GitHub for a new build when the launcher starts, and ask before installing it.",
+                                 self.auto_update_box))
+        self.update_status = QLabel(""); self.update_status.setWordWrap(True)
+        self.check_updates_button = QPushButton("Check now"); self.check_updates_button.clicked.connect(lambda: self.check_updates(manual=True))
+        box = QWidget(); row = QHBoxLayout(box); row.setContentsMargins(0, 0, 0, 0); row.addWidget(self.update_status, 1); row.addWidget(self.check_updates_button)
+        card.add_row(setting_row("Updates", "The launcher and the game from the Community Edition's GitHub releases.", box, below=True))
+        self.rollback_button = QPushButton("Roll back"); self.rollback_button.clicked.connect(self.roll_back_update)
+        self.rollback_row = card.add_row(setting_row("Roll back", "Put back the build from before the last update.", self.rollback_button))
+        self._refresh_update_rows()
+
+    def _refresh_update_rows(self) -> None:
+        previous = self.updater.previous()
+        self.rollback_row.setVisible(previous is not None)
+        if previous is not None:
+            self.rollback_button.setText(f"Roll back to build {previous['build_id']}" if previous.get("build_id") else "Roll back")
+
+    def start_update_check(self, after_update: bool = False) -> None:
+        """main.py, once the window is up: the check on launch (when on), and "updated" after an update restarted the launcher."""
+        if after_update:
+            from backend.verification import read_pack_build
+            build = read_pack_build(self.services.paths.root / "skate 3.exe") or ""
+            QTimer.singleShot(400, lambda: QMessageBox.information(self, "Updated", "Skate 3 Community Edition is updated" + (f": build {build}." if build else ".")))
+        if self.updater.check_on_launch():
+            QTimer.singleShot(1500, lambda: self.check_updates(manual=False))
+
+    def check_updates(self, manual: bool = True) -> None:
+        self.check_updates_button.setEnabled(False); self.update_status.setText("Checking GitHub ...")
+        def done(result: object) -> None:
+            self.check_updates_button.setEnabled(True)
+            latest = result.latest.label() if result.latest else ""
+            self.update_status.setText({"update": f"Update available: {latest}", "current": f"Up to date: {latest}",
+                                        "unknown": f"This folder's build is not a GitHub release. Latest: {latest}",
+                                        "skipped": f"Skipped: {latest}", "none": "No releases on GitHub yet"}[result.status])
+            if result.status == "update" or (manual and result.status in ("unknown", "skipped")):
+                if self.services.launcher.running: self._pending_update = result  # asked when the game closes
+                else: self.offer_update(result)
+            elif manual and result.status == "current":
+                QMessageBox.information(self, "Updates", f"You have the latest build: {latest}.")
+        def failed(exc: Exception) -> None:
+            self.check_updates_button.setEnabled(True); self.update_status.setText(f"Could not check: {exc}")
+            if manual: QMessageBox.warning(self, "Updates", str(exc))
+        self._work(lambda: self.updater.check(force=manual), done, failed)
+
+    def offer_update(self, result: object) -> None:
+        from .update_dialog import UpdatePromptDialog
+        dialog = UpdatePromptDialog(result, self); dialog.exec_()
+        if dialog.choice == "skip": self.updater.skip(result.latest); self.update_status.setText(f"Skipped: {result.latest.label()}")
+        elif dialog.choice == "update": self.run_update(result)
+
+    def run_update(self, result: object) -> None:
+        from backend.updater import UpdateCancelled
+        from .update_dialog import UpdateProgressDialog, UpdateSignals
+        if self.services.launcher.running:
+            QMessageBox.warning(self, "Updates", "Close Skate 3 to update it."); return
+        progress = UpdateProgressDialog(result, self); signals = UpdateSignals(progress); signals.progress.connect(progress.set_progress)
+        def work() -> bool:
+            staged = self.updater.download(result, signals.progress.emit, progress.is_cancelled)
+            signals.progress.emit("", 0, 0)
+            return self.updater.install(result, staged, self.services.launcher.running)
+        def done(restart: object) -> None:
+            progress.done(0)
+            if restart: self._restart_launcher(); return
+            QMessageBox.information(self, "Updated", f"Skate 3 is now {result.latest.label()}.")
+            self.verify_async(); self._refresh_update_rows(); self.update_status.setText(f"Up to date: {result.latest.label()}")
+        def failed(exc: Exception) -> None:
+            progress.done(0)
+            if not isinstance(exc, UpdateCancelled): self._update_failed(str(exc), result.latest.page)
+        progress.show(); self._work(work, done, failed)
+
+    def _update_failed(self, text: str, page: str) -> None:
+        box = QMessageBox(QMessageBox.Warning, "Update failed", text, QMessageBox.Close, self)
+        open_page = box.addButton("Open release page", QMessageBox.ActionRole); box.exec_()
+        if box.clickedButton() is open_page: QDesktopServices.openUrl(QUrl(page))
+
+    def _restart_launcher(self) -> None:
+        """The new launcher.exe is in place: start it (it waits for this one to end) and quit."""
+        try: self.updater.relaunch()
+        except OSError as exc:
+            QMessageBox.warning(self, "Updated", f"The launcher was updated but could not restart itself ({exc}). Start launcher.exe again."); return
+        # The normal close first (settings saved, the controllers page stopped), then end the process at once: Qt's teardown after
+        # QApplication.quit ended this launcher with an access violation (0xC0000005) in the end-to-end test, after all the work.
+        self.force_exit = True; self.close(); QTimer.singleShot(0, self._exit_for_update)
+
+    def _exit_for_update(self) -> None:
+        import logging, os
+        self.stop_discord_status(); logging.shutdown()
+        os._exit(0)  # the new launcher waits for this process; its lock file is stale once this pid is gone (QLockFile)
+
+    def roll_back_update(self) -> None:
+        previous = self.updater.previous()
+        if previous is None: return
+        build = f"build {previous['build_id']}" if previous.get("build_id") else "the earlier build"
+        if QMessageBox.question(self, "Roll back", f"Put back {build}? The current build is kept, so you can update again later.") != QMessageBox.Yes: return
+        def done(restart: object) -> None:
+            if restart: self._restart_launcher(); return
+            QMessageBox.information(self, "Roll back", f"Skate 3 is back to {build}."); self.verify_async(); self._refresh_update_rows()
+        self._work(lambda: self.updater.roll_back(self.services.launcher.running), done, lambda exc: QMessageBox.warning(self, "Roll back", str(exc)))
 
     # ==== Cosmetic Builder ==== developer mode (Settings > Developer, settings.json ui.developer_mode): the builder's sidebar button
     # and page (gui/cosmetic_builder_page.py, backend/cosmetic_builder.py)
@@ -463,7 +571,9 @@ class MainWindow(QMainWindow):
                    "Rain, snow, lightning and thunder in the Community Edition game (its Weather mod: Game Settings > Mods > Weather)"
                    if mod.type == WEATHER_TYPE else
                    "Christmas trees and hanging lights in the Community Edition game (its Christmas mod: Game Settings > Mods > Christmas)"
-                   if mod.type == CHRISTMAS_TYPE else "Not supported by this launcher yet")
+                   if mod.type == CHRISTMAS_TYPE else
+                   "Code in the Community Edition game: its own entry on Game Settings > Mods (signed by the Community Edition)"
+                   if mod.type == PLUGIN_TYPE else "Not supported by this launcher yet")
         rows = [("Runs as", html.escape(runtime))]
         if mod.tags: rows.append(("Tags", html.escape(", ".join(mod.tags))))
         if mod.dependencies: rows.append(("Needs", html.escape(", ".join(mod.dependencies))))
@@ -546,12 +656,42 @@ class MainWindow(QMainWindow):
         self.ui.playButton.setEnabled(False); self.ui.verificationLabel.setText("Verifying and launching…")
         def done(process: object) -> None:
             self.ui.playButton.setEnabled(True); self.ui.verificationLabel.setText(f"Running (PID {process.pid})"); self.tray.hide_for_game(self)
+            if self.discord: self.discord.set_game_running(True)  # the game's own status takes over
         def failed(exc: Exception) -> None:
             self.ui.playButton.setEnabled(True); QMessageBox.critical(self, "Cannot launch", str(exc))
         self._work(lambda: self.services.launcher.launch(on_exit=lambda code: self.game_exited.emit(code)), done, failed)
 
     def _on_game_exit(self, code: int) -> None:
         self.show_and_raise(); self.ui.verificationLabel.setText(f"Game exited with code {code}"); self.refresh()
+        if self.discord: self.discord.set_game_running(False)  # "In the launcher" again
+        if self._pending_update is not None:  # the check found an update while the game ran
+            result, self._pending_update = self._pending_update, None
+            QTimer.singleShot(500, lambda: self.offer_update(result))
+
+    # ---- ==== discord ==== "In the launcher" on the player's Discord while the game is closed (backend/discord_presence.py; user,
+    # 2026-12-06: "have a thing that says in launcher when the game is not open"), as the game's discord_status allows
+    def start_discord_status(self) -> None:
+        from backend.discord_presence import DiscordPresence
+        self.discord = DiscordPresence(self._discord_enabled, self._discord_build)
+        self.discord.set_game_running(self.services.launcher.running)
+        self.discord.start()
+
+    def stop_discord_status(self) -> None:
+        if self.discord: self.discord.stop()
+
+    def _discord_enabled(self) -> bool:
+        """The game's config.ini discord_status (on unless it says off); no game folder: no status."""
+        path = config_for(self.services.settings.get("game.executable"))
+        if path is None or not path.is_file(): return False
+        setting = GameSettings(path).load().find("", "discord_status")
+        return setting is None or setting.value.strip().lower() != "off"
+
+    def _discord_build(self) -> str:
+        """The game folder's build number (its build stamp), as the game shows "Playtest build N"; empty for a dev build."""
+        from backend.verification import read_build_stamp
+        executable = self.services.settings.get("game.executable")
+        stamp = read_build_stamp(Path(executable)) if executable else None
+        return stamp["build_id"] if stamp and stamp["build_id"].isdigit() else ""
 
     def show_and_raise(self) -> None:
         self.show(); self.showNormal() if self.isMinimized() else None; self.raise_(); self.activateWindow()

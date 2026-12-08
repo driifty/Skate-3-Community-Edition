@@ -374,6 +374,16 @@ mark the spot once the turn runs.
   (MotionGraphIncludes/forcebrake.xml: R_STAND_IDLE2_N_0_CYC, mongo R_STAND_IDLE_MONGO_0_CYC), and the ForceBrake intent keeps
   gestures from starting (CharacterGesture). I: the pin command raises that AG intent. The port: `GraphSkater::set_force_brake`
   adds the ForceBrake action intent each tick while the party pin is on (the pad stays neutral too).
+- **Gestures while held (2026-12-07, user: "cannot gesture while waiting to start online and PP", "i mean when its doing the 3 2 1").**
+  R: ForceBrake does not stop a D-pad gesture starting in play: CharacterGesture's start test is `!(ForceBrake && !bypass)` and the
+  bypass (Actor +44 virtual 24) is true outside FE states 55 / 27 (animation/host motion/gesture.cpp, graph_skater.cpp's
+  `force_brake_bypass`). The port's hold made the whole pad neutral, so no gesture could start during the 3-2-1 / the ready screen /
+  an online round's start. main.cpp's hold now keeps the D-pad's four buttons (the pin still stops the skater: no sticks, triggers,
+  face buttons); not during a cutscene (the game is paused) or while the pause menu or Party Play's end options / results are up
+  (they take the D-pad). INFERRED: the rest of the pad stays neutral as before. A demo records the pad after the hold, so older
+  recordings (zeroed D-pad) replay unchanged. Checked (hidden runs, virtual DS4 pad pressing D-pad Up every 90 frames): Party Play
+  Fun Track with Better Party Play's 3-2-1 on (gestures on "3" and "2", foot down), the Press A ready screen, and a solo online
+  Spot Battle on a local 0.3.7 skate2-server (`--online-start 3 --online-start-alone`: gestures during the round's 3-2-1).
 - **Waiting players.** The capture's waiting player stands the same way. R: ActionGraph `NoInputBrake` (TimeSinceLastInput > 10 s,
   noinputbrake.xml: MG intent Brake) takes an idle skater to the stationary brake stand. The ghosts play R_STAND_IDLE2_N_0_CYC
   (I: the B_STAND tree's leaf).
@@ -906,9 +916,10 @@ Needs the user's Skate 2 data and the San Vanelona world (`skate2_world_availabl
   kind, as Skate 1's battles do: the first placed retail game of the type (`Host::custom_template`, the custom maps' pick; Own the
   Spot 9 -> Spot Battle 53, S.K.A.T.E. 4 -> 4, Hall of Meat 31 -> 33), with `skate2::SpotData` over its record: Skate 2's values for
   the fields above (the turn time, rounds and sequences too; CumulativeScoring false), a place field Skate 2 lacks blanked where
-  the TU3 record names a Skate 3 place; IntroNIS blank (TU3's dom_intro is the teams' character scene). The indicators keep the TU3
-  game's marker look at Skate 2's locators: Skate 2's own typed item (Opaque, 80 bytes) with the TU3 item's bytes (spline items keep
-  Skate 2's). It must stay a typed value: only an Opaque value carries its bytes into the script and back to the natives
+  the TU3 record names a Skate 3 place; IntroNIS blank (TU3's dom_intro is the teams' character scene). The indicators are Skate
+  2's own typed items (Opaque, 80 bytes), each with its own look as online draws them (until 2026-12-08 every one took the TU3 item's
+  bytes: Fun Track's small ground chevrons, d6c61bc5bc0f285a, became big arrows, b094183c726deb4e; the TU3 look now only fills an
+  item without its bytes). It must stay a typed value: only an Opaque value carries its bytes into the script and back to the natives
   (challenge_runtime.cpp), so a plain table with `raw` set reaches VisualIndicators.AddVisualIndicator without them and is dropped
   (skate1_party_play.hpp builds its markers that way). Struct fields come back typed too (NISFlythroughDefinition is Opaque, 64
   bytes). The manuals rule is not taken from the TU3 record.
@@ -966,3 +977,212 @@ look"), by `PauseMenuHost::fill_party_map`:
   [Session Spots] D.I.Y., Danny's Pool ... Twin Pools, [New San Van] Alphabet ... Winged Bench (no Skate 1 data in that folder's
   config: no San Van part); Hall Of Meat Battle: [Hall of Meat] Bone Tower Bash, Brute Chute ... (the video's order). Picking
   Concrete Playground, Set Up Party, then B: the map back in Spot Battle on Concrete Playground; B again: the type rows on Spot Battle.
+
+## 26. Session Spots for Skate 2's spots, the end of a turn (TU3's 2 s), Better Party Play's 3-2-1 and ready-screen switches (2026-12-05, branch `pp-session-spots`)
+
+User: "maps like fun track in party play are not set as session spots they are in online tho they are set as maps like library exit
+we in the comp community call a revert map, find what makes fun track a session map and apply it to each map same with skate 1",
+"the end a session spot/1up has a what we call a blackscreen drop where after the timer runs out you have about 2 seconds to finish
+your line find the value in TU3 so its not a guess", and "better party play mod, have a toggle for turning off the 3 2 1, and also
+add a toggle thats default on for having the thing of pressing A to start in party play".
+
+- **What makes a Session Spot (RECOVERED).** TU3's Spot Battle graph scores cumulatively when the challenge's CumulativeScoring is
+  true (sequencecomplete: `UseCumulativePoints`); with it false a turn is a plain one (Library Exit, the "revert maps"), and the
+  manuals rule differs too (section 22 / party_play_host manuals). Session Spots: Rosalita Park (NumSequencesToEndTurn 1), Aletown
+  Alley (10); plain: Library Exit, The Kink. Skate 2's records carry the same rule as **ContestCumulativeScoring** (17 of the 33
+  Own the Spots: f_1a_28_ots_svm05_funpark_ol "Fun Track", alphabet, sewer, boatpool, tech, megapark, stadium, snakebowl, communal,
+  permission, pinkmotel, plazafountain, navarette, artstructure ...; read with `skate3_challenge_lab <db.big> <name> --skate2 <Skate 2
+  db.big> --skate2-own --fields ContestCumulativeScoring`); the online graft hands it to its game as CumulativeScoring.
+- **Fixed:** Party Play's Skate 2 spots (skate2_party_play.hpp SpotData) set CumulativeScoring = Skate 2's ContestCumulativeScoring
+  (or CumulativeScoring); before, false for all of them. Log: `PARTY_PLAY scoring: Session Spot (CumulativeScoring)` / `plain Spot
+  Battle (not cumulative, as Library Exit)` for every Spot Battle.
+- **Skate 1** was already a Session Spot in Party Play and online alike: both run a Skate 1 battle on Rosalita Park's record
+  (ots_dwtn_10_ol, CumulativeScoring true) with no manuals rule; Skate 1's own data has no such flag. Checked in a hidden run.
+- **The end of a turn (RECOVERED, TU3's own script; the port runs it unchanged).** spot_battle `challenge_running` timerexpired
+  (chunk h_6C94E9C37482DE81): when the turn's MainTimer runs out it hides the timer HUD and, unless it is the last run, starts
+  `ChallengeTimer.AddCountdownTimer(2.0)` (a constant in the bytecode, LOADK 2.0) as EndRunTimerID; the turn goes on (a line landed
+  then still scores: sequencecomplete is still handled in challenge_running); when that timer expires:
+  `Effects.StartEffect(FadeOut, 0.5)` and `end_turn` (2 s, 1.5 s on the last run, section 7). So the "blackscreen drop" is 2.0 s
+  plus the 0.5 s fade. Headless trace (Rosalita Park): run timer 20 s at tick 489, the 2.0 s timer at 1690, the fade and end_turn at
+  1811. The same 2.0 s after the turn's last sequence (sequencecomplete, line 174). Skate 2's online graft (skate2_challenge.cpp
+  EndRun) uses the same 2.0. **1-Up (RECOVERED):** no such window. perform_run's timerexpired on ChallengeTimerID (an
+  AddHUDCountdownTimer of TimeLimit) goes straight to end_run, whose stateenter pins the skater (AI.PinAI) and takes RunBestScore at
+  once; end_run handles no sequencecomplete / objectivecomplete, so a line landed after the timer does not count.
+- **Better Party Play switches** (setup page and Game Settings > Mods > Better Party Play; the mod's storage "countdown" / "press_a",
+  b:0|1): **3-2-1 Countdown**, Off by default (the 3-2-1 removed, as the mod always did), On keeps the game's countdown
+  (`party_play::Host::countdown`); **Press A to Start**, On by default: the ready screen between turns for every player count
+  (before: skipped with one player), Off skips it every time (main.cpp, `PauseMenuHost::party_flag`); 1-Up has no ready screen of its own: section 30).
+- RUN (hidden, bug-fix test folder): Fun Track (`--map SanVanelona.skate --party-play skate2_f_1a_28_ots_svm05_funpark_ol:player`):
+  Session Spot, the ready screen up with one player. Skate 1 mp_fp_u1_ownspot_18 with countdown b:1 / press_a b:0: Session Spot,
+  three turns with "ready screen skipped: Press A to Start is off", no 3-2-1 removed. The same with the defaults and A on the ready
+  screen: the ready screen each round, "3-2-1 removed" after each. ctest -E world_query_candidate 244/244 (party_play_setup_units
+  checks the two rows).
+
+## 27. The 3-2-1 after a round reset; the end of a turn measured in retail footage (2026-12-07, branch `online-sync`)
+
+Reported by a tester through the user: "The 3-2-1 countdown works perfectly the first time. However, after restarting Spot Battle or
+1-UP, the countdown no longer works and immediately displays GO! instead" and "The final two seconds seem to be shorter than they
+should be. It feels similar to the host player's timer, where you don't really get the full two seconds to land your final two tricks.
+This is especially noticeable when playing online."
+
+- **The 3-2-1 after a restart (HOST, fixed).** Better Party Play's round reset (LB + D-pad Up: `Host::begin_fast_reset`) runs the
+  graph's setup with every wait expired (`tweaks::fast_forward`) until a run plays. It spared one timer: the countdown's, when this
+  game had just removed its 3-2-1 (the GO! hold of section 26's switches). With the mod page's **3-2-1 Countdown** on, nothing removes
+  the 3-2-1, so the reset expired the countdown's timer with the other waits and GO! came at once: the countdown worked at the
+  game's start and never after a reset. Now `tweaks::fast_forward_keep` names the timer the fast-forward leaves running: the
+  countdown's when its 3-2-1 was removed OR is kept (`party_play::Host::countdown`). The reset is instant up to the countdown, which
+  then counts the player in as at the start. With the switch off (the default) nothing changes: GO! after the spawn hold.
+- **The end of a turn, measured (MEASURED, retail).** The user's own retail Own the Spot runs (`M:\videos\Videos\skate 3 pbs\`
+  `ditch 40k.mp4`, `megapark 60k.mp4`, `87 snow.mp4`, `Drydocks 40.4.mp4`; 1080p, 60 fps; frames read one by one, the fade found from
+  the mean luma):
+
+  | clip | "01" first shown | timer gone | fade starts | black | timer gone -> fade | fade |
+  |---|---|---|---|---|---|---|
+  | ditch 40k | 2129 | 2188 | 2308 | 2337 | 120 frames = 2.00 s | 29 frames |
+  | megapark 60k | 4003 | 4062 | 4184 | 4213 | 122 = 2.03 s | 29 |
+  | 87 snow | 4065 | 4124 | 4248 | 4277 | 124 = 2.07 s | 29 |
+  | Drydocks 40.4 | 2295 | 2354 | 2476 | 2505 | 122 = 2.03 s | 29 |
+
+  The timer shows "01" for 60 frames and then goes; "00" is never shown (the HUD rounds up, as `timer_hud_text` does). Lines landed
+  after the timer went still scored (ditch: 35,672 at frame 2188, 38,888 at 2230, about 40,000 at 2306). Each whole second of the
+  timer lasted 60 frames, so these games ran their timer at 60 Hz (a session with only the local player, research/ONLINE_SPEED.md).
+- **This game against that.** The graph's window is the 2.0 s timer of section 26: 121 updates from the run timer's end to the fade
+  (headless trace there). The game's timers count updates (TU3 `cChallengeTimerManager::Update` 0x82D57960: one frame a tick), so
+  the window's length in real time is the tick rate's: 2.02 s at 60 Hz, and **1.97 s with Online Speed on** (61.5 Hz, the playtest's
+  default: research/ONLINE_SPEED.md), where every second of the turn's timer is 0.976 s too (a 20 s turn is 19.5 s: measured in
+  the online 1-Up runs of 2026-12-07, 1200 ticks = 1171 frames at 60 fps). Retail with another player in the session ran its timer
+  at 62 Hz (the same window in 1.94 s). So nothing is missing from the window itself; with Online Speed on it is 0.06 s shorter
+  than in the clips above, and the same as retail's when Online Speed is off. NOT changed: whether a turn's timers should be
+  stretched by the Online Speed factor is the user's call (it would be this port's own rule, and cannot be done in an online round
+  shared with the Skate 2 port, whose games count the same ticks).
+- **Online, one more thing (fixed in the HUD):** research/ONLINE.md "The 1-Up's turn player" (the run timer where this game's own
+  play stands).
+- RUN: `party_play_tweaks_tests` (now ctest `party_play_tweaks`, missions/CMakeLists.txt; built by hand before) test 5c: after a
+  restart, the updates from the reset's HUD2.StartCountdown to the run are 1 without the keep and 183 / 183 / 181 with it (Spot
+  Battle, Hall of Meat, 1-Up; S.K.A.T.E. has no countdown), 1-Up's turn reload 252 updates to the run; ALL PASSED. Hidden game
+  (`--party-play ots_univ_01_ol:player --party-cutscenes 0 --party-flag countdown=1 --party-flag press_a=0`, a virtual pad pressing
+  L1 + D-pad Up every 900 frames): three resets, each `countdown` 188 frames long and "playing again after 192 updates", no
+  "3-2-1 removed" line, `SHUTDOWN clean`, 0 validation messages. ctest -E world_query_candidate 246/246.
+  NOT RUN: the reset by hand on a pad, the 3-2-1's numbers looked at on screen (the countdown HUD code is unchanged).
+
+## 28. Is the end of a run tied to the tick rate? "Host drops" (2026-12-07, branch `online-sync`)
+
+User: "can you check retail, cause im not sure if the time at the end of a run the time it waits before finishing the round is
+it tied to tickrate or not as ive been told its too fast, theres something called 'host drops' that happens where the ending
+time is not as long for the host, i believe wispp has a fix for host drops on his build".
+
+- **Yes, it is tied to the tick rate (RECOVERED, TU3; IDA on a copy of the symbol database, decompiles in the session's
+  scratchpad).**
+  - `cChallengeTimerManager::AddCountdownTimer(float)` 82D57C98 and `AddTimer` 82D57B20 store the time as whole ticks:
+    `(int)(time * 60.0f)`. The Spot Battle's `AddCountdownTimer(2.0)` is 120.
+  - `cChallengeTimerManager::Update(cTriggerTester const*)` 82D57960: a countdown at `<= 0` sends its expiry and is removed on the
+    next update, else it loses one tick (a paused one keeps its count; a count-up timer gains one). No clock is read.
+  - `GetTime` 82D57DE0 = ticks x 0.016666668; `TimerHUD::UpdateTime` 82663940 shows that value as it is.
+  - Who calls Update: `Simulation::SimUpdate2` 8285A3C0 (from `SimController::Update2`, once per simulated frame) -> the
+    challenge system's update 825523E0 -> the activity manager's update 82BD0E98, which calls every sub-controller's virtual at
+    +80 = that Update. So a timer counts simulated frames, one each.
+  - The simulated frames follow the game's timer: 60 Hz alone; with another player in the session
+    `OnlineNetwork::UpdateInputRate` sets it again every update, 58 to 62 Hz, normally 62 (research/ONLINE_SPEED.md). So the
+    same 120 ticks last 2.00 s offline or alone (the four clips of section 27: 2.00 to 2.07 s to the fade) and about 1.94 s in
+    a retail session with other players.
+- **Measured in retail online footage (MEASURED).** Four captures of online S.K.A.T.E. on the campus with two or three players
+  (`M:\videos\channel shit\DRK\clips\lSAMl_Skate3_20220505_20-25-35_Trim`, `20220523_17-09-40_Trim`, `20220524_19-25-09_Trim`,
+  `20220601_22-24-08_Trim`; 1080p, 30 fps, even frame times), the set-trick timer from 15 to 10, the first frame of each new
+  digit: gaps of 29 29 29 29, 29 30 28 29, 31 29 29 29 and 29 29 29 29 frames. Pooled 29.1 frames = 0.971 s a displayed second;
+  three of the four are 116 frames for four seconds = 0.967 s, which is 62 ticks a second (0.968 s); 30 frames (real time) is
+  ruled out. The solo Own the Spot clips of section 27 show 60 frames a second at 60 fps. So the retail timers run 3.3% fast
+  in a session with other players and at real time alone, as the code says.
+- **Nothing in the retail script or timer code is the host's alone.** The Spot Battle graph (393 distinct names in its
+  handlers) and the 1-Up graph (501) hold no host, latency or ping name: of the online ones only `IsOnline`,
+  `OnlineChallengeRoundSyncPoint`, `OnlineChallengeComplete`, `MakeOnlineBonusObjective`, `GetNumOnlineSkaters`. The run timer's
+  handler (`h_6C94E9C37482DE81`) is the one of section 26 for everyone. The network's measured latency in frames
+  (`INetwork::GetAvgLatency`, vtable +0x28) is stored at `Simulation + 0x94` by `SimController::Update1` (8285C998); of the 1119
+  functions that use the Simulation singleton, none reads that field off it (47 have some read at +0x94, all off other
+  objects), so it was not found feeding a timer or the HUD. NOT FOUND, then: what makes the retail host's end shorter. What
+  the code does give each console of its own is the timer rate above and how far its pad runs ahead of its simulation
+  (smallest for the host, whose own commands make no trip): INFERRED only that "host drops" comes from one of those.
+- **Wispp's port.** Nothing in it is called host drops (repository, notes and commit subjects searched at v0.3.7). What it
+  has: a turn is paced by its own player's game alone, "so its HUD shows exactly its own time" (docs/online/facts.md), the
+  0.3.5 changes for Skate 3's 1-Up ("Skate 3 1-Ups have been fixed with full Skate 3 round and timer logic implemented":
+  ported here 2026-12-07, research/ONLINE.md "The 1-Up's turn player"), and Online Speed ("forces your game to always be
+  slightly faster just like lobbies on original game were", 61.5 Hz).
+- **This game.** The same 120 ticks: 2.02 s with Online Speed off, 1.97 s with it on (61.5 Hz; the playtest's default), for
+  every player alike, host or not, since a run is counted in its own player's ticks. Until 2026-12-07 a 1-Up's run could
+  also lose time to the other players' games (ONLINE.md, same section); that is fixed.
+- **The end of a run at real time (HOST, 2026-12-07).** User, to "make the end-of-run window last 2 real seconds even with
+  Online Speed on": "Yes, do it". While the end timer of the LOCAL player's own run counts (`vars.EndRunTimerID` names a
+  running timer: TU3's own Spot Battle graph, and the Skate 3 rules over Skate 2's script; online only on this game's own
+  turn, `online_challenge::Host::local_turn`), the game's clock runs at 60 Hz in place of Online Speed's 61.5 (main.cpp, the
+  accumulator's `run_end_clock`; the pad's per-tick read follows the same rate). The ticks are untouched (still 120 and the
+  one of the expiry), so every other game of an online round sees the same run: each game paces its own. Without Online
+  Speed nothing changes. A 1-Up has no such window (section 26) and is not touched. The game logs each one: `RUN_END the
+  run's end: N ticks in S s (...)`. A/B: `SKATE3_RUN_END_TICKS=1` keeps Online Speed through it.
+  RUN (hidden, 60 fps, notes folder `ce-online-sync-tools/pp_runend.ps1`, Party Play `ots_univ_01_ol:player`): Online Speed
+  on = 121 ticks in 2.017 s and 122 in 2.033 s; with `SKATE3_RUN_END_TICKS=1` = 121 ticks in 1.967 s (twice); Online Speed off
+  = 121 ticks in 2.017 s (twice). Two hidden games online (`oneup.ps1 -Challenge`): `ots_univ_01_ol` (TU3's graph) every own
+  run 121 ticks in 2.017 s (two on one game, three on the other), `ots_univ_10_ol` (Skate 2's script) 121 ticks in 2.017 s
+  on the player whose run ended, nothing on the one watching; the two games' state lines the same, `SHUTDOWN clean`. ctest -E
+  world_query_candidate 247/247. NOT RUN: by hand on a pad; against a Skate 2 port player (nothing of it is on the wire).
+
+## 29. Every run gets its 2 s, the last one too (QOL, 2026-12-07, branch `new-mods`)
+
+User: "this is a QOL mod so just rewrite the code and have a dev config.ini thing to turn it off but dont expose to user / theres a
+thing at the end of a online challenge in the comp community its gets called challenge and it makes it so the user doesnt the extra
+2 seconds you normally get, can you remove that so every round gets 2s extra not just the ones that arnt the challenge yk".
+
+- **TU3's rule (RECOVERED, headless trace `skate3_challenge_lab <db.big> ots_univ_01_ol --party 2 --auto --trace`).** challenge_running
+  timerexpired (h_6C94E9C37482DE81) at the run timer's end: removes the timer, hides its HUD and the spot's indicator, then either
+  starts `ChallengeTimer.AddCountdownTimer(2.0)` as `vars.EndRunTimerID` (its expiry: FadeOut 0.5 and `end_turn`, section 26) or, on
+  the challenge's LAST run, `ChangeState("end_turn")` at once: the last run of a battle has no 2 s. A Session Spot (Rosalita Park)
+  the same: its last run 121 updates shorter than the others. `vars.EndRunTimerID` is never cleared (61 after a three-round
+  battle). Skate 2's script with the Skate 3 rules (Wispp's SKATE3_SOURCE EndRun, skate2_challenge.cpp kSkate3Source) already gives
+  every run the 2 s, the last one included (it leaves out only the fade).
+- **Changed (HOST).** `kTu3LastRunWindowSource` (missions/src/skate2_challenge.cpp) over TU3's timerexpired and sequencecomplete:
+  the handler's own direct `end_turn` (the last run's) starts a 2.0 s timer of ours (`vars.PcLastRunTimerID`) instead; its expiry
+  ends the turn as the last run's own end does (no fade); the game's own window (EndRunTimerID's expiry) passes through untouched.
+  Online: `spot_battle_online_graph` carries it (every Spot Battle on TU3's graph online); Party Play: `spot_battle_last_run_graph`
+  for every type 53 battle (Skate 3, Skate 2 and Skate 1 spots all run TU3's graph there; Infinite Rounds' graph has it already).
+  main.cpp's real-time clock for the end window (section 28) watches PcLastRunTimerID too, so the last run's 2 s are real seconds.
+- **The switch (developers only).** config.ini `[dev] last_run_window = off` gives back TU3's rule; on when unset. Not written into
+  the shipped config.ini (playtest_config.hpp default_text): the user asked for it not to be shown to players. The game logs
+  `LAST_RUN_WINDOW ...` when the key is set and `ONLINE_CHALLENGE the last run's 2 s after the timer: on|off` at each online round.
+- **Online.** Every game of the round runs the same graph, so every CE game of this build gives the last run its window; a game
+  without it (an older CE build) would end the last turn 2 s sooner than this one. A Skate 2 port game runs Skate 2's script, which
+  already has it.
+- **Checks.** ctest `spot_battle_last_run_window` (challenge lab `--last-run-window`, ots_univ_01_ol, 2 players, 6 runs: shipped
+  181 x5 then 60; with the window and as the online graph 181 x6; online graph with the switch off 181 x5 then 60), the same by hand
+  on ots_dwtn_10_ol (a Session Spot: 1322 x5 then 1201, and 1322 x6 with it). Hidden Party Play (`nm_pp_runend.ps1 -OnlineSpeed`,
+  one player, three rounds): three `RUN_END the run's end: 121 ticks in 2.0 s`, the third (last) one new. Two hidden games online on
+  the local 0.3.7 server (`nm_oneup.ps1 -Challenge ots_univ_01_ol`): six runs, each game's own three with `RUN_END 121 ticks in 2.017
+  s`, the last run's (game A's) among them; both games' state changes at the same ticks; results and the next challenge on both.
+  NOT RUN: by hand on a pad; with an older CE build or a Skate 2 port game in the round.
+
+## 30. "Press A to Start" in 1-Up: the host's ready screen before each run (2026-12-08, branch `press-a-1up`)
+
+User: "the press a to start toggle doesnt work in 1 up my guy fix that shi".
+
+- **Why it did nothing (RECOVERED).** The switch (section 26) acts on `FrontEnd.OpenPressADialog`, the graph's own ready screen.
+  TU3's 1up graph never calls it: `skate3_challenge_lab <db.big> 1up_univ_01 --party 2 --auto --trace` has 0 calls in 11,712
+  frames (setup_run -> countdown -> perform_run -> end_run, the hand-over is `Online.SwitchCamera` and the teleports), where
+  ots_univ_01_ol has 6 in 20,000. The 1up graph is the online 1-Up's (each player on his own console), so retail 1-Up in Party Play
+  has no ready screen between runs. A hidden 2-player run with the switch Off and with it On was the same: no ready screen.
+- **Changed (HOST, Better Party Play only; party_play_host.hpp `ready_1up`).** With the switch On, the host asks for the same ready
+  screen itself at each run: in the update the 1-Up's `countdown` state starts (the run's player already on show at the round's start
+  spot), after the 3-2-1's removal, it sets `results.dialog = "press_a"` with player = the player on show + 1 and round = the rounds
+  Better Party Play has counted + 1 (the graph has no round number: `Telemetry.BeginNewRound` is its only use). main.cpp shows it as
+  the graph's own (the name from the mod's Names, the blur, A). While it is up the graph is not updated (no timers, no messages):
+  the skater stays pinned, the 3-2-1 (switch On) or GO!'s 0.5 s hold starts after A, and main.cpp keeps the countdown HUD and the
+  run's central message ("Player 1, Set Your Score!", "It's Player 2's turn.") back until then. A answers it through `post
+  ("hudcomplete")`, which the host keeps (the graph never asked). Not after a round reset (LB + D-pad Up: the fast reset answers the
+  others' screens too), every player count, Off = as before.
+- **Determinism.** Asked after the update's own work, so a screen answered before the next update (TAS: main.cpp answers every
+  ready screen at once) leaves every update as it was. Demo files: the answer is noted as the other screens' (`party_ready a`); a
+  file recorded with it carries `party_ready_1up 1` in its header, and a playback of a party file without it (recorded before
+  2026-12-08, no ready events in its 1-Ups) runs with `--party-flag ready_1up=0`: no screen asked.
+- **Checks (hidden, `party_run.ps1`, 1up_univ_01, `ready/F:select` every 90 frames).** 2 players, switch On: before each of the 7
+  runs "1-Up ready screen asked by the host: round 1, player 1 / 2 / 1 ...", the screen up ("Round 1 / Player 1 ready! Press A to
+  begin.", screenshot), the countdown held until A (81 frames at the first), then GO! and the run; the central message after A.
+  Switch Off: no screen, the state changes as before. One player: a screen before each of his
+  own runs ("Player 1, Set Your Score!" after A each time). The 3-2-1 switch On too: the 3-2-1 starts after A (screenshot: "3"
+  and "Player 1, Set Your Score!"), the run 88 frames later. ctest -E world_query_candidate 251/251. NOT RUN: by hand on a
+  pad; a recorded demo of a 1-Up played back; a TAS in a 1-Up.

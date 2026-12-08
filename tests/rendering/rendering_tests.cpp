@@ -907,6 +907,19 @@ void test_rigid_board() {
         const auto c=transform(skin[i],{rig.bind[i][12],rig.bind[i][13],rig.bind[i][14],1});
         require(close(c[1]-.031f,0.f),"Every visual wheel centre preserves flat-floor support height");
     }
+    // ==== held board ==== (2026-12-07, "truck falls to the side in edit skater") at_rest: wheel bodies that did not settle level (one
+    // side of each axle 3 cm lower: the physics would lean both trucks) still give the trucks as built, the same as level wheels
+    {
+        const auto level=board_skin_poses(rig,bodies,frames,-.0565f,{0,0},0.f,0.f,true);
+        auto tipped=bodies;
+        tipped[0][13]-=.03f;tipped[3][13]-=.03f;
+        const auto leaned=board_skin_poses(rig,tipped,frames,-.0565f,{0,0});
+        const auto rest=board_skin_poses(rig,tipped,frames,-.0565f,{0,0},0.f,0.f,true);
+        bool same=true,moved=false;
+        for(unsigned t=4;t<6;++t)for(unsigned k=0;k<16;++k){same=same&&close(rest[t][k],level[t][k]);moved=moved||!close(leaned[t][k],level[t][k]);}
+        require(moved,"Tipped wheel bodies lean the trucks of a ridden board");
+        require(same,"A board at rest keeps its trucks as built whatever its wheel bodies did");
+    }
     std::filesystem::remove(path);
 }
 void test_native_material_inputs() {
@@ -1086,6 +1099,107 @@ void test_glasses_blend_depth_routing() {
     require((prepared.materials[3].flags&visual_material_flags::blend_depth_write)&&!(prepared.materials[4].flags&visual_material_flags::blend_depth_write),
             "Only the cac_alpha material carries the depth-write flag");
     require(prepared.skater_triangle_position==std::vector<std::uint32_t>{3,12,9,6},"Triangle upload positions follow the reordered blend range");
+}
+// ==== live looks ==== build_visual_model: the skater model's part alone is what build_visual_map appends after the map, with its
+// lists at VisualModelBase::indices (VulkanRenderer::update_visual_model writes them after the uploaded lists).
+void test_visual_model_update() {
+    assets::SkateMap map;
+    map.materials.resize(3);
+    map.materials[0].retail.emplace().shader = "environment.default";
+    map.materials[1].retail.emplace().shader = "tree.default";
+    map.materials[2].alpha_mode = 2; // a blended map triangle
+    map.textures.resize(2);
+    for (std::uint32_t m : {1u, 2u, 3u, 1u})
+        for (unsigned v = 0; v < 3; ++v) {
+            assets::SkateVertex vertex{};
+            vertex.material = m;
+            map.geometry.indices.push_back(static_cast<std::uint32_t>(map.geometry.vertices.size()));
+            map.geometry.vertices.push_back(vertex);
+        }
+    assets::SkaterModel model;
+    model.materials.push_back({"Retail_OuterTorso", 1, 0, .5f});
+    model.materials.push_back({"Retail_Hair", 2, 1, .5f});
+    model.materials.push_back({"Retail_Hat", 0, 0, .5f});
+    model.materials.push_back({"Retail_Glasses", 0, 2, .5f});
+    model.materials.push_back({"Rostral:pedestrian_alpha", 3, 2, .5f});
+    model.materials.push_back({"Rostral:pedestrian_high_stamp", 0, 0, .5f});
+    model.materials.push_back({"Retail_SkateBoard", 0, 0, .5f});
+    model.materials.push_back({"Retail_SkateWheel", 0, 2, .5f});
+    model.materials[1].hair_passes = true;
+    model.materials[3].blend_depth_write = true;
+    // the board and the player (triangles 0..7), instance 0 (8..11), instance 1 (12..15): materials mixed so every list is used
+    const std::uint32_t triangle_material[16] = {7, 8, 1, 2, 3, 4, 5, 1, 6, 5, 6, 2, 6, 3, 5, 6};
+    for (std::uint32_t t = 0; t < 16; ++t)
+        for (std::uint32_t v = 0; v < 3; ++v) {
+            assets::SkateVertex vertex{};
+            vertex.material = triangle_material[t];
+            vertex.position[0] = static_cast<float>(t);
+            model.indices.push_back(static_cast<std::uint32_t>(model.vertices.size()));
+            model.vertices.push_back(vertex);
+        }
+    const std::uint32_t first[2] = {24, 36}, count[2] = {12, 12};
+    auto whole = build_visual_map(map, &model);
+    attach_actor_instances(whole, model, first, count);
+    std::vector<std::uint32_t> uploaded(whole.opaque_indices);
+    uploaded.insert(uploaded.end(), whole.blend_indices.begin(), whole.blend_indices.end());
+    uploaded.insert(uploaded.end(), whole.hair_indices.begin(), whole.hair_indices.end());
+    const VisualModelBase base{static_cast<std::uint32_t>(map.geometry.vertices.size()), static_cast<std::uint32_t>(map.materials.size()),
+                               static_cast<std::uint32_t>(map.textures.size()), static_cast<std::uint32_t>(uploaded.size()) + 9};
+    auto part = build_visual_model(base, model);
+    attach_actor_instances(part, model, first, count);
+    require(part.vertex_first == whole.model_vertex_first && part.material_first == whole.model_material_first &&
+            part.texture_first == whole.model_texture_first && part.index_first == base.indices && part.skater_triangle_position.empty(),
+            "The model part starts at the map's counts");
+    require(part.materials.size() == model.materials.size() &&
+            std::memcmp(part.materials.data(), whole.materials.data() + whole.model_material_first, part.materials.size() * sizeof(VisualMaterial)) == 0,
+            "The model part's materials are the whole build's model materials");
+    require(part.vertices.size() == whole.model_vertex_count &&
+            std::memcmp(part.vertices.data(), whole.vertices.data() + whole.model_vertex_first, part.vertices.size() * sizeof(assets::SkateVertex)) == 0,
+            "The model part's vertices are the whole build's model vertices");
+    const auto same_range = [&](std::uint32_t part_first, std::uint32_t part_count, std::uint32_t whole_first, std::uint32_t whole_count) {
+        if (part_count != whole_count || part_first < base.indices || part_first - base.indices + part_count > part.indices.size()) return false;
+        return std::equal(part.indices.begin() + (part_first - base.indices), part.indices.begin() + (part_first - base.indices) + part_count,
+                          uploaded.begin() + whole_first);
+    };
+    require(same_range(part.actor_opaque_first, part.actor_opaque_count, whole.actor_opaque_first, whole.actor_opaque_count) &&
+            part.actor_opaque_caster_count == whole.actor_opaque_caster_count && part.actor_opaque_count > part.actor_opaque_caster_count,
+            "The actor opaque range (the hat after the casters) holds the same triangles in the same order");
+    require(same_range(part.board_opaque_first, part.board_opaque_count, whole.board_opaque_first, whole.board_opaque_count) && part.board_opaque_count == 3,
+            "The board opaque range holds the same triangles");
+    require(same_range(part.actor_blend_first, part.actor_blend_count, whole.actor_blend_first, whole.actor_blend_count) &&
+            part.actor_blend_depth_count == whole.actor_blend_depth_count && part.actor_blend_depth_count == 3 &&
+            part.actor_blend_caster_count == whole.actor_blend_caster_count,
+            "The actor blend range (the depth-writing glasses first) holds the same triangles in the same order");
+    require(same_range(part.board_blend_first, part.board_blend_count, whole.board_blend_first, whole.board_blend_count) && part.board_blend_count == 3,
+            "The board blend range holds the same triangles");
+    require(same_range(part.actor_hair_first, part.actor_hair_count, whole.actor_hair_first, whole.actor_hair_count) && part.actor_hair_count == 6,
+            "The hair range holds the same triangles");
+    require(part.indices.size() == uploaded.size() - whole.map_opaque_count - whole.map_blend_count, "The model part's lists hold the model's triangles only");
+    const auto shifted_runs = [&](const std::vector<CullRun>& runs, std::uint32_t from, std::uint32_t to) {
+        const auto expected = cull_runs(whole, from, from == whole.actor_opaque_first ? whole.actor_opaque_count : whole.board_opaque_count);
+        if (runs.size() != expected.size()) return false;
+        for (std::size_t r = 0; r < runs.size(); ++r)
+            if (runs[r].first - to != expected[r].first - from || runs[r].count != expected[r].count || runs[r].cull_back != expected[r].cull_back) return false;
+        return true;
+    };
+    require(shifted_runs(part.actor_opaque_runs, whole.actor_opaque_first, part.actor_opaque_first) && part.actor_opaque_runs.size() > 1 &&
+            shifted_runs(part.board_opaque_runs, whole.board_opaque_first, part.board_opaque_first),
+            "The model part's cull runs are the whole build's, at the part's ranges");
+    const auto triangles_of = [](const std::vector<IndexRun>& runs, const std::vector<std::uint32_t>& buffer, std::uint32_t buffer_first) {
+        std::vector<std::uint32_t> out;
+        for (const IndexRun& run : runs)
+            for (std::uint32_t k = 0; k < run.count; ++k) out.push_back(buffer.at(run.first - buffer_first + k));
+        return out;
+    };
+    require(part.actor_instances.size() == 2 && whole.actor_instances.size() == 2, "Both builds have the two instances");
+    for (std::size_t a = 0; a < 2; ++a) {
+        const auto in_part = triangles_of(part.actor_instances[a], part.indices, base.indices);
+        const auto in_whole = triangles_of(whole.actor_instances[a], uploaded, 0);
+        require(in_part.size() == 12 && in_part == in_whole, "An instance's runs cover the same triangles in buffer order");
+        for (std::size_t r = 1; r < part.actor_instances[a].size(); ++r)
+            require(part.actor_instances[a][r - 1].first + part.actor_instances[a][r - 1].count < part.actor_instances[a][r].first,
+                    "An instance's runs are in buffer order with neighbours joined");
+    }
 }
 void test_tu3_cull_state() {
     // research/CULLING.md: TU3 culls back faces per effect; foliage / traffic lights / park alpha test stay two-sided.
@@ -1730,6 +1844,7 @@ int main() {
         test_hair_pass_routing();
         test_glasses_blend_depth_routing();
         test_tu3_cull_state();
+        test_visual_model_update();
         test_board_pad_input();
         test_cascade_shadows();
         test_world_shadow();

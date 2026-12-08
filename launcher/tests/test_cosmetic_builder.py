@@ -220,3 +220,62 @@ def test_the_builder_fits_the_window_at_full_size(qtbot, services: Services, mon
         for scroll in (page.left_scroll, page.editor_scroll):
             assert scroll.widget().minimumSizeHint().width() <= scroll.viewport().width(), size  # nothing cut off at the side
         assert page.pack_name.height() >= page.pack_name.sizeHint().height()  # fields keep their height (they were squashed)
+
+
+
+def test_a_check_that_cannot_run_is_said_and_the_launcher_goes_on(qtbot, tmp_path: Path, monkeypatch) -> None:
+    """User, 2026-12-08: after making a cosmetic, installing it and making a new one, "when selecting the model the launcher always
+    crashes for certain people". Each pick in the Model box runs the check again, which copies the pack's images into a scratch
+    folder: an error there that was not a check failure (an image another program holds, OneDrive's online-only files) left the
+    timer's slot and PyQt ended the launcher. Now it is said on the check line."""
+    from gui.cosmetic_builder_page import CosmeticBuilderPage
+    page = CosmeticBuilderPage(lambda: "", lambda folder: "", tmp_path / "builder")
+    qtbot.addWidget(page)
+    page.pack = tee_pack(tmp_path); page.load_pack_into_form()
+    assert page.run_check()
+
+    def held(*_args, **_kwargs):
+        raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+    monkeypatch.setattr(cb.shutil, "copy2", held)
+    page.item_model.setCurrentIndex(page.item_model.findData("hoodie_male"))  # a pick in the Model box: the check runs on its timer
+    qtbot.waitUntil(lambda: "could not run" in page.check_label.text(), timeout=2000)
+    assert "being used by another process" in page.check_label.text()
+    assert page.run_check() is False
+
+
+def test_a_scratch_file_still_held_does_not_fail_the_check(tmp_path: Path, monkeypatch) -> None:
+    """The check's scratch folder is removed with whatever another program still holds left behind (an antivirus scanning the
+    fresh copy holds it open on some PCs; Windows will not delete an open file): the check's answer stands."""
+    held = []
+    real_stage = cb.stage
+
+    def stage_and_hold(pack, folder):
+        staged = real_stage(pack, folder)
+        held.append(open(staged / "info.json", "rb"))
+        return staged
+    monkeypatch.setattr(cb, "stage", stage_and_hold)
+    try:
+        result, _notes = cb.check(tee_pack(tmp_path))
+        assert len(result.items) == 2 and held
+    finally:
+        for f in held: f.close()
+
+
+def test_an_unexpected_error_is_logged_and_shown_once(qtbot, tmp_path: Path, monkeypatch, caplog) -> None:
+    """gui/error_report.py: an error no code catches goes into launcher.log and a message, not the end of the launcher; the same
+    error again within 10 s (a timer's) does not pile up messages."""
+    from PyQt5.QtWidgets import QMessageBox
+    from gui import error_report
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda parent, title, text, *a: shown.append((title, text))))
+    monkeypatch.setattr(error_report, "_last_shown", ("", 0.0))
+    monkeypatch.setattr(error_report, "_logs", tmp_path / "logs")
+    try:
+        raise PermissionError(13, "held")
+    except PermissionError as exc:
+        error = (type(exc), exc, exc.__traceback__)
+    with caplog.at_level("ERROR", logger="launcher.errors"):
+        error_report.report(*error)
+        error_report.report(*error)
+    assert len(shown) == 1 and shown[0][0] == "Something went wrong" and "held" in shown[0][1] and "launcher.log" in shown[0][1]
+    assert sum("Unexpected error" in r.message for r in caplog.records) == 2 and caplog.records[0].exc_info

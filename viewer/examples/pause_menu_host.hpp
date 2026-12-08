@@ -13,6 +13,9 @@
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/host_graphics.hpp"
+#include "skate3/assets/hud_layout.hpp" // ==== Movable HUD ====
+#include "skate3/assets/custom_fonts.hpp" // ==== Custom Font ====
+#include "skate3/assets/font_raster.hpp"
 #include "ce_mods_icon.hpp"
 #include "ce_challenge_options_icon.hpp"
 #include "skate3/assets/other_panel_art.hpp" // ==== Game Settings > Mods > Other ==== the card's art
@@ -297,7 +300,187 @@ public:
     std::function<void(std::vector<render::UiVertex>&,std::vector<render::UiBatch>&)> host_overlay;
     std::function<bool()> host_overlay_mouse; // a host_overlay screen is up that takes the mouse: the cursor shown, a Mouse Lock let go (main.cpp)
     std::function<bool()> host_overlay_only;  // ==== TAS scrubbing ==== the picture is an earlier tick's: no live HUD, menus or menu blur over it
-    const assets::AptFontBinding* fe_font(std::string_view name) const { const auto it=pause_fonts.find(std::string(name)); return it==pause_fonts.end()?nullptr:&it->second; }
+    // (==== Custom Font ==== the player's font of that name first, at the menu size)
+    const assets::AptFontBinding* fe_font(std::string_view name) const {
+        if(const auto* custom=assets::custom_font(name,false))return custom;
+        const auto it=pause_fonts.find(std::string(name)); return it==pause_fonts.end()?nullptr:&it->second; }
+    // ==== Custom Font ==== (assets/custom_fonts.hpp) the mod's request drawn into atlases of this table (three fixed slots: the body
+    // font, its blurred copy for the Glow / Shadow styles, the title font) and published as a binding for each of the game's font names,
+    // one set for HUD movies and one for menus. The kind of a name is the atlas its game binding draws from: Futura Overprint's =
+    // the title font; Futura Shadow's / Futura Glow's (FuturaOuterGlow aliases the shadow atlas) = the blurred body; the rest = the
+    // body. Each binding keeps the game's size: k = the game font's capital height / the custom font's (k_of: unpadded letters), its
+    // scale the game's x k x the size, its ascent and line height the game's / k (text sits and spaces as before; the letters are
+    // the custom font's). The game's picture glyphs (U+00AB the skate. logo, U+00BB a bolt) are copied into the custom atlases.
+    // Without a custom font but a size other than 100 %: the game's binding at that size. True when the UI texture table changed
+    // (the caller uploads it).
+    struct CustomFontFile { std::filesystem::path path; std::filesystem::file_time_type time{}; std::optional<assets::RasterFont> raster; std::string error; };
+    CustomFontFile custom_body_file_, custom_title_file_;
+    std::uint64_t custom_font_revision_ = 0;
+    std::array<std::optional<std::uint32_t>, 3> custom_font_slots_{};
+    const assets::RasterFont* custom_raster(CustomFontFile& file, const std::filesystem::path& path) {
+        if (path.empty()) return nullptr;
+        std::error_code ec;
+        const auto time = skate3::io::last_write_time(path, ec);
+        if (file.path != path || file.time != time || (!file.raster && file.error.empty())) {
+            file = {path, time, std::nullopt, {}};
+            file.raster = assets::rasterize_font(path, &file.error);
+            if (file.raster)
+                std::cout << "CUSTOM_FONT " << path.filename().string() << ": \"" << file.raster->family << "\", " << file.raster->metrics.glyphs.size()
+                          << " glyphs at " << file.raster->em << " px an em\n";
+            else std::cout << "CUSTOM_FONT " << file.error << '\n';
+        }
+        return file.raster ? &*file.raster : nullptr;
+    }
+    std::uint32_t custom_font_slot(std::size_t which, assets::SkateTexture texture) {
+        auto& slot = custom_font_slots_[which];
+        texture.name = "custom_font_" + std::to_string(which); // the same slot each time: a new font replaces the last one's pixels
+        if (!slot) slot = add_texture(std::move(texture));
+        else pause_textures[*slot] = std::move(texture);
+        return *slot;
+    }
+    bool update_custom_fonts() {
+        const auto& request = assets::custom_font_request();
+        if (request.revision == custom_font_revision_) return false;
+        custom_font_revision_ = request.revision;
+        if (!request.changes_anything()) {
+            if (assets::custom_fonts()) std::cout << "CUSTOM_FONT the game's own fonts again\n";
+            assets::set_custom_fonts(nullptr);
+            assets::set_custom_font_status({});
+            return false;
+        }
+        std::string status;
+        const auto* body = custom_raster(custom_body_file_, request.body);
+        if (!request.body.empty() && !body) status = custom_body_file_.error;
+        const assets::RasterFont* title = nullptr;
+        if (!request.title_game) {
+            title = request.title.empty() ? body : custom_raster(custom_title_file_, request.title);
+            if (!request.title.empty() && !title && status.empty()) status = custom_title_file_.error;
+        }
+        const auto game = [&](const char* name) -> const assets::AptFontBinding* { const auto it = pause_fonts.find(name); return it == pause_fonts.end() ? nullptr : &it->second; };
+        const auto* overprint = game("Futura Overprint");
+        const auto* shadow = game("Futura Shadow");
+        const auto* glow = game("Futura Glow");
+        const auto unit_scale = [](const assets::AptFontBinding& b) -> std::array<float, 2> { // the game's scale at a text height of 1
+            if (b.native_layout) return {b.native_layout->scale_x, b.native_layout->scale_y};
+            const auto& f = b.metrics;
+            const float em = f.size > 0.f ? (f.weight >= 700.f ? f.size - 1.f : f.size) * 96.f / 72.f : std::max(1.f, f.line_height);
+            return {1.f / em, 1.f / em};
+        };
+        const auto cap = [](const assets::AptBitmapFont& f) {
+            const auto* g = f.mapped_glyph(u'H');
+            return g && g->height > 0.f ? g->height : std::max(1.f, f.ascent * .7f);
+        };
+        // a game binding's kind: the atlas it draws from (Futura Overprint's = the title font, Futura Shadow's / Futura Glow's = the
+        // blurred body, the rest the body)
+        const auto is_title_font = [&](const assets::AptFontBinding& retail) { return overprint && retail.atlas.slot == overprint->atlas.slot; };
+        const auto is_blur_font = [&](const assets::AptFontBinding& retail) {
+            return !is_title_font(retail) && ((shadow && retail.atlas.slot == shadow->atlas.slot) || (glow && retail.atlas.slot == glow->atlas.slot)); };
+        // k: the game font's capital height / the custom font's, both without padding. Futura Shadow pads each glyph about 5 px with
+        // the same advances (its H 33 x 40, Futura Std Medium's 22 x 29), as the blurred copy pads 6: for those the letters' own
+        // heights (Futura Std Medium's and the custom font's), so the glow and shadow sit exactly on the letters.
+        const auto* medium_font = game("Futura Std Medium");
+        const auto k_of = [&](const assets::AptFontBinding& retail, const assets::RasterFont& raster) {
+            return cap(is_blur_font(retail) && medium_font ? medium_font->metrics : retail.metrics) / cap(raster.metrics); };
+        // The atlases as drawn (0 the body, 1 its blurred copy, 2 a title font of its own), and the game's picture glyphs copied in
+        // below their last row: U+00AB is the skate. logo in the game's Futura (skate.Feed, skate.Profile ...) and U+00BB a lightning
+        // bolt, which no font has. Each game font's own glyph, resized by 1 / k (k = its capital height / the custom font's) so it
+        // comes out the game's size; mapped in that font's bindings below.
+        std::array<assets::SkateTexture, 3> atlas{};
+        std::array<int, 3> free_y{}, free_x{2, 2, 2}, row_h{};
+        const auto bottom = [](const assets::AptBitmapFont& f) { float y = 0.f; for (const auto& [id, g] : f.glyphs) y = std::max(y, g.v + g.height); return static_cast<int>(std::ceil(y)) + 3; };
+        if (body) { atlas[0] = body->atlas; atlas[1] = body->glow; free_y[0] = bottom(body->metrics); free_y[1] = bottom(body->glow_metrics); }
+        if (title && title != body) { atlas[2] = title->atlas; free_y[2] = bottom(title->metrics); }
+        std::map<std::uint32_t, std::vector<std::pair<std::uint16_t, assets::AptGlyph>>> symbols; // by the game font's atlas slot
+        for (const auto& [name, retail] : pause_fonts) {
+            const bool is_title = is_title_font(retail), is_blur = is_blur_font(retail);
+            const assets::RasterFont* raster = is_title ? title : body;
+            if (!raster || symbols.contains(retail.atlas.slot) || retail.atlas.slot >= pause_textures.size()) continue;
+            auto& out = symbols[retail.atlas.slot];
+            const std::size_t to = is_blur ? 1 : is_title && title != body ? 2 : 0;
+            const float k = k_of(retail, *raster);
+            const auto& from = pause_textures[retail.atlas.slot];
+            auto& dst = atlas[to];
+            for (const std::uint16_t code : {std::uint16_t(0x00AB), std::uint16_t(0x00BB)}) {
+                const auto* g = retail.metrics.mapped_glyph(code);
+                if (!g || g->width < 1.f || g->height < 1.f || k <= 0.f || from.rgba.size() < std::size_t(from.width) * from.height * 4) continue;
+                const int w = std::max(1, static_cast<int>(std::lround(g->width / k))), h = std::max(1, static_cast<int>(std::lround(g->height / k)));
+                if (free_x[to] + w + 2 > static_cast<int>(dst.width)) { free_x[to] = 2; free_y[to] += row_h[to] + 3; row_h[to] = 0; }
+                if (free_y[to] + h + 2 > static_cast<int>(dst.height) || w + 4 > static_cast<int>(dst.width)) continue; // no room: the font's own
+                const float x0 = g->u, y0 = g->v, x1 = g->u + g->width - 1.f, y1 = g->v + g->height - 1.f;
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x) { // bilinear, inside the glyph's own box
+                        const float sx = std::clamp(x0 + (x + .5f) * g->width / w - .5f, x0, x1), sy = std::clamp(y0 + (y + .5f) * g->height / h - .5f, y0, y1);
+                        const int ix = static_cast<int>(sx), iy = static_cast<int>(sy);
+                        const int jx = std::min(ix + 1, static_cast<int>(x1)), jy = std::min(iy + 1, static_cast<int>(y1));
+                        const float fx = sx - ix, fy = sy - iy;
+                        const auto at = [&](int px, int py, int ch) { return static_cast<float>(from.rgba[(std::size_t(py) * from.width + std::size_t(px)) * 4 + std::size_t(ch)]); };
+                        for (int ch = 0; ch < 4; ++ch) {
+                            const float v = (at(ix, iy, ch) * (1.f - fx) + at(jx, iy, ch) * fx) * (1.f - fy) + (at(ix, jy, ch) * (1.f - fx) + at(jx, jy, ch) * fx) * fy;
+                            dst.rgba[(std::size_t(free_y[to] + y) * dst.width + std::size_t(free_x[to] + x)) * 4 + std::size_t(ch)] = static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.f, 255.f)));
+                        }
+                    }
+                assets::AptGlyph copy = *g;
+                copy.u = static_cast<float>(free_x[to]);
+                copy.v = static_cast<float>(free_y[to]);
+                copy.width = static_cast<float>(w);
+                copy.height = static_cast<float>(h);
+                copy.advance = g->advance / k;
+                copy.x_offset = g->x_offset / k;
+                copy.y_offset = g->y_offset / k;
+                out.emplace_back(code, copy);
+                free_x[to] += w + 3;
+                row_h[to] = std::max(row_h[to], h);
+            }
+        }
+        bool table = false;
+        std::uint32_t body_slot = 0, glow_slot = 0, title_slot = 0;
+        if (body) { body_slot = custom_font_slot(0, std::move(atlas[0])); glow_slot = custom_font_slot(1, std::move(atlas[1])); table = true; }
+        if (title) { title_slot = title == body ? body_slot : custom_font_slot(2, std::move(atlas[2])); table = true; }
+        auto set = std::make_shared<assets::CustomFontSet>();
+        set->body = body != nullptr;
+        float label_k = 1.f; // the world labels' (custom_label_scale): the body font against Futura Std Medium
+        if (const auto* medium = game("Futura Std Medium"); medium && body) label_k = cap(medium->metrics) / cap(body->metrics);
+        assets::set_custom_label_scale(label_k);
+        for (const auto& [name, retail] : pause_fonts) {
+            const bool is_title = is_title_font(retail);
+            const bool is_blur = is_blur_font(retail);
+            const assets::RasterFont* raster = is_title ? title : body;
+            for (const bool hud : {true, false}) {
+                const float size = std::clamp(hud ? request.hud_size : request.menu_size, .25f, 4.f);
+                if (!raster && size == 1.f) continue; // the game's binding as it is
+                assets::AptFontBinding b = retail;
+                const auto unit = unit_scale(retail);
+                float k = 1.f;
+                if (raster) {
+                    const auto& metrics = is_blur ? raster->glow_metrics : raster->metrics;
+                    k = k_of(retail, *raster);
+                    b.metrics = metrics;
+                    b.metrics.size = retail.metrics.size;
+                    b.metrics.weight = retail.metrics.weight;
+                    b.metrics.ascent = retail.metrics.ascent / k;
+                    b.metrics.line_height = retail.metrics.line_height / k;
+                    const auto& drawn = is_blur ? raster->glow : raster->atlas;
+                    b.atlas = {is_blur ? glow_slot : is_title ? title_slot : body_slot, drawn.width, drawn.height};
+                    if (const auto found = symbols.find(retail.atlas.slot); found != symbols.end())
+                        for (const auto& [code, glyph] : found->second) { // the game's picture glyphs (above)
+                            const auto id = static_cast<std::int32_t>(0x10000 + code);
+                            b.metrics.glyphs.insert_or_assign(id, glyph);
+                            b.metrics.character_map.insert_or_assign(code, id);
+                        }
+                }
+                const float ox = retail.native_layout ? retail.native_layout->offset_x / k : 0.f, oy = retail.native_layout ? retail.native_layout->offset_y / k : 0.f;
+                b.native_layout = assets::AptFontLayout{unit[0] * k * size, unit[1] * k * size, ox, oy};
+                (hud ? set->hud : set->menu).insert_or_assign(name, std::move(b));
+            }
+        }
+        std::cout << "CUSTOM_FONT body " << (body ? body->family : std::string("the game's")) << ", titles "
+                  << (request.title_game ? std::string("the game's") : title ? title->family : std::string("the game's")) << ", HUD "
+                  << static_cast<int>(std::lround(request.hud_size * 100.f)) << " %, menus " << static_cast<int>(std::lround(request.menu_size * 100.f))
+                  << " %: " << set->hud.size() << " HUD / " << set->menu.size() << " menu bindings" << (status.empty() ? std::string() : " (" + status + ")") << '\n';
+        assets::set_custom_fonts(set->hud.empty() && set->menu.empty() ? nullptr : std::move(set));
+        assets::set_custom_font_status(status);
+        return table;
+    }
     std::optional<std::u16string> localize(std::string_view key) const { return pause_localization?pause_localization->find(key):std::nullopt; }
     // A texture for world passes that share the APT table (visual-indicator ribbons); by name, added once. If this
     // extends an already-uploaded table, the caller must upload the changed table before drawing it.
@@ -547,6 +730,13 @@ public:
     // ==== Party Play ==== HUD2.Show('main', TrickDisplayHUD, on): S.K.A.T.E. hides the trick display (trick text, score, multiplier)
     // for the whole game; its movie neither updates nor draws while hidden (the component's update stops, research/PARTY_PLAY.md 14)
     void set_trick_display_hidden(bool hidden){trick_display_hidden_=hidden;}
+    bool trick_display_hidden()const{return trick_display_hidden_;} // ==== demo files v2 ==== the HUD a demo keeps (demo_hud.hpp)
+    // ==== demo files v2 ==== the Replay Editor's "HUD" row (user 2026-12-06: "toggle UI on/off in replay playback"): the game's HUD over
+    // the replay as it was at the tick on screen (main.cpp puts it on the movies from the run's notes, demo_hud.hpp). On by default; a
+    // played demo's frames (before its editor opens) follow it too.
+    void set_replay_hud(bool on){replay_hud_=on;}
+    bool replay_hud()const{return replay_hud_;}
+    void set_demo_playing(bool on){demo_playing_=on;}
     // ==== Party Play ==== the gFETrickGuideGestures name of a scoring_trick's first input (TrickButtonInputs Hash_03ACC9F200807B87
     // [0], 58 / 59 -> none), read from db.big at run time; "" when the trick or the field is missing
     std::string trick_gesture(std::string_view identifier){
@@ -652,6 +842,7 @@ public:
             return pause_fe->open_party_map();}
         return pause_fe->open_screen(row);}
     assets::OptionsScreen* options_screen()const{return options_;} // HOST mod: the HUD colour check (verify-hud-colours)
+    bool name_box_preview_shown()const{return name_box_preview_&&name_box_preview_->showing();} // ==== online name colour boxes ==== (tests)
     // 825C9F88: FE state 54 pushed OVER the editor (state 53), which stays open under it and is the current screen again when 54
     // pops (PopState, then the editor's SetMode(E+528)): no pause menu in between.
     bool open_quick_menu(){return quick_menu_&&(pause_fe->push_overlay("ObjectQuickMenu")||pause_fe->open_screen("ObjectQuickMenu"));}
@@ -1238,6 +1429,7 @@ public:
     // challenge effect fade, under the HUD (the retail capture keeps the event banner up over a black world); `screen` = the FE
     // loading fader, over the HUD and (INFERRED) under the ready / end screens.
     void set_party_fade(float world,float screen){party_fade_={std::clamp(world,0.f,1.f),std::clamp(screen,0.f,1.f)};}
+    std::array<float,2> party_fade()const{return party_fade_;} // ==== demo files v2 ==== the HUD a demo keeps (demo_hud.hpp)
     // ==== Party Play ==== an NIS plays this frame: the in-game HUD is off (its event banner, challenge/spotfound, stays)
     void set_party_nis(bool on){party_nis_=on;}
     // ==== button prompts ==== the PlayStation pad's glyphs (the PS3 game's own, read from the player's PS3 files at run time:
@@ -1374,7 +1566,15 @@ public:
         std::cout<<"DEMO_EDITOR render settings "<<(render_over_editor_?"open":"could not open")<<'\n';
         return render_over_editor_;
     }
-    void close_render_settings(){if(render_over_editor_&&options_&&options_->is_open())pause_fe->input(assets::FeInput::back);}
+    // (user 2026-12-06: "there still a bug where it get stuck at the end of rendering") The settings close as the render starts: B on
+    // their page only went back a page and left them up, so the editor got no pad when the render was over and its "Video saved"
+    // popup could not be answered with A. Popped from the front end now; B as before where that cannot be done.
+    void close_render_settings(){
+        if(!render_over_editor_)return;
+        if(pause_fe->pop_overlay("GameSettings"))render_over_editor_=false;
+        else if(options_&&options_->is_open())pause_fe->input(assets::FeInput::back);
+        if(!(options_&&options_->is_open()))render_over_editor_=false;
+    }
     bool render_settings_open()const{return render_over_editor_;}
     // ==== controller cam ==== (replay/editor controller_cam.hpp) the controller drawn over the replay with the inputs of the tick on
     // screen: which one (the editor's menu, Render Video's copy), the inputs (main.cpp sets them each frame; none = not drawn) and
@@ -1606,6 +1806,15 @@ public:
         const auto all=read_party_storage();const auto it=all.find("cutscenes");
         if(it==all.end()||it->second.size()<3)return true;
         return it->second[2]!='0';}
+    // ==== demo files v2: Party Play ==== switches pinned for this process (--party-flag KEY=0|1: a played demo's header), over the storage
+    static std::map<std::string,bool>& party_flag_overrides(){static std::map<std::string,bool> overrides;return overrides;}
+    // ==== Better Party Play ==== one of the mod's switches ("b:0|1"): "countdown" (the 3-2-1 kept, off unless switched on), "press_a"
+    // (the ready screen between turns, on unless switched off). `fallback` when the key is not stored.
+    static bool party_flag(const std::string& key,bool fallback){
+        if(const auto o=party_flag_overrides().find(key);o!=party_flag_overrides().end())return o->second; // a played demo's (--party-flag)
+        const auto all=read_party_storage();const auto it=all.find(key);
+        if(it==all.end()||it->second.size()<3||!it->second.starts_with("b:"))return fallback;
+        return it->second[2]!='0';}
     // ==== Better Party Play ==== the mod page's Names (its "name1".."name4" text values, "s:<name>"): "" where none is set.
     static std::array<std::string,4> party_names(){
         const auto all=read_party_storage();std::array<std::string,4> out;
@@ -1621,7 +1830,10 @@ public:
     bool in_crossbar()const{return pause_fe->in_crossbar();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
     void toggle() { pause_fe->toggle(); }
-    void update_for_test(double seconds){pause_fe->update(seconds);}
+    void update_for_test(double seconds){update_custom_fonts();pause_fe->update(seconds);update_name_box_preview(seconds);}
+    // test hook (mods_check): one frame of the now-playing card alone, as render() draws it (==== Movable HUD ==== its place)
+    void now_playing_frame_for_test(double seconds,std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b){
+        if(chyron){chyron->update(seconds);chyron->render(v,b);}}
     void input(assets::FeInput key){
         if(searching()){if((key==assets::FeInput::select||key==assets::FeInput::back)&&search_entry_->input(key))search_entry_->close();return;} // ==== menu search ====
         pause_fe->input(key);}
@@ -1647,6 +1859,7 @@ public:
     // are the FE input events the crossbar and challenge map states handle.
     void frame(DebugViewer& viewer, WORD buttons, double dt) {
         using assets::FeInput;
+        if(update_custom_fonts())upload(viewer); // ==== Custom Font ==== a new font's atlases into the UI texture table
         if(!deferred_.empty()){auto run=std::move(deferred_);deferred_.clear();for(auto& f:run)f();}
         if(party_setup_)for(const auto& line:std::exchange(party_setup_->events,{}))std::cout<<"PARTY_PLAY "<<line<<'\n'; // ==== Party Play setup ====
         if(park_popup_elapsed_&&park_popup_&&pause_fe->current_screen()==park_popup_.get()){ // PopupWait::elapsed (the owner closes it)
@@ -1757,38 +1970,43 @@ public:
         if(milestone_unlock_){for(const auto& cue:milestone_unlock_->sounds)dispatch_sound(cue);milestone_unlock_->sounds.clear();}
         if(teammate_unlock_){for(const auto& cue:teammate_unlock_->sounds)dispatch_sound(cue);teammate_unlock_->sounds.clear();}
         pause_vertices.clear(); pause_batches.clear();
+        assets::hud_layout_frame(); // ==== Movable HUD ==== a new frame of drawn element boxes (the layout editor's)
         // Game Settings > HUD (+0xA4): free skate hides the trick display (StartInGame 0x825D99C8 / 0x825DA2A0); other modes always show it.
         const bool hud=settings_.hud||!crossbar_model->mode().key.starts_with("FreePlay");
         // The in-game HUD is off while an FE state is up over the game: the pause stack, and (INFERRED from the retail capture: no
         // leaderboard behind "Player 2 ready!" though spot_battle never hides it) Party Play's ready screen, FE state 32.
         // The end-of-challenge result too (FrontEnd.OpenContinueRetryDialog -> PushState(4) FrontEndState_EndChallengeOptions, OnEnter
         // 825F0CE8 clears the central HUD; the retail capture has no objective card, timer or trick display under the card).
-        const bool hud_off=pause_fe->active()||(party_start_&&party_start_->is_open())||std::exchange(party_nis_,false)||end_challenge_active();
+        // ==== demo files v2 ==== the Replay Editor with its HUD row On: the HUD a demo keeps (demo_hud.hpp) over the replay, under the
+        // editor's own screens; the HUD the run did not keep (career cards, the event log ...) stays off there. A played demo with the
+        // row Off: no HUD.
+        const bool editor_hud=replay_active()&&replay_hud_&&!render_over_editor_;
+        const bool hud_off=!editor_hud&&(pause_fe->active()||(party_start_&&party_start_->is_open())||std::exchange(party_nis_,false)||end_challenge_active()||(demo_playing_&&!replay_hud_));
         if(!loading_outro)party_black(party_fade_[0]); // ==== Party Play ==== the challenge effect fade, under the HUD (set_party_fade)
         if(trick_display&&hud&&!hud_off&&!loading_outro&&!trick_display_hidden_){trick_display->update(dt);trick_display->render(pause_vertices,pause_batches);}
         if(hud_central&&!hud_off&&!loading_outro){hud_central->update(dt);hud_central->render(pause_vertices,pause_batches);} // central challenge messages
-        if(killed_it_&&!hud_off&&!loading_outro){killed_it_->update(dt);killed_it_->render(pause_vertices,pause_batches);} // ==== career chain ==== KILLED IT stamp
-        if(owned_it_&&!hud_off&&!loading_outro){owned_it_->update(dt);owned_it_->render(pause_vertices,pause_batches);} // ==== career story ==== OWNED crest
-        if(hud_objective&&!hud_off&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
-        if(hud_distance&&!hud_off&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
+        if(killed_it_&&!hud_off&&!editor_hud&&!loading_outro){killed_it_->update(dt);killed_it_->render(pause_vertices,pause_batches);} // ==== career chain ==== KILLED IT stamp
+        if(owned_it_&&!hud_off&&!editor_hud&&!loading_outro){owned_it_->update(dt);owned_it_->render(pause_vertices,pause_batches);} // ==== career story ==== OWNED crest
+        if(hud_objective&&!hud_off&&!editor_hud&&!loading_outro){hud_objective->update(dt);hud_objective->render(pause_vertices,pause_batches);} // original bottom-right challenge objective card
+        if(hud_distance&&!hud_off&&!editor_hud&&!loading_outro){hud_distance->update(dt);hud_distance->render(pause_vertices,pause_batches);} // original distance meter movie
         if(hud_timer_&&!hud_off&&!loading_outro){hud_timer_->update(dt);hud_timer_->render(pause_vertices,pause_batches);} // original challenge timer movie
         if(rec_dot_&&rec_time_&&!loading_outro){ // ==== demo files v2 ==== the recording marker (over menus too: the recording goes on)
             rec_dot_->update(dt);rec_dot_->render(pause_vertices,pause_batches);rec_time_->update(dt);rec_time_->render(pause_vertices,pause_batches);}
         if(hud_leaderboard_&&!hud_off&&!loading_outro){hud_leaderboard_->update(dt);hud_leaderboard_->render(pause_vertices,pause_batches);} // ==== Party Play ==== leaderboard
-        if(contest_leaderboard_&&!hud_off&&!loading_outro){contest_leaderboard_->update(dt);contest_leaderboard_->render(pause_vertices,pause_batches);} // ==== career story ==== the standings box
-        if(contest_dpo_&&!hud_off&&!loading_outro){contest_dpo_->update(dt);contest_dpo_->render(pause_vertices,pause_batches);} // ==== career story ==== the DPO box
-        if(hud_abd_&&hud_abd_->showing()&&!hud_off&&!loading_outro){hud_abd_->update(dt);hud_abd_->render(pause_vertices,pause_batches);} // ==== Party Play ==== S.K.A.T.E. column
+        if(contest_leaderboard_&&!hud_off&&!editor_hud&&!loading_outro){contest_leaderboard_->update(dt);contest_leaderboard_->render(pause_vertices,pause_batches);} // ==== career story ==== the standings box
+        if(contest_dpo_&&!hud_off&&!editor_hud&&!loading_outro){contest_dpo_->update(dt);contest_dpo_->render(pause_vertices,pause_batches);} // ==== career story ==== the DPO box
+        if(hud_abd_&&hud_abd_->showing()&&!hud_off&&!editor_hud&&!loading_outro){hud_abd_->update(dt);hud_abd_->render(pause_vertices,pause_batches);} // ==== Party Play ==== S.K.A.T.E. column
         if(hud_dpo_&&hud_dpo_->showing()&&!hud_off&&!loading_outro){hud_dpo_->update(dt);hud_dpo_->render(pause_vertices,pause_batches);} // ==== Party Play ==== DPO bar
         if(hud_homscoring_&&!hud_off&&!loading_outro){hud_homscoring_->update(dt);hud_homscoring_->render(pause_vertices,pause_batches);} // ==== Party Play ==== HoM score (plays its outro)
         if(hud_throwmes_&&!hud_off&&!loading_outro){hud_throwmes_->update(dt);hud_throwmes_->render(pause_vertices,pause_batches);} // ==== Party Play ==== letters (the movie hides itself)
-        if(hud_voting_&&!hud_off&&!loading_outro){hud_voting_->update(dt);hud_voting_->render(pause_vertices,pause_batches);} // ==== online ==== the vote on a run
-        if(hud_eventlog_){hud_eventlog_->update(dt);if(hud_eventlog_->lines()&&!hud_off&&!loading_outro)hud_eventlog_->render(pause_vertices,pause_batches);} // ==== online ==== the event log (its lines time out under a pause too)
+        if(hud_voting_&&!hud_off&&!editor_hud&&!loading_outro){hud_voting_->update(dt);hud_voting_->render(pause_vertices,pause_batches);} // ==== online ==== the vote on a run
+        if(hud_eventlog_){hud_eventlog_->update(dt);if(hud_eventlog_->lines()&&!hud_off&&!editor_hud&&!loading_outro)hud_eventlog_->render(pause_vertices,pause_batches);} // ==== online ==== the event log (its lines time out under a pause too)
         if(hud_countdown_){if(!hud_off&&!loading_outro){hud_countdown_->update(dt);hud_countdown_->render(pause_vertices,pause_batches);} // ==== Party Play ==== 3-2-1-GO
             for(const auto& cue:std::exchange(hud_countdown_->sounds,{}))dispatch_sound(cue);}
-        if(hud_spotfound_){if(!pause_fe->active()&&!loading_outro){hud_spotfound_->update(dt);hud_spotfound_->render(pause_vertices,pause_batches);} // ==== Party Play ==== spot intro banner
+        if(hud_spotfound_){if((!pause_fe->active()||editor_hud)&&!(demo_playing_&&!replay_hud_)&&!loading_outro){hud_spotfound_->update(dt);hud_spotfound_->render(pause_vertices,pause_batches);} // ==== Party Play ==== spot intro banner
             for(const auto& cue:std::exchange(hud_spotfound_->sounds,{}))dispatch_sound(cue);}
-        if(hud_tutorial_&&!hud_off&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
-        if(!hud_off&&!loading_outro)for(const auto& a:chase_arrows_){ // ==== peds ==== ChaseArrowMan: RenderOnScreenArrow 825E31F8 / RenderOffScreenArrow 825E2DF0
+        if(hud_tutorial_&&!hud_off&&!editor_hud&&!loading_outro){hud_tutorial_->update(dt);hud_tutorial_->render(pause_vertices,pause_batches);} // ==== career chain ==== tutorial callout
+        if(!hud_off&&!editor_hud&&!loading_outro)for(const auto& a:chase_arrows_){ // ==== peds ==== ChaseArrowMan: RenderOnScreenArrow 825E31F8 / RenderOffScreenArrow 825E2DF0
             // the quad hangs below its anchor, its corners turned by pi (RotatePoint): the picture upside down (uv turned over)
             const float hw=a.size*.5f,h=a.size,c=std::cos(a.angle),s=std::sin(a.angle);
             const float corners[6][4]={{-hw,0.f,1.f,1.f},{hw,0.f,0.f,1.f},{hw,h,0.f,0.f},{-hw,0.f,1.f,1.f},{hw,h,0.f,0.f},{-hw,h,1.f,0.f}};
@@ -1875,6 +2093,8 @@ public:
         if(host_only){pause_vertices.clear();pause_batches.clear();}
         if(host_overlay&&!loading_outro)host_overlay(pause_vertices,pause_batches); // ==== TAS ==== the TAS tools' status bar and graph editor (tas/tas_screen.hpp)
         if(pause_fe->active()&&!loading_outro)render_options_grid(); // ==== Game Settings > Mods > Other ==== a two-column host screen
+        update_name_box_preview(dt); // ==== online name colour boxes ==== the leaderboard beside HUD Colours' page
+        if(!loading_outro)render_name_box_preview();
         if(pause_fe->active()&&!loading_outro&&party_setup_&&party_setup_->is_open()){ // ==== Party Play setup ==== the page, a name's entry over it
             render_settings_grid(party_setup_->grid());
             if(party_entry_&&party_entry_->is_open())party_entry_->render(pause_vertices,pause_batches);}
@@ -1939,10 +2159,16 @@ public:
             quad(fit<1.f?fit:1.f,fit<1.f?1.f:1.f/fit,1.f);
         }
         if (options_ && options_->fps_counter() && !loading_outro && !boot_black_ && !movie_overlay_ &&
-            !(replay_active() && replay_editor_.screen->clean_overlay_hidden()))
+            !(replay_active() && replay_editor_.screen->clean_overlay_hidden())) {
+            const auto first = pause_vertices.size();
             render_fps_counter(viewer.frames_per_second());
-        if (!pause_fe->active() && !loading_outro && !boot_black_ && !movie_overlay_)
+            assets::place_hud_vertices(assets::HudElement::fps_counter, pause_vertices, first); // ==== Movable HUD ====
+        }
+        if (!pause_fe->active() && !loading_outro && !boot_black_ && !movie_overlay_) {
             render_lamp_editor(assets::lamp_editor_panel());
+            render_hud_layout_editor(assets::hud_editor_view()); // ==== Movable HUD ==== Edit Layout
+            render_plugin_overlay(); // ==== plugins ==== a plugin mod's line and cross (First Person Bhop)
+        }
         if(controller_only_){pause_vertices.clear();pause_batches.clear();draw_controller_cam();} // ==== controller cam ==== a video with no HUD
         viewer.set_ui_frame(pause_vertices,pause_batches);
         const auto& fe_blur=pause_fe->blur();
@@ -2207,6 +2433,9 @@ private:
                 pause_fonts.insert_or_assign(value("AptName").text(),std::move(binding));
             }
         }
+        // ==== Custom Font ==== a set published by the last scene's host names atlas slots of its own table: none until this host's
+        // first frame draws the request into its own (update_custom_fonts)
+        assets::set_custom_fonts(nullptr);
         std::unordered_map<std::string,std::shared_ptr<assets::AptMovieContext>> movie_cache;
         std::function<std::shared_ptr<assets::AptMovieContext>(const std::string&)> load_movie;
         // ==== replay-camera-menu ==== a movie the base front end does not have is read straight from the installed DLC packs'
@@ -2498,6 +2727,11 @@ private:
         if(const auto board=load_movie("source/screens/hud2/leaderboardhud"))try{hud_leaderboard_=std::make_unique<assets::HudLeaderboardScreen>(board); // ==== Party Play ====
             hud_leaderboard_->localize=[this](std::string_view id){return localize_utf8(id);};}
             catch(const std::exception& e){std::cerr<<"HUD Leaderboard unavailable: "<<e.what()<<std::endl;}
+        if(const auto board=load_movie("source/screens/hud2/leaderboardhud"))try{ // ==== online name colour boxes ==== the menu's preview
+            name_box_preview_=std::make_unique<assets::HudLeaderboardScreen>(board);
+            name_box_preview_->localize=[this](std::string_view id){return localize_utf8(id);};
+            name_box_preview_->player()->hud_layout=false;} // (not the game's leaderboard: Movable HUD neither moves it nor reads its box)
+            catch(const std::exception& e){std::cerr<<"HUD Leaderboard preview unavailable: "<<e.what()<<std::endl;}
         if(const auto abd=load_movie("source/screens/hud2/hudabd"))try{hud_abd_=std::make_unique<assets::HudAbdScreen>(abd);configure_screen(*hud_abd_);hud_abd_->open();} // ==== Party Play ==== S.K.A.T.E.
             catch(const std::exception& e){std::cerr<<"HUD ABD unavailable: "<<e.what()<<std::endl;}
         // ==== Party Play ==== the S.K.A.T.E. / 1-Up letters, 1-Up's score to beat, Hall of Meat's bail score (research/PARTY_PLAY.md 15)
@@ -2804,7 +3038,7 @@ private:
             party_setup_->text_popup=party_entry_.get();
             party_setup_->party_plus=party_better_;
             // ==== Better Party Play ==== the mod's storage, the keys its page always used (the page and the mod page share them)
-            party_setup_->load_saved=[]{assets::PartyPlaySetupScreen::Saved out;out.difficulty=party_saved("difficulty",0);out.cutscenes=party_cutscenes_on();out.names=party_names();return out;};
+            party_setup_->load_saved=[]{assets::PartyPlaySetupScreen::Saved out;out.difficulty=party_saved("difficulty",0);out.cutscenes=party_cutscenes_on();out.countdown=party_flag("countdown",false);out.press_a=party_flag("press_a",true);out.names=party_names();return out;};
             party_setup_->save_number=[](const std::string& key,int value){party_store(key,"n:"+std::to_string(value));};
             party_setup_->save_flag=[](const std::string& key,bool on){party_store(key,on?"b:1":"b:0");};
             party_setup_->save_text=[](const std::string& key,const std::string& text){party_store(key,text.empty()?std::string():"s:"+text);};
@@ -3259,7 +3493,9 @@ private:
         const auto screen=assets::apt_screen();
         if(!screen.width||!screen.height)return;
         const float aspect=static_cast<float>(screen.width)/static_cast<float>(screen.height),margin=0.06f;
+        const auto first=pause_vertices.size();
         controller_cam_.draw(controller_skin_,*controller_input_,1.f-margin/aspect,1.f-margin,0.44f,aspect,pause_vertices,pause_batches);
+        assets::place_hud_vertices(assets::HudElement::controller_cam,pause_vertices,first); // ==== Movable HUD ====
     }
     std::map<std::uint32_t, std::array<float,4>> lamp_glyph_bounds_;
     std::map<std::string,assets::AptFontBinding> pause_fonts;
@@ -3321,7 +3557,9 @@ private:
         // EnableLoadingTag does nothing while the save tag is on; EnableAutoSaveTag(false) re-enables the load tag (825DF4F8)
         if(loading_screen)loading_screen->set_wheel_visible(!save_indicator_->visible());
     }
-    void render_save_indicator(){if(save_indicator_)save_indicator_->render(pause_vertices,pause_batches);} // on top of everything
+    void render_save_indicator(){if(save_indicator_){ // on top of everything
+        const auto first=pause_vertices.size();save_indicator_->render(pause_vertices,pause_batches);
+        if(!save_indicator_->central())assets::place_hud_vertices(assets::HudElement::save_icon,pause_vertices,first);}} // ==== Movable HUD ==== the corner one
     // ==== menu search ==== (HOST; the user, 2026-11-26: "when search is available can you add a hint somewhere on the screen") The
     // keys at the top right while the screen has a list to search (menu_search): a Tab keycap and "Search", and with a search in
     // force a Backspace keycap and "Clear search". The game's Futura Std Medium (as the FPS counter); the keycaps are light boxes
@@ -3365,10 +3603,10 @@ private:
     // Keycaps and their labels in a row: at the top right (`right`) or the top left, `top` down from the screen's top (720 units)
     void draw_key_hints(const std::vector<std::pair<std::string,std::string>>& hint_items,bool right,float top){
         if(hint_items.empty())return;
-        const auto font=pause_fonts.find("Futura Std Medium");
-        if(font==pause_fonts.end())return;
-        const auto& metrics=font->second.metrics;
-        const auto& atlas=font->second.atlas;
+        const auto* font=fe_font("Futura Std Medium"); // (==== Custom Font ==== the player's first)
+        if(!font)return;
+        const auto& metrics=font->metrics;
+        const auto& atlas=font->atlas;
         const auto screen=assets::apt_screen();
         if(!atlas.width||!atlas.height||!screen.width||!screen.height)return;
         const float width=720.f*screen.width/screen.height;
@@ -3426,10 +3664,10 @@ private:
     }
     void draw_hud_label(std::string_view label, float left, float top, float line_height, bool add_shadow = false,
                         float opacity = 1.f) {
-        const auto font = pause_fonts.find("Futura Std Medium");
-        if (font == pause_fonts.end()) return;
-        const auto& metrics = font->second.metrics;
-        const auto& atlas = font->second.atlas;
+        const auto* font = fe_font("Futura Std Medium"); // (==== Custom Font ==== the player's first)
+        if(!font)return;
+        const auto& metrics = font->metrics;
+        const auto& atlas = font->atlas;
         const auto screen = assets::apt_screen();
         if (!atlas.width || !atlas.height || !screen.width || !screen.height) return;
 
@@ -3483,10 +3721,10 @@ private:
     void render_settings_grid(const assets::SettingsGrid& shown){
         const auto* grid=&shown;
         if(grid->cells.empty())return;
-        const auto font=pause_fonts.find("Futura Std Medium");
-        if(font==pause_fonts.end())return;
-        const auto& metrics=font->second.metrics;
-        const auto& atlas=font->second.atlas;
+        const auto* font=fe_font("Futura Std Medium"); // (==== Custom Font ==== the player's first)
+        if(!font)return;
+        const auto& metrics=font->metrics;
+        const auto& atlas=font->atlas;
         const auto screen=assets::apt_screen();
         if(!atlas.width||!atlas.height||!screen.width||!screen.height)return;
         const float width=720.f*screen.width/screen.height;
@@ -3540,7 +3778,7 @@ private:
                     at+=g->advance*sc;}}
             const auto count=static_cast<std::uint32_t>(pause_vertices.size())-first;
             if(count)pause_batches.push_back({first,count,false});};
-        const auto text=[&](std::string_view s,float pen,float top,float line_height,const Rgba& c,bool shadow){text_face(font->second,s,pen,top,line_height,c,shadow);};
+        const auto text=[&](std::string_view s,float pen,float top,float line_height,const Rgba& c,bool shadow){text_face(*font,s,pen,top,line_height,c,shadow);};
         // ---- layout (a 720-high screen)
         const bool placed=std::any_of(grid->cells.begin(),grid->cells.end(),[](const auto& c){return c.column>=0&&c.line>=0;});
         int columns=std::max(1,grid->columns);const int count=static_cast<int>(grid->cells.size());int lines=(count+columns-1)/columns;
@@ -3705,6 +3943,37 @@ private:
             x+=advance(h.label,22.f/std::max(1.f,metrics.line_height))+hint_gap;
         }
     }
+    // ==== plugins ==== a plugin mod that has the player: a line of text at the bottom middle (First Person Bhop's speed) and a cross in
+    // the middle of the screen, in the HUD's font; "" / false: nothing (main.cpp sets them every frame)
+public:
+    void set_plugin_overlay(std::string text, bool crosshair) { plugin_text_ = std::move(text); plugin_crosshair_ = crosshair; }
+private:
+    std::string plugin_text_;
+    bool plugin_crosshair_ = false;
+    void render_plugin_overlay() {
+        if (plugin_text_.empty() && !plugin_crosshair_) return;
+        const auto* font = fe_font("Futura Std Medium");
+        const auto screen = assets::apt_screen();
+        if (!font || !screen.width || !screen.height) return;
+        const auto& metrics = font->metrics;
+        const float width = 720.f * screen.width / screen.height;
+        const auto measure = [&](std::string_view text, float line_height) {
+            const float scale = line_height / std::max(1.f, metrics.line_height);
+            float w = 0.f;
+            for (const unsigned char ch : text) if (const auto* g = metrics.mapped_glyph(ch)) w += g->advance * scale;
+            return w;
+        };
+        if (plugin_crosshair_) {
+            constexpr float h = 44.f;
+            const float scale = h / std::max(1.f, metrics.line_height);
+            draw_hud_label("+", (width - measure("+", h)) * .5f, 360.f - metrics.ascent * scale + .3f * h, h, true, .9f);
+        }
+        if (!plugin_text_.empty()) {
+            constexpr float h = 30.f;
+            draw_hud_label(plugin_text_, (width - measure(plugin_text_, h)) * .5f, 720.f - 96.f, h, true);
+        }
+    }
+public:
     void render_fps_counter(double fps) {
         if (fps <= 0.0) return;
         char label[32];
@@ -3712,6 +3981,133 @@ private:
         draw_hud_label(label, 22.f, 18.f, 24.f, true);
     }
 
+
+    // ==== online name colour boxes ==== (HUD Colours > Online Name Colour Boxes; user, 2026-12-07: "open a submenu where it shows the
+    // actual screen with a full set of from player 1-8 as we support 8 player lobbys and then allow you to change each one") while that
+    // page is open: the online leaderboard (hud2/leaderboardhud filled as the online lobby fills it: RankName, Player 1-8 in slots 0-7,
+    // Player 1 the local player and the host) at 130 %, centred in the left third of the screen beside the menu; each row's box takes
+    // the colour picked for its slot as it changes (HudLeaderboardScreen::render, AptHudPalette::name_boxes).
+    std::unique_ptr<assets::HudLeaderboardScreen> name_box_preview_;
+    bool name_box_preview_open() const {
+        for (const auto* s : {options_, mods_})
+            if (s && s->is_open() && s->host_screen_key() == "core:mods/hud-colours.name_boxes") return true;
+        return false;
+    }
+    void update_name_box_preview(double dt) { // shown while the page is open, its players and animation (the frame's FE update and tests)
+        if (!name_box_preview_) return;
+        if (!name_box_preview_open()) { if (name_box_preview_->showing()) name_box_preview_->show(false); return; }
+        assets::HudLeaderboardScreen::Data d;
+        d.layout = 11; d.party_play = false; d.online = true; d.show_players = true; d.title = "ID_FREESKATE_LOBBY";
+        for (int i = 0; i < 8; ++i) {
+            assets::HudLeaderboardScreen::Row r;
+            r.name = "#Player " + std::to_string(i + 1); r.rank = i + 1; r.value = 1; r.index = i;
+            r.highlight = i == 0; r.turn = i == 0;
+            d.rows.push_back(std::move(r));
+        }
+        d.count = 8;
+        name_box_preview_->set(d);
+        if (!name_box_preview_->showing()) name_box_preview_->show(true);
+        name_box_preview_->update(dt);
+    }
+    void render_name_box_preview() {
+        if (!name_box_preview_ || !name_box_preview_->showing()) return;
+        std::vector<render::UiVertex> v;
+        std::vector<render::UiBatch> b;
+        name_box_preview_->render(v, b);
+        if (v.empty()) return;
+        const float w = assets::hud_view_width();
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        for (const auto& p : v) {
+            if (p.colour[3] <= .02f) continue;
+            const float ux = (p.position[0] + 1.f) * w * .5f, uy = (p.position[1] + 1.f) * 360.f;
+            x0 = std::min(x0, ux); y0 = std::min(y0, uy); x1 = std::max(x1, ux); y1 = std::max(y1, uy);
+        }
+        if (!(x1 > x0 && y1 > y0)) return;
+        constexpr float scale = 1.3f;
+        const float cx = (x0 + x1) * .5f, cy = (y0 + y1) * .5f, tx = w / 3.f * .5f + 40.f, ty = 360.f;
+        const auto base = static_cast<std::uint32_t>(pause_vertices.size());
+        for (auto p : v) {
+            const float ux = (p.position[0] + 1.f) * w * .5f, uy = (p.position[1] + 1.f) * 360.f;
+            p.position[0] = 2.f * (tx + (ux - cx) * scale) / w - 1.f;
+            p.position[1] = (ty + (uy - cy) * scale) / 360.f - 1.f;
+            pause_vertices.push_back(p);
+        }
+        for (auto batch : b) { batch.first_vertex += base; pause_batches.push_back(batch); }
+    }
+    // ==== Movable HUD ==== the width draw_hud_label gives a label (Futura Std Medium), UI units
+    float hud_label_width(std::string_view label, float line_height) const {
+        const auto* font = fe_font("Futura Std Medium"); // (==== Custom Font ==== the player's first)
+        if(!font)return 0.f;
+        const auto& metrics = font->metrics;
+        const float scale = line_height / std::max(1.f, metrics.line_height);
+        float pen = 0.f;
+        for (const unsigned char ch : label)
+            if (const auto* glyph = metrics.mapped_glyph(ch)) pen += glyph->advance * scale;
+        return pen;
+    }
+    // ==== Movable HUD ==== the layout editor over the held game (assets::hud_editor_view, the Movable HUD mod's Edit Layout): a box round
+    // every element (bright: the picked one; faint: one that is not on screen now), its name, the snap guide in use and the keys, in a card
+    // at the top (at the bottom while the picked element is up there).
+    void render_hud_layout_editor(const assets::HudEditorView& view) {
+        if (!view.open) return;
+        const float w = assets::hud_view_width();
+        using Colour = std::array<float, 4>;
+        const auto quad = [&](float x, float y, float qw, float qh, Colour c) {
+            const auto first = static_cast<std::uint32_t>(pause_vertices.size());
+            constexpr int corners[6][2]{{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+            for (const auto& k : corners) {
+                render::UiVertex v;
+                v.position[0] = 2.f * (x + qw * k[0]) / w - 1.f;
+                v.position[1] = (y + qh * k[1]) / 360.f - 1.f;
+                v.texture = 0xffffffffu;
+                std::copy(c.begin(), c.end(), v.colour);
+                pause_vertices.push_back(v);
+            }
+            pause_batches.push_back({first, 6, false});
+        };
+        const auto outline = [&](const std::array<float, 4>& b, float t, Colour c) {
+            quad(b[0] - t, b[1] - t, b[2] + 2 * t, t, c);
+            quad(b[0] - t, b[1] + b[3], b[2] + 2 * t, t, c);
+            quad(b[0] - t, b[1], t, b[3], c);
+            quad(b[0] + b[2], b[1], t, b[3], c);
+        };
+        constexpr Colour ink{.025f, .033f, .045f, .85f}, edge{.31f, .77f, .84f, 1.f}, pick{.31f, .77f, .84f, .16f},
+            shown{.92f, .95f, .97f, .75f}, hidden{.92f, .95f, .97f, .35f}, guide{1.f, .82f, .2f, .95f};
+        const auto name_tag = [&](const assets::HudEditorBox& b, float opacity) {
+            const float tw = hud_label_width(b.name, 15.f);
+            const float x = std::clamp(b.box[0], 2.f, std::max(2.f, w - tw - 10.f));
+            const float y = b.box[1] >= 24.f ? b.box[1] - 22.f : b.box[1] + b.box[3] + 4.f;
+            quad(x - 1.f, y, tw + 10.f, 20.f, {ink[0], ink[1], ink[2], ink[3] * opacity});
+            draw_hud_label(b.name, x + 4.f, y + 2.f, 15.f, false, opacity);
+        };
+        for (const auto& b : view.boxes) {
+            if (b.selected) continue;
+            outline(b.box, 3.f, {ink[0], ink[1], ink[2], b.drawn ? .7f : .35f});
+            outline(b.box, 1.5f, b.drawn ? shown : hidden);
+            name_tag(b, b.drawn ? .9f : .55f);
+        }
+        const assets::HudEditorBox* selected = nullptr;
+        for (const auto& b : view.boxes) if (b.selected) selected = &b;
+        if (view.guide_x) quad(*view.guide_x - 1.f, 0.f, 2.f, 720.f, guide);
+        if (view.guide_y) quad(0.f, *view.guide_y - 1.f, w, 2.f, guide);
+        if (selected) {
+            quad(selected->box[0], selected->box[1], selected->box[2], selected->box[3], pick);
+            outline(selected->box, 4.f, ink);
+            outline(selected->box, 2.5f, edge);
+            name_tag(*selected, 1.f);
+        }
+        // the card: title (the element), detail (where it is), help (the keys)
+        const float card_w = std::min(w - 40.f, std::max({hud_label_width(view.title, 24.f), hud_label_width(view.detail, 17.f),
+                                                          hud_label_width(view.help, 15.f)}) + 40.f);
+        const float card_h = 84.f;
+        const bool low = selected && selected->box[1] + selected->box[3] * .5f < 230.f;
+        const float cx = (w - card_w) * .5f, cy = low ? 720.f - card_h - 18.f : 18.f;
+        quad(cx, cy, card_w, card_h, ink);
+        quad(cx, cy, card_w, 3.f, edge);
+        draw_hud_label(view.title, (w - hud_label_width(view.title, 24.f)) * .5f, cy + 9.f, 24.f);
+        draw_hud_label(view.detail, (w - hud_label_width(view.detail, 17.f)) * .5f, cy + 38.f, 17.f, false, .85f);
+        draw_hud_label(view.help, (w - hud_label_width(view.help, 15.f)) * .5f, cy + 60.f, 15.f, false, .75f);
+    }
 
     void render_lamp_editor(const assets::LampEditorPanel& panel) {
         if (panel.title.empty()) return;
@@ -4292,6 +4688,7 @@ private:
     std::unique_ptr<assets::HudDpoScreen> hud_dpo_;              // ==== Party Play ==== hud2/dpo
     std::unique_ptr<assets::HudHomScoringScreen> hud_homscoring_; // ==== Party Play ==== hud2/homscoring
     bool trick_display_hidden_=false;                            // ==== Party Play ==== HUD2.Show('main', TrickDisplayHUD, false)
+    bool replay_hud_=true,demo_playing_=false;                   // ==== demo files v2 ==== the Replay Editor's HUD row; a demo's rows play
     std::map<std::string,std::string,std::less<>> trick_gestures_; // ==== Party Play ==== trick_gesture's cache
     std::unique_ptr<assets::HudVotingScreen> hud_voting_; // ==== online ==== hud2/hudonlinevoting
     std::unique_ptr<assets::HudEventLogScreen> hud_eventlog_; // ==== online ==== hud2/hud_online_eventlog2

@@ -2,6 +2,7 @@
 #include "skate3/assets/skate_map.hpp"
 #include <array>
 #include <filesystem>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -62,6 +63,11 @@ struct SkaterModel {
         std::vector<std::array<float, 16>> inverse_bind; // model -> joint bind space; V6
         std::vector<std::array<std::uint8_t, 4>> joints; // per vertex
         std::vector<std::array<float, 4>> weights;       // per vertex, normalized
+        // ==== full characters ==== (full_character.hpp) a skin on a skeleton of its own: each joint's rest position (model space) and
+        // whether the game's animation turns it (1) or it rides its parent (0). Empty for every other skater. Bundles: an "S3RST01"
+        // chunk after the skin (save_skater_model / load_skater_model).
+        std::vector<std::array<float, 3>> rest;
+        std::vector<std::uint8_t> driven;
     };
     std::optional<Skin> skin; // S3SKTR04
     // ==== cloth / hair ==== (skate3/assets/ropa.hpp, research/CLOTH_HAIR.md) a part TU3 simulates with ROPA (a `*_ropa` material):
@@ -99,7 +105,13 @@ inline constexpr std::uint32_t native_bank_tint_word = 14, pbr_strip_tint_word =
 std::uint32_t host_tint_word(const std::array<float, 3>& rgb);
 // Words of one material map (a native bank or a PBR strip: 1-row RGBA8, a word per texel) changed in place: the shown skater
 // recoloured without a rebuild (CasLiveSkater::retinted, DebugViewer::patch_character_maps).
-struct MaterialMapPatch { std::string material; std::uint32_t kind{}; std::vector<std::pair<std::uint32_t, std::uint32_t>> words; };
+// ==== griptape ==== `image`: instead, the whole map replaced (the board's diffuse, kind 5, or PBR base colour, kind 12).
+struct MaterialMapPatch {
+    std::string material;
+    std::uint32_t kind{};
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> words;
+    std::shared_ptr<const SkateTexture> image{};
+};
 bool patch_material_map_words(SkateTexture&, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& words); // false: a word outside
 std::vector<MaterialMap> load_material_maps(const std::filesystem::path&);
 // Appends matching maps to the model's textures, marks every material

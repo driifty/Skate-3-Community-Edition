@@ -6,6 +6,7 @@
 #include "park_session.hpp"
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/apt_renderer.hpp"  // AptFontBinding (the ribbon labels' cFont data)
+#include "skate3/assets/custom_fonts.hpp"  // ==== Custom Font ==== custom_label_scale
 #include "skate3/assets/crossbar_menu.hpp" // FeBlur (the editor's FE blur ramp)
 #include "skate3/assets/native_unlock_save.hpp"
 #include "skate3/assets/park_budget.hpp"
@@ -919,7 +920,8 @@ inline void append_label(std::vector<skate3::render::LabelVertex>& out, const sa
     if (d < ramp) alpha = (d - near_d) * 0.5f;                    // 0x8209975C = 0.5
     else if (d > fade_start) alpha = alpha - (d - fade_start) / (far_d - fade_start);
     const float size = (d - near_d) / (far_d - near_d) * (size_far - size_near) + size_near; // fmadds f1 = f3 * f4 + f29
-    const float sx = base_scale[0] * size, sy = base_scale[1] * size; // SetScale_2 0x828060D0: m_scale = m_baseScale x the argument
+    const float label_k = sa::custom_label_scale(); // ==== Custom Font ==== a custom font's glyphs at the game font's size
+    const float sx = base_scale[0] * size * label_k, sy = base_scale[1] * size * label_k; // SetScale_2 0x828060D0: m_scale = m_baseScale x the argument
     const auto& m = font.metrics;
     static const sa::AptGlyph missing{};                           // Sk8::Render::tMissingCharGlyph (all zero)
     const auto glyph = [&](unsigned char c) -> const sa::AptGlyph& {

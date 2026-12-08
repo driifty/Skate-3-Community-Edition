@@ -65,12 +65,12 @@ ChallengeDb::ChallengeDb(const std::filesystem::path& db_big, const std::vector<
         if (!e) throw std::runtime_error("db.big: missing " + std::string(path));
         return base.read(*e);
     };
-    schema_vlt_ = read("data/db/skaterschema.vlt");
-    schema_bin_ = read("data/db/skaterschema.bin");
+    NameTable names;
     if (const auto* report = base.find("data/db/skaterschema_summaryreport.txt")) {
         const auto text = base.read(*report);
-        names_.add_summary_report({reinterpret_cast<const char*>(text.data()), text.size()});
+        names.add_summary_report({reinterpret_cast<const char*>(text.data()), text.size()});
     }
+    schema_ = AttribSchema::load(read("data/db/skaterschema.vlt"), read("data/db/skaterschema.bin"), std::move(names));
     const auto add_archive = [&](const BigArchive& big, const std::string& package) {
         for (const auto& e : big.entries()) {
             const auto path = lower(e.path);
@@ -129,7 +129,7 @@ const AttribDatabase* ChallengeDb::vault(std::string_view vault) const {
     if (!v) return nullptr;
     std::call_once(v->once, [&] {
         try {
-            v->db.emplace(AttribDatabase::load(schema_vlt_, schema_bin_, v->archive->read(*v->vlt), v->archive->read(*v->bin), names_));
+            v->db.emplace(AttribDatabase::load(schema_, v->archive->read(*v->vlt), v->archive->read(*v->bin)));
         } catch (const std::exception&) {
             v->db.reset();
         }

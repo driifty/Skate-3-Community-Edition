@@ -600,6 +600,145 @@ its clips, the video writer, the export settings). Namespaces `skate3::replay`, 
 main.cpp keeps the game's side (the header from the game's state, the ticks, playback, the render loop). The shared per-tick
 capture online uses is online's own (the Rust port's replay frames in `online/`), so nothing there moved.
 
+### Round events: online runs re-run (2026-12-06)
+
+The user: "demos are broken ... playback of runs failed this clip is not cheated and yet failed anyway", then "it also seems to be
+when rendering it gets stuck on the last 2-5 seconds, but the desync seems to happen wayyy more in party play/online". The clip:
+an F10 "last run" of an online Spot Battle in San Vanelona (Infinite Rounds), recorded and rendered on the same build (525332).
+
+Why it failed. Render Video and Validate re-run the demo in a headless copy (only Load Demo shows the recorded frames), and an
+online round does things to this game's skater from outside the simulation that the file did not keep, so the re-run was another
+run (the video: the skater bailing into fences). Measured on that file (hidden `--demo-verify`, the user's config and cosmetics
+copied so his own skater builds): the first tick that differs was 990 of 3360, with a neutral pad from 576 to 1260 (the player
+waiting). Adding what the round did, one thing at a time (test aid `SKATE3_DEMO_TEST_NOTES`): a hold from 990 -> differs at 1019
+(the round's teleport); that teleport one tick later (`SKATE3_DEMO_TEST_TELEPORT_SHIFT=1@1000`) -> differs at 1260 (the player's
+first A press: still held); the hold released at 1260 (1080 / 1140 / 1200 / 1240 differ at their own tick) -> NO difference over
+all 3360 ticks. The run was clean; the round's hold (4.5 s, 990..1260) and the teleport's tick were all that was missing.
+
+What a round does to the local skater (main.cpp), now kept as round events (`replay::demo::Note`, "e <tick> <kind> <value>"):
+
+| kind | what | recorded | applied in a playback |
+| --- | --- | --- | --- |
+| `hold 1/0` | the scripts' pin (and Party Play's held, spectating in free skate): ForceBrake + a neutral pad and no push / steer / brake | the value control_tick ran with | control_tick |
+| `bail_limit <hex>/-` | the round's wipeout limit (wipeout_owner turn_bail_limit) | as the tick starts (the wipeout reads it before the round steps) | before the tick |
+| `round_set <challenge>/<hulls>` or `-` | a Skate 2 round's set objects (dropper props) and its hull geometry (mission hulls) | where the round's set is read | the same two places |
+| `bounds <place>/-` | the online play area: the out-of-bounds return (State69) and the respawn position filter | as the tick starts (the frame's) | before the tick (`online_bounds_load`, `RespawnOwner::play_bounds`) |
+| `online 1/0` | in an online game: no street props on a Skate 3 map (world_dmo_census), no career challenges | after the tick (the props' census reads the frame's) | the census, mission_host |
+
+And the round's teleports themselves were noted on the wrong tick: a round asks for one INSIDE a tick (online_host->sim_tick,
+after the tick took its checkpoint reply, Processed2468 bit 1), so the next tick takes it; the file said the asking tick and a
+playback put it in a tick early. A teleport asked during a recorded tick (`demo_ticking`) is now noted on the next tick. (One asked
+between ticks, the round's idle steps while the game is held, keeps its tick: shifting every teleport of the user's file broke
+tick 59.)
+
+An online run is no longer tainted "an online game" (files of older builds still are).
+
+Party Play (the same day; the user: "the desync seems to happen wayyy more in party play/online"). A party's run re-runs the PARTY
+itself, as a TAS run in a party does (research/TAS.md): the header keeps the set-up (`set party_play <challenge>:<recipes>`,
+party_physics, party_round, party_cutscenes, party_plus, and Better Party Play's switches party_countdown / party_press_a, pinned
+in a playback with `--party-flag KEY=0|1`), demo_launch starts the same party, and the party's Lua steps in the ticks as it did.
+What the frame does to a running party between two ticks is kept as party events, noted on the tick that runs next; a playback
+stops its ticks at each and the frame applies it in place of the pad:
+
+| kind | the live frame |
+| --- | --- |
+| `party_start` | the party is made (presented frame 30, its data read in the background): a playback makes it on that tick, waiting for its data |
+| `party_ready skip/a` | a ready screen answered (Press A to Start off, or A) |
+| `party_skip_nis` | A skipped a cutscene |
+| `party_reset` | Better Party Play's LB + Up |
+| `party_restart_challenge`, `party_end_challenge` | the pause rows |
+| `party_choice <EndMissionOption>` | an end screen's choice (Rematch / Retry / Continue / Exit / Change Settings) |
+
+The waiting players (party_ghosts: their stand animation, spot, physical skeleton, simulated target near the live skater, the
+shapes handed to the next tick's solve) were stepped once a DRAWN frame with the frame's time; they now step after every tick
+(`party_ghosts_step`, from demo_props_after: live, demo playback and TAS alike), and the frame only draws them (dt 0). While a
+party runs in a playback the file's teleports are not put in (the party asks for its own). The pro swap at a turn
+(`replace_character`) is drawing only and stays per frame. Party Play is no longer tainted.
+
+Render "stuck on the last seconds": with online speed on (the playtest's default) a video frame takes 2.5% more game time (the
+frame accumulator), so a clip fills 2.5% fewer frames than the progress counted (the user's 2776-tick clip: 1355 frames of 1388
+at 30 fps; nothing in the video froze, checked frame by frame). The count now divides by the speed, so the bar ends at the end.
+
+### What a run was in, and its HUD (2026-12-06)
+
+User: "the demos need to keep track of if they are recorded in a PP/online and maps type like revert maps or session" (a
+"revert map" is the competition players' word for a spot like Library Exit: the turn's trick banks at its landing even into a
+manual, the challenge's manuals rule off, research/SCORING_1TO1.md "manuals_are_connectors"); "make sure its got the ui ... where
+it shows the cumulative score"; "add in the options menu to toggle UI on/off in replay playback".
+
+- Two more round events, noted on change in `demo_recorded_tick`: `score_rules <manuals> <multiplier>` (what the score feed ran
+  the tick with: the round's manuals rule ANDed as before, the multiplier off in Party Play and online Spot Battles / 1-Ups) and
+  `spot <mode>|<challenge>|<kind>|<title>|<revert>` (party / online / career; Spot Battle, Session Spot = CumulativeScoring,
+  S.K.A.T.E., 1-Up, Hall of Meat; `revert` when the challenge's manuals rule is false; the hosts' new `manuals_rule()` and
+  `cumulative()`). A playback runs the score feed with the file's rules (the online round that set them is not re-run, so a
+  re-run of a Library Exit run kept manuals connecting); `spot` is a label only.
+- `save_clip` adds two header lines from the notes over the clip: `set recorded_in party|online|career|free` and `set spot ...`
+  (the round at the clip's start, else the first in it). Load Demo's list reads them (header only): "University-...-run (46 s) -
+  Online: Library Exit (Spot Battle, revert map)".
+- The HUD a demo keeps (`tools/deck_viewer/demo_hud.hpp`): once a frame the Recorder reads the HUD movies (getters added to the
+  DPO bar, leaderboard, timer, central message, 3-2-1, letters, banner, HoM score movies, and the trick display's hidden flag) and
+  notes each change as `hud_*` on the tick that runs next; a central message / letter is an event (the movie's show serial). The
+  timer is noted only where it leaves the clock (from its last note it counts 1/60 s a tick, or stands): a 2-minute turn is a
+  few notes. The trick display is noted per tick as the online frames' trick HUD record (online_hud_record.hpp): `hud_trick k
+  <16 hex words>` every 120 changes, `+i=hex,...` (the words that changed) between. `History::copy_clip` keeps of the `hud_*`
+  notes before a clip only what its first tick still shows (per kind from the last full value on).
+- The Player puts the HUD as the notes have it at a tick on the same movies (a show / hide only where the note in force
+  changes; letters only within 1.5 s of theirs). Used by: a played / rendered ONLINE demo (`online 1` in force and no party:
+  the round's HUD from the file; Party Play re-runs its own), and the Replay Editor with its new menu row **HUD: On / Off**
+  (default On): the notes of the demo in the editor (Load Demo, a played demo's editor) or this run's history, at the editor's
+  `shown_tick()`; the trick display from the `hud_trick` records through the score feed's watched display (as an online round
+  shows another player's), feeding each record between two frames or, after a jump (the editor opening, scrubbing), the records
+  from the one before the last trick event within 6 s of the tick (a trick's name comes with its event). In the editor the HUD
+  the run did not keep (career cards, the event log, the vote, chase arrows) stays off. With a party or online round still running
+  live, the editor leaves the round's movies to it (they are set every frame) and shows the trick display alone from the notes.
+  A demo playing with the row Off draws no HUD (PauseMenuHost::set_demo_playing).
+- The round's black (user, after a merge of CE main: online and Party Play have the "black screen drops", the 2 s after a turn's
+  time and the fade): `hud_fade <effect>|<loading>` (PauseMenuHost::set_party_fade, to 1/100, "-" for none) is in the tape too and a
+  played / rendered online demo sets it each drawn frame (the editor leaves it out, the replay stays to be seen). Checked: an online
+  Library Exit (TU3's graph) render goes black for its turn end and fades into the next turn. Party Play makes its own again.
+- Test aids: SKATE3_TEST_EDITOR_HUD=0|1 (the row at start), SKATE3_TEST_EDITOR_SHOT=<png> (a picture of the editor after 90 frames).
+- FOUND (not changed here): the online Spot Battles run on Skate 2's script (ONLINE_CHALLENGE "... runs Skate 2's script", the
+  online host's skate2_graph_: manuals_connect_ = true at begin, and the script never sets it), so online Library Exit scores like
+  any spot: its demo notes `score_rules 1 0` while Party Play's Library Exit has `0 0`. The label still says "revert map" (the
+  spot's own rule, from its record). The same swap hid a Session Spot's CumulativeScoring from the online host (its `self` is the
+  Skate 2 template's): the host keeps the flag from the load (`cumulative_`).
+- Checked (hidden, local skate2-server for online): online Session Spot Megapark 2 min VERIFIED 7322 (spot `Session Spot`, the
+  cumulative score in the notes 94 / 314 / 424 / 1,252), rendered with "Score 1,252 / 424", the board, timer, "Round 3" and the
+  3-2-1; its editor (HUD On) "0 / 1,252" + the board at the last tick, (HUD Off) none; Party Play Session Spot VERIFIED 7322; online
+  Library Exit VERIFIED 7322; plain free skate VERIFIED 2521 (`recorded_in free`, 304 trick records in 42 s); the user's repaired
+  10:15 run VERIFIED 3360.
+
+### Render Video "stuck at the end" (2026-12-06 evening, branch render-end from CE main c6727c75)
+
+User: "there still a bug where it get stuck at the end of rendering" (a solo Party Play Naval Assault run, build 693381 = c6727c75;
+its video `naval.mp4` was complete: 1329 frames = the clip at online speed). Reproduced with the user's own exe (a copy in a scratch
+playtest layout, the hidden game: Replay Editor, Load Demo, Render Video by the test hooks): the headless copy renders all of it and
+exits 0; the game then shows "Video saved: ... A Continue" over the Render Video settings, and A does nothing (pictures of three
+presses). The settings were to close as the render starts (`close_render_settings`: B on their page), but that B left them up, so
+`render_over_editor_` stayed true and the editor got no pad: its popup could not be answered; only B (closing the settings) got out.
+Fix: `PauseFrontEnd::pop_overlay` closes the settings overlay from the host when the render starts; the editor is current again for
+its message. Also: leaving the editor with its HUD row On left the replay's last trick on the live trick display ("Nose Manual
+2,201" in free skate): it is closed (CloseTrickDisplay) as the game's own display comes back.
+
+### Load Demo drew another skater as pink shards (2026-12-06 evening, branch render-end)
+
+Seen while reproducing the render's stuck end: Load Demo of the user's Party Play run, in a game with another skater (the default),
+drew the skater as stretched pink shards. Not Party Play: a recorded frame keeps the skater's joint matrices in the RECORDING game's
+joint table (`build_character_pose`, by index), and the editor put them on this game's skater by index. With the demo's own skater
+loaded (`--character` of the demo skater playback builds) the same frame drew right. So any demo of another skater (another
+player's, or one's own after a look whose skeleton differs) drew broken; one's own demos with one's own skater were fine.
+- `DebugViewer::set_character_joint_poses_named`: each recorded pose lands on the loaded skater's joint of the same name (the
+  case aside: one skater's NECK is another's Neck). A joint the recording does not have rides on its nearest ancestor it has; a root
+  helper (LeftUpLegHlp: a root on the default skater, absent on the user's) on the joint its name helps (LeftUpLeg), else on the hips;
+  never the bind pose at the world's origin (that was the band across the road). The map is kept until the names change.
+- The recording's joint table: new demos carry it (`set skater_joints a,b,...`, history_begin: the loaded skater's names, as many as
+  a frame poses). Older ones: the demo's skater as a playback builds it from the header's profile (local/cache/skaters/demo-<id>,
+  built when missing; needs the same data a playback does: the cosmetics packs, Skate 1 data for Skate 1 items), its model's names.
+  `EditorHost::joint_names` holds the table while a Load Demo is in the editor (empty = this skater's own order: own recordings, a
+  played demo's editor, the same table).
+- Checked: the user's Naval Assault demo in a default-skater game: "102 recorded, mapped by name onto this skater's 103"; the end, the
+  middle and the start of the clip draw clean (pictures), where the same exe without the map drew shards.
+
 ## To repeat
 
 ```
@@ -608,3 +747,18 @@ skate3_deck_viewer retail University.skate --physical-skater --hidden --mute-aud
 ```
 
 Run it twice and compare the `HASH tick` lines.
+
+### A render's world detail follows its camera (2026-12-07; user, with a clip: "rendering a clip doesnt do the lods based on the camera
+position in renders instead of player positiopn")
+
+- The render process (`--demo-play ... --render ... --render-take | --render-edit`, what Render Video starts) put the editor's camera on
+  the frame (`set_gameplay_camera`) but left the stream focus on the skater: the world's detailed cells (the Pres cells / proxy world,
+  Skate 1's tiles) and its high-resolution textures were loaded around the skater, so a camera away from him drew the low-detail
+  world (blurry ground, blocky buildings). The Replay Editor itself already streamed around its camera and the recorded skater
+  (`set_replay_stream_focus`, editor_host.hpp); the render now does the same: main.cpp `render_stream_focus` = {the take's / the
+  Advanced Editor's keyed camera, the skater's hips}, handed over where each frame resets that focus (it is reset after the camera
+  is set, so it is kept in a variable until then).
+- Checked: the worktree's University demo rendered through a hand-made take (a tripod 350 m from the skater, looking at him; ticks
+  1000..1300): before, STREAM_TEX followed the skater and the foreground near the camera was the low-detail world; after,
+  `STREAM_TEX ... focus 294.6,-82.6 replay_skater 294.6,-432.7` and the full detail around the camera (side by side in the session).
+  A render with the game's own camera (no take, or an edit without camera keys) is unchanged.

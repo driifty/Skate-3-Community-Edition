@@ -12,6 +12,7 @@
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/create_skater.hpp"
+#include "skate3/assets/face_hair.hpp"
 #include "skate3/assets/foreign_cosmetics.hpp"
 #include "skate3/assets/skate1_world.hpp"
 #include "skate3/assets/skate2_world.hpp"
@@ -271,12 +272,33 @@ void synthetic() {
               "a marquee item's id carries the 0x534D marker; its source bit is 4");
         check(marquee_item_name("eric_koston__eric_koston_shirt") == "Eric Koston Shirt" && marquee_item_name("cuz_can__popcan") == "Cuz Pop Can" &&
                   marquee_item_name("ai_skater_03__shirt") == "Skater 03 Shirt" && marquee_item_name("mike_prop__bag_mike") == "Mike Backpack" &&
-                  marquee_item_name("eric_koston_prop__camera_dslr") == "Eric Koston DSLR Camera" && marquee_item_name("dan_drehobl__cigarette_prop") == "Dan Drehobl Cigarette",
+                  marquee_item_name("eric_koston_prop__camera_dslr") == "Eric Koston DSLR Camera" && marquee_item_name("dan_drehobl__cigarette_prop") == "Dan Drehobl Cigarette" &&
+                  marquee_item_name("deerman_of_darkwoods__balaclarva") == "Deerman Balaclava",
               "a marquee item is named by its character and part: " + marquee_item_name("eric_koston_prop__camera_dslr"));
         CosmeticSources all;
         check(all.count() == 5 && all.has(CosmeticSource::marquee) && CosmeticSources::parse("skate3,marquee").text() == "skate3,marquee" &&
                   CosmeticSources::parse("").bits == cosmetic_sources_all,
               "the Filter popup's sources include the marquee items");
+    }
+    // ---- a hat rigid on the head (user, 2026-12-08: Option 3 of Skate 2's truckers, skinned to Skate 2's face and hair joints)
+    {
+        CasPartGeometry hat;
+        hat.model.vertices.resize(2);
+        SkaterModel::Skin skin;
+        skin.joint_names = {"Neck", "Head", "HeadEnd"};
+        skin.joint_parents = {-1, 0, 1};
+        skin.inverse_bind.assign(3, std::array<float, 16>{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+        skin.joints = {{2, 0, 0, 0}, {1, 1, 1, 1}};
+        skin.weights = {{.7f, .3f, 0.f, 0.f}, {1.f, 0.f, 0.f, 0.f}};
+        hat.model.skin = skin;
+        const auto moved = hat_rigid_on_head(hat);
+        const auto& s = *hat.model.skin;
+        check(moved == 1 && s.joints[0] == std::array<std::uint8_t, 4>{1, 1, 1, 1} && s.weights[0] == std::array<float, 4>{1.f, 0.f, 0.f, 0.f} &&
+                  s.joints[1] == std::array<std::uint8_t, 4>{1, 1, 1, 1} && s.weights[1] == std::array<float, 4>{1.f, 0.f, 0.f, 0.f},
+              "hat_rigid_on_head: a point on HeadEnd and Neck goes onto Head with its whole weight; one already on Head stays (1 moved)");
+        hat.model.skin->joint_names = {"Neck", "Neck1", "HeadEnd"};
+        hat.model.skin->joints[0] = {2, 0, 0, 0};
+        check(hat_rigid_on_head(hat) == 0 && hat.model.skin->joints[0][0] == 2, "a part without a Head joint is left as it is");
     }
     // ---- 3. the merge
     CasDb merged = parse(kSkate3Xml);
@@ -698,6 +720,94 @@ std::set<std::string> upper_joints(const CasPartGeometry& g) {
     return out;
 }
 
+// ==== face hair ==== (face_hair.hpp) every style whose game is set up on a light and a dark clean shaven man, and a brow colour on a man and
+// a woman. SKATE3_FACE_HAIR_SHEET=<out.pam>: the maps as the skin program shows them (display values), one column per style
+void face_hair(const CasSources& sources) {
+    const auto& db = *sources.db;
+    const auto read = [&](std::uint64_t id) {
+        const auto bytes = sources.read(cas_texture_path(id));
+        return bytes ? decode_cas_texture(*bytes, "face") : SkateTexture{};
+    };
+    struct Head { std::uint64_t model = 0, material = 0; };
+    const auto find = [&](bool male, bool dark) {
+        Head out;
+        std::uint64_t best = ~0ull;
+        for (const auto& [id, m] : db.models) {
+            if (m.slot != "Rostral" || foreign_model_source(id) != CosmeticSource::skate3 || m.name != (male ? "head_mesh" : "female_thin_head")) continue;
+            for (const auto& loop : m.material_loops)
+                for (const auto material : loop) {
+                    const auto at = db.materials.find(material);
+                    if (at == db.materials.end() || material >= best) continue;
+                    const auto& a = at->second;
+                    if (male && (a.attribute("FacialHairStyle") != "clean shaven" || a.attribute("EyebrowStyle").empty())) continue;
+                    if (a.attribute("SkinTone") != (dark ? "dark" : "light")) continue;
+                    best = material;
+                    out = {id, material};
+                }
+        }
+        return out;
+    };
+    std::vector<SkateTexture> tiles;
+    FaceHairBuilder builder;
+    const auto build = [&](const Head& head, const FaceHairLook& look) {
+        std::vector<std::pair<std::string, SkateTexture>> maps;
+        for (const auto& [channel, id] : db.materials.at(head.material).textures) maps.emplace_back(channel, read(id));
+        const auto decal = builder.apply(db, head.model, head.material, look, read, maps);
+        const auto d = std::find_if(maps.begin(), maps.end(), [](const auto& m) { return m.first == "diffuse"; });
+        std::size_t covered = 0;
+        if (decal && d != maps.end()) {
+            SkateTexture tile = d->second;
+            for (std::size_t i = 0; i + 3 < std::min(tile.rgba.size(), decal->rgba.size()); i += 4) {
+                const float a = decal->rgba[i + 3] / 255.f;
+                covered += a > .1f;
+                for (std::size_t c = 0; c < 3; ++c) {
+                    const float skin = tile.rgba[i + c] / 255.f, hair = decal->rgba[i + c] / 255.f;
+                    tile.rgba[i + c] = static_cast<std::uint8_t>(255.f * std::sqrt(std::clamp(skin * skin * (1.f - a) + hair * a, 0.f, 1.f)) + .5f);
+                }
+                tile.rgba[i + 3] = 255;
+            }
+            tiles.push_back(std::move(tile));
+        }
+        return covered;
+    };
+    const std::array<float, 3> brown{.25f, .13f, .07f}, red{.8f, .05f, .05f};
+    const auto set_up = [&](CosmeticSource source) {
+        return std::any_of(db.models.begin(), db.models.end(), [&](const auto& m) { return m.second.slot == "Rostral" && foreign_model_source(m.first) == source; });
+    };
+    for (const bool dark : {false, true}) {
+        const auto head = find(true, dark);
+        check(head.material != 0, std::string("a clean shaven ") + (dark ? "dark" : "light") + " man's head");
+        if (!head.material) continue;
+        std::printf("INFO   face hair on %s\n", db.materials.at(head.material).shader.c_str());
+        for (const auto& s : face_hair_styles()) {
+            if ((s.art == FaceHairArt::skate2 && !set_up(CosmeticSource::skate2)) || (s.art == FaceHairArt::skate1 && !set_up(CosmeticSource::skate1))) continue;
+            FaceHairLook look;
+            look.style = s.id;
+            look.style_colour = brown;
+            const auto covered = build(head, look);
+            check(covered > 150 && covered < 120000, std::string("face hair ") + s.id + (dark ? " (dark)" : " (light)") + " covers " + std::to_string(covered) + " texels");
+        }
+    }
+    for (const bool male : {true, false})
+        for (const bool dark : {false, true}) {
+            const auto head = find(male, dark);
+            check(head.material != 0, std::string(dark ? "a dark " : "a light ") + (male ? "man" : "woman"));
+            if (!head.material) continue;
+            FaceHairLook look;
+            look.brow = red;
+            const auto covered = build(head, look);
+            check(covered > 150 && covered < 20000, std::string("a brow colour on a ") + (dark ? "dark " : "light ") + (male ? "man" : "woman") + " covers " + std::to_string(covered) + " texels");
+        }
+    char* e = nullptr;
+    std::size_t n = 0;
+    if (_dupenv_s(&e, &n, "SKATE3_FACE_HAIR_SHEET") == 0 && e && !tiles.empty()) {
+        std::ofstream out(e, std::ios::binary);
+        out << "P7\nWIDTH " << tiles[0].width << "\nHEIGHT " << tiles[0].height * tiles.size() << "\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n";
+        for (const auto& t : tiles) out.write(reinterpret_cast<const char*>(t.rgba.data()), static_cast<std::streamsize>(t.rgba.size()));
+    }
+    std::free(e);
+}
+
 void with_data(const fs::path& game, const fs::path& skate2, const fs::path& skate1) {
     std::error_code ec;
     const auto cac_big = game / "content" / "createacharacter.big";
@@ -1044,6 +1154,43 @@ void with_data(const fs::path& game, const fs::path& skate2, const fs::path& ska
                     } else line += ", no head of its own";
                     std::printf("INFO MARQUEE HATS %s: %s\n", m.name.c_str(), line.c_str());
                 }
+                // ==== marquee items ==== (2026-12-07) a mask among the props (the Deerman's balaclava): its bind-pose box beside its own head's
+                // and Skate 3's male head's (x / y / z min .. max, cm)
+                const auto box = [](const CasPartGeometry& g) {
+                    std::array<float, 3> lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+                    for (const auto& v : g.model.vertices) for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], v.position[k]); hi[k] = std::max(hi[k], v.position[k]); }
+                    char text[160];
+                    std::snprintf(text, sizeof text, "x %.1f..%.1f y %.1f..%.1f z %.1f..%.1f", lo[0] * 100, hi[0] * 100, lo[1] * 100, hi[1] * 100, lo[2] * 100, hi[2] * 100);
+                    return std::string(text);
+                };
+                bool balaclava_prop = false;
+                for (const auto id : mq->models) {
+                    const auto& m = sources->db->models.at(id);
+                    if (m.name == "deerman_of_darkwoods__balaclarva") balaclava_prop = m.slot == "Equipment" && !m.attribute("MarqueeHead").empty();
+                    if (m.slot != "Equipment" || m.attribute("MarqueeHead").empty()) continue;
+                    const auto bytes = sources->read(cas_model_path(m));
+                    const auto own = sources->read(m.attribute("MarqueeHead"));
+                    if (!bytes || !own) continue;
+                    std::printf("INFO MARQUEE MASK %s: %s; its head %s; Skate 3's head %s\n", m.name.c_str(), box(read_cas_part_geometry(*bytes, "Equipment", false)).c_str(),
+                                box(read_cas_part_geometry(*own, "Rostral", false)).c_str(), box(*head).c_str());
+                }
+                // (user, 2026-12-07: "deer man of the dark woods hair crashes/softlocks the game ... its actually a mask so move it to props")
+                check(balaclava_prop, "marquee: the Deerman's balaclava is a prop (Equipment) fitted on the head (MarqueeHead), not a haircut");
+                // every marquee part left in the Hair slot has the secondary UVs Skate 3's hair programs read (the balaclava had none: the
+                // skater failed to build)
+                std::size_t hair_parts = 0, hair_without_uv2 = 0;
+                for (const auto id : mq->models) {
+                    const auto& m = sources->db->models.at(id);
+                    if (m.slot != "Hair") continue;
+                    if (const auto bytes = sources->read(cas_model_path(m))) {
+                        ++hair_parts;
+                        try { (void)read_cas_part_geometry(*bytes, "Hair"); } catch (const std::exception& e) {
+                            ++hair_without_uv2;
+                            std::printf("FAIL? marquee hair %s: %s\n", m.name.c_str(), e.what());
+                        }
+                    }
+                }
+                check(hair_parts > 0 && hair_without_uv2 == 0, "marquee: every marquee haircut (" + std::to_string(hair_parts) + ") reads as Skate 3 hair (TEXCOORD_1)");
             }
         }
         { // INFO MARQUEE BOARD: a few boards' materials (shader, texture channels) beside a Skate 3 deck's
@@ -1879,6 +2026,7 @@ void with_data(const fs::path& game, const fs::path& skate2, const fs::path& ska
             }
         }
     }
+    face_hair(*sources);
     if (sources->foreign.empty()) std::printf("SKIP: neither Skate 2 nor Skate 1 is set up (SKATE2_DATA / SKATE1_DATA)\n");
 }
 
@@ -2069,8 +2217,116 @@ void marquee_survey(const fs::path& game) {
     std::printf("MARQUEE_SURVEY written to %s\n", out_path.c_str());
 }
 
+// HOST diagnostic (SKATE3_HAT_STYLES=1): every Skate 3 hat with two or more wear styles, its Style row's options in order with the hair
+// cut each one asks for (RequiresHairModelType), its hairline shadow, HatType and HatOrientation; then every hair cut the hats ask for,
+// and the hair styles that have it (a style without it falls back to the first hair part)
+void hat_styles(const fs::path& game, const fs::path& skate2, const fs::path& skate1) {
+    ForeignCasPaths paths;
+    paths.skate2_data = skate2;
+    paths.skate1_data = skate1;
+    const auto sources = open_cas_sources(game / "content" / "createacharacter.big", {}, &paths);
+    cac::PartDb db; // as CasSession::ensure_loaded builds Edit Skater's table: the .recipe's rows (the Style row's order), then the other games'
+    std::vector<int> mounted;
+    for (const auto& r : sources->recipes) mounted.push_back(r.version);
+    if (!sources->part_recipe || !db.load_recipe(*sources->part_recipe, mounted, sources->version())) { std::printf("HAT_STYLES no part recipe\n"); return; }
+    for (const auto& f : sources->foreign) std::printf("HAT_STYLES %zu %s parts\n", db.add_foreign_parts(*sources->db, f.models, f.source), f.game.c_str());
+    std::set<std::uint16_t> seen;
+    std::map<std::string, std::set<std::string>> asked; // hair model type -> the hats asking
+    for (const int i : db.by_slot[cac::hat]) {
+        const auto& p = db.parts[static_cast<std::size_t>(i)];
+        const auto group = db.wear_style_group(p);
+        if (group == cac::missing16 || !seen.insert(group).second) continue;
+        const auto members = db.wear_style_parts(p);
+        if (members.size() < 2) continue;
+        const auto game_name = [](CosmeticSource s) {
+            return s == CosmeticSource::skate2 ? "skate2" : s == CosmeticSource::skate1 ? "skate1" : s == CosmeticSource::marquee ? "marquee" : s == CosmeticSource::custom ? "custom" : "skate3";
+        };
+        std::printf("HAT_STYLES %s %s %s (%zu styles)\n", game_name(p.source), db.text(p, cac::gender).c_str(), db.text(p, cac::style_subcategory).c_str(), members.size());
+        int n = 0;
+        for (const int m : members) {
+            const auto& q = db.parts[static_cast<std::size_t>(m)];
+            std::printf("HAT_STYLES   #%d WearStyle %s: %s / %s | hair %s | hairline %s | type %s | orientation %s%s | picture %s\n", ++n,
+                        db.text(q, cac::wear_style).c_str(), db.text(q, cac::model_name).c_str(), db.text(q, cac::material_variant_name).c_str(), db.text(q, cac::requires_hair_model_type).c_str(),
+                        db.text(q, cac::requires_hairline_shadow_style).c_str(), db.text(q, cac::hat_type).c_str(), db.text(q, cac::hat_orientation).c_str(),
+                        q.flag(cac::is_default_wear_style) ? " (default)" : "", q.thumbnail.c_str());
+            asked[db.text(q, cac::requires_hair_model_type)].insert(db.text(q, cac::model_name));
+        }
+    }
+    // the meshes of SKATE3_HAT_MESHES (comma list of model names, any game): vertex count, bounds, the skin's joints and the vertices
+    // far from the rest (the Skate 2 trucker at 45 right drew stretched upward in Edit Skater, 2026-12-08)
+    char* list = nullptr;
+    std::size_t list_len = 0;
+    std::string names;
+    if (_dupenv_s(&list, &list_len, "SKATE3_HAT_MESHES") == 0 && list) names = list;
+    std::free(list);
+    std::stringstream wanted(names);
+    for (std::string name; std::getline(wanted, name, ',');)
+        for (const auto& [id, m] : sources->db->models) {
+            if (m.name != name) continue;
+            const auto bytes = sources->read(cas_model_path(m));
+            if (!bytes) { std::printf("HAT_MESH %s %016llx: unreadable\n", name.c_str(), static_cast<unsigned long long>(id)); continue; }
+            try {
+                const auto skin = read_rx2_model_skin(*bytes);
+                const auto g = read_cas_part_geometry(*bytes, m.slot);
+                std::array<float, 3> lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f}, mean{};
+                for (const auto& v : g.model.vertices)
+                    for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], v.position[k]); hi[k] = std::max(hi[k], v.position[k]); mean[k] += v.position[k]; }
+                const float n = std::max<float>(1.f, static_cast<float>(g.model.vertices.size()));
+                for (auto& c : mean) c /= n;
+                std::printf("HAT_MESH %s %016llx (%s): %zu vertices, %zu indices; bounds %.3f %.3f %.3f .. %.3f %.3f %.3f (file box %.3f %.3f %.3f .. %.3f %.3f %.3f)\n",
+                            name.c_str(), static_cast<unsigned long long>(id), foreign_model_source(id) == CosmeticSource::skate2 ? "skate2" : "other", g.model.vertices.size(),
+                            g.model.indices.size(), lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], skin.minimum[0], skin.minimum[1], skin.minimum[2], skin.maximum[0],
+                            skin.maximum[1], skin.maximum[2]);
+                if (g.model.skin) {
+                    std::string joints;
+                    for (const auto& j : g.model.skin->joint_names) joints += " " + j;
+                    std::printf("HAT_MESH   joints:%s (file %zu bones, total %u)\n", joints.c_str(), skin.bones.size(), skin.total_bone_count);
+                    std::map<std::string, int> top; // the heaviest joint of each vertex
+                    for (std::size_t i = 0; i < g.model.skin->joints.size(); ++i) {
+                        const auto& w = g.model.skin->weights[i];
+                        const auto k = static_cast<std::size_t>(std::max_element(w.begin(), w.end()) - w.begin());
+                        const auto j = g.model.skin->joints[i][k];
+                        ++top[j < g.model.skin->joint_names.size() ? g.model.skin->joint_names[j] : "#" + std::to_string(j)];
+                    }
+                    std::string t;
+                    for (const auto& [j, c] : top) t += " " + j + "=" + std::to_string(c);
+                    std::printf("HAT_MESH   heaviest joint per vertex:%s\n", t.c_str());
+                }
+                int far = 0;
+                for (std::size_t i = 0; i < g.model.vertices.size(); ++i) {
+                    const auto& v = g.model.vertices[i];
+                    const float d = std::hypot(v.position[0] - mean[0], v.position[1] - mean[1], v.position[2] - mean[2]);
+                    if (d > .3f && far++ < 6) std::printf("HAT_MESH   far vertex %zu at %.3f %.3f %.3f (%.2f m from the middle)\n", i, v.position[0], v.position[1], v.position[2], d);
+                }
+                std::printf("HAT_MESH   %d vertices over 0.3 m from the middle\n", far);
+            } catch (const std::exception& e) {
+                std::printf("HAT_MESH %s: %s\n", name.c_str(), e.what());
+            }
+        }
+    for (const auto& [model, hats] : asked) {
+        std::map<std::string, int> styles; // gender/style -> hair parts with this model type
+        std::set<std::string> all_styles;
+        for (const int i : db.by_slot[cac::hair]) {
+            const auto& h = db.parts[static_cast<std::size_t>(i)];
+            all_styles.insert(db.text(h, cac::gender) + "/" + db.text(h, cac::hair_style));
+            if (db.text(h, cac::hair_model_type) == model) ++styles[db.text(h, cac::gender) + "/" + db.text(h, cac::hair_style)];
+        }
+        std::string missing;
+        for (const auto& s : all_styles) if (!styles.contains(s)) missing += " " + s;
+        std::printf("HAT_STYLES hair cut \"%s\" asked by %zu hat models; %zu of %zu hair styles have it; without:%s\n", model.c_str(), hats.size(), styles.size(),
+                    all_styles.size(), missing.empty() ? " (none)" : missing.c_str());
+    }
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    if (argc > 1) {
+        char* e = nullptr;
+        std::size_t n = 0;
+        const bool styles = _dupenv_s(&e, &n, "SKATE3_HAT_STYLES") == 0 && e && *e;
+        std::free(e);
+        if (styles) { hat_styles(argv[1], argc > 2 ? fs::path(argv[2]) : fs::path(), argc > 3 ? fs::path(argv[3]) : fs::path()); return 0; }
+    }
     if (argc > 1) {
         char* e = nullptr;
         std::size_t n = 0;
@@ -2084,6 +2340,17 @@ int main(int argc, char** argv) {
         const bool dump = _dupenv_s(&e, &n, "SKATE3_DUMP_MATERIAL") == 0 && e && *e;
         std::free(e);
         if (dump && argc > 1) { dump_material(argv[1]); return 0; }
+    }
+    if (argc > 1) { // ==== face hair ==== the picture alone
+        char* e = nullptr;
+        std::size_t n = 0;
+        const bool sheet = _dupenv_s(&e, &n, "SKATE3_FACE_HAIR_SHEET") == 0 && e && *e;
+        std::free(e);
+        if (sheet) {
+            ForeignCasPaths paths;
+            face_hair(*open_cas_sources(fs::path(argv[1]) / "content" / "createacharacter.big", {}, &paths));
+            return failures ? 1 : 0;
+        }
     }
     synthetic();
     const fs::path game = argc > 1 ? fs::path(argv[1]) : fs::path();

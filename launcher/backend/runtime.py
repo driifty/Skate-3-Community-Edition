@@ -13,6 +13,7 @@ from .replay_fx import REPLAY_FX_TYPE, sync_replay_fx
 from .tas import TAS_TYPE, sync_tas
 from .weather import WEATHER_TYPE, sync_weather
 from .christmas import CHRISTMAS_TYPE, sync_christmas
+from .plugins import PLUGIN_TYPE, sync_plugins
 from .errors import LauncherError
 from .mod_manager import ModManager
 from .patch_format import validate_patch_file
@@ -54,6 +55,12 @@ class RuntimePreparation:
     christmas_mods: tuple[str, ...] = ()
     christmas_copied: tuple[str, ...] = ()
     christmas_blocked: tuple[str, ...] = ()
+    # ==== plugins ==== (backend/plugins.py) the enabled plugin mods now in the game's plugins folder, those copied this launch, enabled
+    # ones whose folder there is the player's own, and enabled ones left out because their code failed the signature check.
+    plugin_mods: tuple[str, ...] = ()
+    plugins_copied: tuple[str, ...] = ()
+    plugins_blocked: tuple[str, ...] = ()
+    plugins_refused: tuple[str, ...] = ()
 
 
 def _sha256(path: Path) -> str:
@@ -104,11 +111,16 @@ class RuntimeManager:
             # its decorations: the enabled christmas mods (the trees' and bulbs' models, where they stand) copied into the christmas folder
             christmas_packs = [(m, installed[m].version) for m in profile.enabled_mods if m in installed and installed[m].type == CHRISTMAS_TYPE]
             christmas = sync_christmas(executable.resolve().parent, self.paths.mods, christmas_packs)
+            # its plugin mods: the enabled plugin packs (signed code) copied into the plugins folder beside the exe
+            plugin_packs = [(m, installed[m].version) for m in profile.enabled_mods if m in installed and installed[m].type == PLUGIN_TYPE]
+            plugins, refused = sync_plugins(executable.resolve().parent, self.paths.mods, plugin_packs)
             return RuntimePreparation(profile.id, (), 0, False, skipped, synced.staged, synced.copied, synced.blocked,
                                       replay_fx_mods=fx.staged, replay_fx_copied=fx.copied, replay_fx_blocked=fx.blocked,
                                       tas_mods=tas.staged, tas_copied=tas.copied, tas_blocked=tas.blocked,
                                       weather_mods=weather.staged, weather_copied=weather.copied, weather_blocked=weather.blocked,
-                                      christmas_mods=christmas.staged, christmas_copied=christmas.copied, christmas_blocked=christmas.blocked)
+                                      christmas_mods=christmas.staged, christmas_copied=christmas.copied, christmas_blocked=christmas.blocked,
+                                      plugin_mods=plugins.staged, plugins_copied=plugins.copied, plugins_blocked=plugins.blocked,
+                                      plugins_refused=refused)
         game_dir = executable.resolve().parent
         proxy_source = self.runtime_assets / "XInput1_4.dll"
         runtime_source = self.runtime_assets / "SCEPatchRuntime.dll"

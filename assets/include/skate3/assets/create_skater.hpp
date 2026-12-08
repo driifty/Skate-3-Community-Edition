@@ -5,6 +5,7 @@
 // research/CREATE_A_SKATER.md. Data, read at run time: the part database (createacharacter.big + DLC, cas_sources.hpp) and the
 // Attrib collections (db.big, AttribDb below); the thumbnails private/menu/cas/thumbs/ (tools/cas/cas_export.py).
 #include "skate3/assets/cosmetic_source.hpp"
+#include "skate3/assets/griptape.hpp"
 #include "skate3/assets/menu_search.hpp"
 #include "skate3/assets/retail_screen.hpp"
 #include "skate3/assets/save_cac.hpp"
@@ -51,7 +52,13 @@ constexpr int shoes_colour_slot = 13;                                  // HOST: 
 // the other shop items' colours: no zone, no presets, kept in the readable record only (the profile save has 13 slots)
 constexpr int glasses_colour_slot = 14, wrist_colour_slot = 15, truck_colour_slot = 16, wheel_colour_slot = 17,
               necklace_colour_slot = 18, ring_colour_slot = 19, piercing_colour_slot = 20,
-              belt_colour_slot = 21, /* ==== foreign cosmetics ==== Skate 1's belts */ colour_slot_count = 22;
+              belt_colour_slot = 21, /* ==== foreign cosmetics ==== Skate 1's belts */
+              // ==== face hair ==== (HOST, face_hair.hpp) the brows' own colour (empty: painted as the hair's, TU3), and the id of a facial
+              // hair style beyond the game's eight (no colour: kept here so it is saved, undone and swapped as the colours are)
+              brow_colour_slot = 22, face_hair_slot = 23,
+              // ==== griptape ==== (HOST, griptape.hpp) the grip's own colour ("#RRGGBB", empty: the deck's grip as it is) and its picture
+              // (no colour: grip_graphic_text, kept here so it is saved, undone and swapped as the colours are)
+              grip_colour_slot = 24, grip_graphic_slot = 25, colour_slot_count = 26;
 // The u8 fields after ComponentType (CACPart +36..+68, CACPart::SetUp 0x82DDE1B8); 1 set, 0 clear, 0xFF missing.
 enum Flag : int { is_colourizable, is_default, is_default_wear_style, is_layered_type, is_logoable, is_necklace_removed, is_skinned,
                   is_tattoo_viewing_choice, is_used_in_game, flag_count };
@@ -79,8 +86,14 @@ struct Part {
     // ==== foreign cosmetics ==== (HOST) where the part comes from: Skate 3's data, the player's Skate 2 / Skate 1, a custom pack. The
     // Y filter shows and hides the lists by it (CasSession::shown).
     CosmeticSource source = CosmeticSource::skate3;
+    // ==== marquee items ==== (HOST, 2026-12-07) a mask among the props (the Deerman's balaclava: an Equipment model with a MarqueeHead,
+    // foreign_cosmetics.cpp): it covers the whole head, so the built skater wears no hair with it (corrected_record)
+    bool head_mask = false;
     bool flag(Flag f) const { return flags[f] != 0 && flags[f] != missing8; }
 };
+// ==== cigarette smoke ==== (HOST) the Props cigarette (Dan Drehobl's marquee prop dan_drehobl__cigarette_prop, model 534d024e704b62be in
+// marquee.big's cas_db): its Edit Clothing has the Smoke row (Record::smoke)
+bool is_smoking_prop(const Part&);
 
 // Sk8::CAC::CACPartDB over the authored part database.
 class PartDb {
@@ -218,6 +231,15 @@ struct Record {
     };
     std::vector<Tattoo> tattoos;
     bool topless = false;
+    // ==== cigarette smoke ==== (HOST, user 2026-12-06: "make it so the smoke being on a option in edit skater") Edit Clothing's Smoke
+    // row of the Props cigarette (is_smoking_prop): the drawn skater's cigarette smokes. The readable record keeps it ("smoke" line),
+    // and so does the host text a skater setup carries (host_overlay_text); the profile save has no field for it.
+    bool smoke = true;
+    // ==== full characters ==== (HOST, full_character.hpp) Body Mods > Characters: the picked character's id as 16 hex digits (a pack's
+    // "character": true entry, 0xCE61...), empty for none. The skater is then that character's glb, the board its own; what else the
+    // record wears stays as picked under it (None brings it back). The readable record keeps it ("character" line), and so does the host
+    // text a skater setup carries; the profile save has no field for it.
+    std::string character;
     const Stamp* stamp(int key) const { for (const auto& s : stamps) if (s.key == key) return &s; return nullptr; }
     void set_stamp(int key, std::string path, std::string material); // SetStampInformation (replace, or append below 5)
     void remove_stamp(int key) { std::erase_if(stamps, [key](const Stamp& s) { return s.key == key; }); } // RemoveStamp
@@ -260,6 +282,7 @@ struct CasSession {
     std::uint64_t camera_key = 0xAD454A0ECD0E2EDFull; // SetCACCameraPresentationState (cac_camera key), "standing"
     std::uint64_t body_key = 0xAD454A0ECD0E2EDFull;   // CASSimManager+16 (cac_body state)
     float rotation = 0.f;                   // skater turn (LT / RT, sub_82536818)
+    float camera_pan = 0.f;                 // ==== griptape ==== (HOST) the camera moved this far to its right (metres), onto the turned skater's board
     int gesture_request = -1;               // PlayGestureAnimation (gesture table index)
     std::uint64_t revision = 0;             // bumped whenever the built skater would differ
     // ==== foreign cosmetics ==== (HOST, user 2026-11-30: "a filter popup ... lets you toggle off types so you can just show skate 3/2/1
@@ -366,8 +389,8 @@ struct CasSession {
     struct FeState {
         struct Menu { int current = 0, window = 0; std::vector<int> options; };
         std::vector<int> stack;                  // +5840 the menu stack
-        static constexpr std::size_t menu_count = 38;
-        std::array<Menu, menu_count> menus{};    // gCACMenu records plus the host's Custom Logos menu
+        static constexpr std::size_t menu_count = 41;
+        std::array<Menu, menu_count> menus{};    // gCACMenu records plus the host's Custom Logos menu (and the host's others after it)
         int banner = 0;                          // +6012: 0 Merchandise, 1 Body Mods, 2 Edit Skater
         int part_filter = 0, extra_filter = 0;   // +6028 option filter, +6036 the Filters menu choice
         std::uint16_t brand = 0xFFFF;            // the brand filter's sponsor name (+5260+16, a part string id)
@@ -375,6 +398,7 @@ struct CasSession {
         std::vector<int> parts;                  // +6040 (-2 = the remove entry, +6788)
         std::vector<int> stamps;                 // +6112 the stamp list (Misc parts; -2 = the remove entry +6792)
         std::vector<std::string> local_graphics;  // the Custom Logos list's local PNG references
+        std::vector<std::uint64_t> characters;   // ==== full characters ==== (HOST) Body Mods > Characters: 0 (None) then each character
         bool unlimited_logo_scaling = false;
         int tattoo_category = 0;                 // the Tattoo Categories row (cac_tattoo_category_order index)
         int tattoo_lower = 0;                    // +6064: 0 upper, 1 lower tattoo flow
@@ -474,7 +498,8 @@ public:
     void delete_highlighted_logo();
     // ==== item codes ==== (HOST, user 2026-12-02: "if you have dev mode enabled you can press ctrl c with the keybind showing in the
     // top left and it copys the code you need to make that custom texture in the cosmetic builder", "the item you have hovered over
-    // not specifically the selected one") the item the list's highlight is on (-1: not an item list, or the remove entry), and its
+    // not specifically the selected one") the item the list's highlight is on (on a top / pants list's remove entry: the bare torso / the white shorts taking it off puts
+    // on; -1: not an item list, or another list's remove entry), and its
     // code: "0x<model>:0x<variant>" (a pack item: its model and the retail variant it was made from), what the Cosmetic Builder's
     // Model box and a pack's "model" take (custom_cosmetics.hpp)
     int highlighted_part() const;
@@ -555,6 +580,14 @@ private:
     const std::string* local_graphic_at(int index) const;
     const std::string* local_tattoo(int entry) const; // ==== tattoos ==== (HOST) a Custom Tattoos entry's picture (else null)
     bool tattoo_worn(int entry) const;                // ==== tattoos ==== (HOST) the entry is worn at the location picked (X Adjust)
+    // ==== griptape ==== (HOST) Skateboards > Griptape: its graphic goes through the clothes' graphic lists and an adjust screen of its own
+    bool for_griptape() const; // the graphic lists were opened from the Griptape menu
+    void place_grip_graphic(const GripGraphic& g);
+    void adjust_grip_graphic(float turn, float size, float along, float across);
+    void leave_griptape();
+    std::optional<GripGraphic> grip_edit_; // while the sticks move it (put in the record every kGripAdjustTicks)
+    int grip_ticks_ = 0;
+    float grip_rotation_ = 0.f; // the skater's turn before the griptape menu turned them round
     void select_tattoo(int index);                    // ==== tattoos ==== (HOST) A in a tattoo list: on / off, several at once
     void local_graphics_changed();
     void toggle_logo_scaling();

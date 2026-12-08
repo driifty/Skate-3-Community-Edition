@@ -18,6 +18,10 @@ public:
     ~HudTimerScreen() override;
     // Seconds left (or elapsed); nullopt hides the timer.
     void set_time(std::optional<float> seconds);
+    // ==== demo files v2 ==== what it shows (the HUD a demo keeps, demo_hud.hpp)
+    const std::optional<float>& time() const { return time_; }
+    const std::optional<std::string>& text() const { return text_; }
+    bool red() const { return red_; }
     // HOST (Community Edition, the demo recording marker): the movie shows `text` instead of a timer reading, red (the
     // movie's under-10-seconds colour, ScreenManager.mColour_Red) or white; nullopt hides it. The text is refreshed when it
     // changes (state 3); no flash states.

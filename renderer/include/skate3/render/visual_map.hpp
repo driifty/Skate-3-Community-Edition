@@ -116,6 +116,9 @@ inline constexpr std::uint32_t water_ocean = 1u << 29;
 inline constexpr std::uint32_t actor_slot_shift = 16;
 } // namespace visual_material_flags
 
+// One draw of an opaque index range: [first, first + count) of the uploaded index buffer, all with the same culls_back flag.
+struct CullRun { std::uint32_t first{}, count{}; bool cull_back{}; };
+
 struct VisualMapData {
     std::vector<assets::SkateVertex> vertices;
     std::vector<std::uint32_t> opaque_indices;     // alpha modes 0 and 1, original order
@@ -135,6 +138,7 @@ struct VisualMapData {
     std::uint32_t board_opaque_first{}, board_opaque_count{};
     std::uint32_t board_blend_first{}, board_blend_count{};
     std::uint32_t model_vertex_first{}, model_vertex_count{};
+    std::uint32_t model_material_first{}, model_texture_first{}; // the model's first material / texture id (one-based; 0: no model)
     // Map vertices at or after this index belong to skate.Park objects merged after the district (assets::SkateMap::
     // unmerged_geometry; HOST bookkeeping). In TU3 they are TerrianPresEntity / DMO entities (type 0x42) of the shadow view
     // (research/SHADOWS.md 9). UINT32_MAX: none.
@@ -163,9 +167,45 @@ struct VisualMapData {
     // ==== proxy world ==== the map's Pres cell residency (visibility.hpp, research/RENDER_CULL_LOD.md 1.6): per material its set of
     // full-detail cells (or the proxy cell it belongs to). Empty (not active): every material is always drawn.
     MapResidency residency;
+    // ==== live looks ==== (HOST) room the upload keeps after its buffers for VulkanRenderer::update_visual_model: indices after the
+    // uploaded lists, vertices after the model's, materials after the model's. 0: none (an update is then refused).
+    std::uint32_t reserve_model_indices{}, reserve_model_vertices{}, reserve_model_materials{};
+    // One serial per model texture, in order (0 or missing: unknown): the caller's name for a texture's pixels.
+    // update_visual_model keeps the image of a texture whose serial the new model names again.
+    std::vector<std::uint64_t> model_texture_serials;
 };
 
 VisualMapData build_visual_map(const assets::SkateMap&, const assets::SkaterModel* = nullptr);
+
+// ==== live looks ==== (HOST; user 2026-12-06: "when joining a game or someone else join while your playing the game essentially
+// freezes for a sec") The skater model's part of an uploaded visual map alone (the board, the character, the extra actors: what
+// build_visual_map appends after the map), for VulkanRenderer::update_visual_model. A swapped skater used to rebuild and re-upload the
+// whole map (University, measured: 540 ms on the game thread; research/ONLINE.md "The join freeze"); every draw of the model takes
+// its index range by first / count, so the new model's lists go into the room kept after the uploaded index lists and nothing of the
+// map is touched.
+struct VisualModelBase {
+    std::uint32_t vertices{};  // the map's vertex count (the model's first vertex)
+    std::uint32_t materials{}; // the map's material count
+    std::uint32_t textures{};  // the map's texture count
+    std::uint32_t indices{};   // where the model's lists go in the uploaded index buffer (after the opaque, blended and hair lists)
+};
+struct VisualModelUpdate {
+    std::vector<assets::SkateVertex> vertices; // the model's vertices (GPU material ids); vertex id = vertex_first + its index here
+    std::vector<VisualMaterial> materials;     // the model's materials: GPU ids material_first ...
+    // The model's lists as uploaded: opaque (actors, hats, board), blended (depth-writing, actors, hats, board), hair; GPU vertex ids.
+    std::vector<std::uint32_t> indices;
+    std::uint32_t vertex_first{}, material_first{}, texture_first{}, index_first{}; // texture_first: the model's first texture id (one-based)
+    // As VisualMapData's fields of the same names: positions in the uploaded index buffer.
+    std::uint32_t actor_opaque_first{}, actor_opaque_count{}, actor_opaque_caster_count{};
+    std::uint32_t actor_blend_first{}, actor_blend_count{}, actor_blend_depth_count{}, actor_blend_caster_count{};
+    std::uint32_t actor_hair_first{}, actor_hair_count{};
+    std::uint32_t board_opaque_first{}, board_opaque_count{};
+    std::uint32_t board_blend_first{}, board_blend_count{};
+    std::vector<CullRun> actor_opaque_runs, board_opaque_runs; // cull_runs of the two opaque ranges
+    std::vector<std::uint32_t> skater_triangle_position;       // as VisualMapData's; attach_actor_instances reads it, then frees it
+    std::vector<std::vector<IndexRun>> actor_instances;
+};
+VisualModelUpdate build_visual_model(const VisualModelBase&, const assets::SkaterModel&);
 
 // One TU3 Optimesh island of a district (research/RENDER_CULL_LOD.md): a contiguous run of the converted map's source triangles with
 // the retail island box (tRModelData +0x38) and area float4 (+0x3C), from the sidecar tools/maps/prepare_world_islands.py writes.
@@ -203,6 +243,8 @@ std::uint32_t attach_island_clusters(VisualMapData&, std::span<const RetailIslan
 // triangle whose first corner is among them. Frees skater_triangle_position.
 void attach_actor_instances(VisualMapData&, const assets::SkaterModel&, std::span<const std::uint32_t> vertex_first,
                             std::span<const std::uint32_t> vertex_count);
+void attach_actor_instances(VisualModelUpdate&, const assets::SkaterModel&, std::span<const std::uint32_t> vertex_first,
+                            std::span<const std::uint32_t> vertex_count); // ==== live looks ====
 // HOST blocks for the whole map (what the renderer uses without island data): opaque / blended map ranges.
 void make_host_clusters(const VisualMapData&, std::vector<DrawCluster>& opaque, std::vector<DrawCluster>& blend);
 // ==== optimize ==== HOST: for a map without TU3 islands (data.opaque_clusters empty: Skate 1 / Skate 2 worlds, custom maps without
@@ -218,10 +260,9 @@ void tag_cluster_residency(const VisualMapData&, std::span<DrawCluster> opaque, 
 // its effect's default technique, pass 0 uses the cull-CW rasterizer state. False for the two-sided effects (tree, treeanimate,
 // vertexanimate, trafficlight, park / dynamic-object alpha test, glare, godray) and for names with no recovered effect (model_default).
 bool retail_material_culls_back(std::string_view attribulator_material);
-// One draw of an opaque index range: [first, first + count) of the uploaded index buffer, all with the same culls_back flag.
-struct CullRun { std::uint32_t first{}, count{}; bool cull_back{}; };
 // Splits opaque_indices[first, first + count) into runs where the triangles' culls_back flag changes; draw order is unchanged.
-std::vector<CullRun> cull_runs(const VisualMapData&, std::uint32_t first, std::uint32_t count);
+// vertex_base: the vertex id of data.vertices[0] (0 for a whole map; build_visual_model's part holds the model's vertices only).
+std::vector<CullRun> cull_runs(const VisualMapData&, std::uint32_t first, std::uint32_t count, std::uint32_t vertex_base = 0);
 // Presentation-only rigid skinning. Transforms map board-root bind space into
 // world space. Normals follow rotations; original UVs/topology/materials survive.
 std::vector<assets::SkateVertex> skin_rigid_vertices(const assets::SkaterModel&, std::span<const Mat4>);
@@ -244,10 +285,12 @@ void skin_character_vertices_range(const assets::SkaterModel&, std::span<const M
 // Board-only pose adapter based on TU3 worker 82DB993C..A55C. Uses the native
 // common -X axle reference with opposite front/rear wheel subtraction order.
 // Host float policy; full animated carrier/wobble controller remains separate.
+// at_rest (HOST, 2026-12-07): the trucks as built (no lean from the wheel bodies, no compression): a board held in a hand
+// (the skater sets: Edit Skater, Swap Skater, the Free Play / Call Skater pickers), whose wheel bodies are a physics snapshot.
 std::array<Mat4, 7> board_skin_poses(const assets::SkaterModel::BoardRig&,
     const std::array<Mat4, 7>& bodies, const std::array<Mat4, 2>& truck_frames,
     float truck_rest_height, std::array<float, 2> steering,
-    float wobble_tilt = 0.f, float wobble_squish = 0.f);
+    float wobble_tilt = 0.f, float wobble_squish = 0.f, bool at_rest = false);
 
 // Map (not actor) blended triangles with their centres, for per-frame sorting.
 // additive: a glow card (host_family_glare / host_family_godray), drawn ONE / ONE as Skate 2 does (vk_renderer.cpp: after the rest).
