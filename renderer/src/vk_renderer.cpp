@@ -8,6 +8,7 @@
 #include "skate3/render/weather.hpp" // ==== weather ====
 #include "skate3/assets/xenos_texture.hpp"
 #include <windows.h>
+#include <psapi.h>
 #include <vulkan/vulkan.h>
 #include <algorithm>
 #include <array>
@@ -1391,8 +1392,13 @@ struct VulkanRenderer::Impl {
     // (compile_map_pipelines' default); the pipelines in use (map_opaque_pipeline ...) are map_base's or a variant's. A variant compiles
     // on a background thread the first time its mask is needed (the base set draws meanwhile; the pipeline cache keeps it for the next
     // start) and is kept while the map pipeline layout lives. SKATE3_MAP_VARIANTS=0: the base set only.
+    // ==== memory ==== (research/PERFORMANCE.md "Memory") a frame whose own mask has no set draws with the kept set that leaves out
+    // the most blocks, all of them off this frame too (a subset of its mask: everything that set leaves out could not have run), and
+    // its own mask compiles only once it has held map_variant_settle_covered frames. The driver needs ~1 GB of memory for each
+    // compile of the 1.2 M-word map.frag, and a user's session with weather / time of day met a new mask every few minutes: two
+    // threads compiling for most of the session and 8 sets kept took it past 10 GB. Now 4 sets and one compile thread.
     struct MapVariant { std::uint32_t off = 0; std::array<VkPipeline, mp_count> pipelines{}; std::uint64_t used = 0; };
-    static constexpr std::size_t map_variants_max = 8;
+    static constexpr std::size_t map_variants_max = 4;
     std::array<VkPipeline, mp_count> map_base{};
     std::vector<MapVariant> map_variants;
     std::future<std::array<VkPipeline, mp_count>> map_variant_pending;
@@ -1405,14 +1411,19 @@ struct VulkanRenderer::Impl {
     // A mask compiles once it has held for map_variant_settle frames (the mods' settings arrive a few frames after the start: no
     // compile for the masks in between). The masks of earlier runs (map_variant_list) compile first, from the pipeline cache.
     static constexpr std::uint32_t map_variant_settle = 90;
+    static constexpr std::uint32_t map_variant_settle_covered = 1800; // a kept subset set draws meanwhile (~30 s at 60 fps)
     std::uint32_t frame_off_settled = 0, frame_off_frames = 0;
     std::deque<std::uint32_t> map_variant_queue;
     bool map_variant_list_read = false;
     std::uint32_t map_variant_in_use = 0; // the MAP_VARIANT using line: printed when it changes
+    bool map_variant_in_use_exact = true; // ... or when the set in use stops / starts being the frame's own mask's
     std::uint64_t map_variant_clock = 0;  // select_map_variant calls: MapVariant::used
     bool map_sun_lit = false;     // the map has FLAG_HOST_SUN_LIT materials: host_dynamic is not the frame's alone
     // compile_map_pipelines' variant mask for the make_pipeline calls of its worker threads (nullptr: none)
     static inline thread_local const VkSpecializationInfo* map_fragment_specialization = nullptr;
+    // ==== memory ==== this thread's make_pipeline calls take the pipeline from the cache or return VK_NULL_HANDLE (no compile)
+    static inline thread_local bool map_cache_only = false;
+    bool pipeline_cache_control = false; // VkPhysicalDeviceVulkan13Features::pipelineCreationCacheControl enabled
     struct RetainedMapPipelines {
         VkPipeline opaque{},blend{},hair_back{},hair_front{};
         VkPipelineLayout layout{};
@@ -1681,6 +1692,14 @@ struct VulkanRenderer::Impl {
         v13.dynamicRendering = VK_TRUE;
         v13.synchronization2 = VK_TRUE;
         v13.shaderDemoteToHelperInvocation = VK_TRUE; // glslc lowers `discard` to demote for vulkan1.3
+        { // ==== memory ==== pipelineCreationCacheControl: a remembered map variant compiled ahead comes from the pipeline cache or not at all
+            VkPhysicalDeviceVulkan13Features have13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+            VkPhysicalDeviceFeatures2 have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            have.pNext = &have13;
+            vkGetPhysicalDeviceFeatures2(physical, &have);
+            pipeline_cache_control = have13.pipelineCreationCacheControl == VK_TRUE;
+            v13.pipelineCreationCacheControl = have13.pipelineCreationCacheControl;
+        }
         // Visual map: one large texture array indexed per material.
         VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
         VkPhysicalDeviceFeatures2 supported{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
@@ -2539,7 +2558,8 @@ struct VulkanRenderer::Impl {
         // SKATE3_SHADER_STATS: only the large shaders (the map / character programs), not every small helper pipeline.
         const bool stats = get_pipeline_executables && fs.size() > 20000;
         if (stats) info.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
-        VkPipeline pipeline;
+        if (map_cache_only && pipeline_cache_control) info.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+        VkPipeline pipeline = VK_NULL_HANDLE;
         const auto create_began = std::chrono::steady_clock::now();
         const VkResult r = vkCreateGraphicsPipelines(device, cache, 1, &info, nullptr, &pipeline);
         if (stats && r == VK_SUCCESS)
@@ -2550,6 +2570,7 @@ struct VulkanRenderer::Impl {
         }
         vkDestroyShaderModule(device, v, nullptr);
         vkDestroyShaderModule(device, f, nullptr);
+        if (r == VK_PIPELINE_COMPILE_REQUIRED) return VK_NULL_HANDLE; // map_cache_only: not in the cache
         check(r, "vkCreateGraphicsPipelines");
         return pipeline;
     }
@@ -7184,7 +7205,7 @@ struct VulkanRenderer::Impl {
         }):std::function<void()>{};
         const auto stage=[&](const char* next){
             const auto now=std::chrono::steady_clock::now();
-            if(presentation)std::cout<<"LOADING gpu phase="<<phase<<" elapsed_ms="<<std::chrono::duration<double,std::milli>(now-began).count()<<'\n';
+            if(presentation){PROCESS_MEMORY_COUNTERS_EX pm{};pm.cb=sizeof(pm);std::cout<<"LOADING gpu phase="<<phase<<" elapsed_ms="<<std::chrono::duration<double,std::milli>(now-began).count();if(K32GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pm),sizeof(pm)))std::cout<<" private_mb="<<(pm.PrivateUsage>>20)<<" peak_working_set_mb="<<(pm.PeakWorkingSetSize>>20);std::cout<<'\n';}
             if(progress)progress();phase=next;began=std::chrono::steady_clock::now();
         };
         const std::size_t actual_slots = source.size() + 1;
@@ -7954,14 +7975,20 @@ struct VulkanRenderer::Impl {
         }
         if (map_variant_pending.valid() && map_variant_pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             try {
-                map_variants.push_back({map_variant_pending_off, map_variant_pending.get()});
+                const auto pipelines = map_variant_pending.get();
                 const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - map_variant_started).count();
-                std::cout << "MAP_VARIANT off=0x" << std::hex << map_variant_pending_off << std::dec << " ready after " << took
-                          << " ms (" << map_variants.size() << " kept)\n";
+                if (!pipelines[mp_world_opaque]) { // ==== memory ==== compiled ahead cache-only, and the cache did not have it
+                    std::cout << "MAP_VARIANT off=0x" << std::hex << map_variant_pending_off << std::dec << " was not in the pipeline cache: not compiled ahead\n";
+                    forget_map_variant(map_variant_pending_off);
+                } else {
+                    map_variants.push_back({map_variant_pending_off, pipelines});
+                    std::cout << "MAP_VARIANT off=0x" << std::hex << map_variant_pending_off << std::dec << " ready after " << took
+                              << " ms (" << map_variants.size() << " kept)\n";
+                }
                 // A remembered mask compiled ahead should come from the pipeline cache in milliseconds; one that took a full compile
                 // (the driver did not keep it, or the cache was dropped) leaves the list, so the next run does not spend half a
                 // minute of two threads on it again. Used again, it is remembered again.
-                if (map_variant_pending_ahead && took > 5000.0) {
+                if (pipelines[mp_world_opaque] && map_variant_pending_ahead && took > 5000.0) {
                     std::cout << "MAP_VARIANT off=0x" << std::hex << map_variant_pending_off << std::dec << " was not in the pipeline cache: not compiled ahead again\n";
                     forget_map_variant(map_variant_pending_off);
                 }
@@ -7982,14 +8009,26 @@ struct VulkanRenderer::Impl {
         const auto* found = frame_off != 0 ? kept(frame_off) : nullptr;
         if (found && std::find(remembered_variants.begin(), remembered_variants.end(), frame_off) == remembered_variants.end())
             remember_map_variant(frame_off); // used (not only compiled ahead): the next run compiles it first
-        use_map_set(found ? *found : map_base);
-        if (const std::uint32_t using_off = found ? frame_off : 0u; using_off != map_variant_in_use) {
+        // ==== memory ==== no set for this mask: the kept set that leaves out the most blocks, every one of them off this frame too
+        std::uint32_t using_off = found ? frame_off : 0u;
+        const std::array<VkPipeline, mp_count>* covering = nullptr;
+        if (!found && frame_off != 0) {
+            MapVariant* best = nullptr;
+            for (auto& v : map_variants)
+                if ((v.off & ~frame_off) == 0 && (!best || std::popcount(v.off) > std::popcount(best->off))) best = &v;
+            if (best) best->used = map_variant_clock, covering = &best->pipelines, using_off = best->off;
+        }
+        use_map_set(found ? *found : covering ? *covering : map_base);
+        if (using_off != map_variant_in_use || (using_off == frame_off) != map_variant_in_use_exact) {
             map_variant_in_use = using_off;
-            std::cout << "MAP_VARIANT using off=0x" << std::hex << using_off << std::dec << (using_off ? "" : " (the base set)") << " frame mask 0x" << std::hex << frame_off << std::dec << '\n';
+            map_variant_in_use_exact = using_off == frame_off;
+            std::cout << "MAP_VARIANT using off=0x" << std::hex << using_off << std::dec
+                      << (!using_off ? " (the base set)" : using_off != frame_off ? " (a kept set within the mask)" : "") << " frame mask 0x" << std::hex
+                      << frame_off << std::dec << '\n';
         }
         if (map_variant_pending.valid() || map_variants_failed) return;
         std::uint32_t next = 0;
-        if (frame_off != 0 && !found && frame_off_frames >= map_variant_settle) {
+        if (frame_off != 0 && !found && frame_off_frames >= (covering ? map_variant_settle_covered : map_variant_settle)) {
             next = frame_off; // this frame's, once settled
             if (map_variants.size() >= map_variants_max) { // the slot of the set used longest ago (a settings change: the GPU waits once)
                 const auto oldest = std::min_element(map_variants.begin(), map_variants.end(), [](const MapVariant& a, const MapVariant& b) { return a.used < b.used; });
@@ -8013,7 +8052,8 @@ struct VulkanRenderer::Impl {
         map_variant_pending_ahead = ahead;
         map_variant_pending_off = next;
         map_variant_started = std::chrono::steady_clock::now();
-        map_variant_pending = std::async(std::launch::async, [this, layout = map_layout, next] { return compile_map_pipelines(layout, next, 2); });
+        // ==== memory ==== one compile thread (the driver needs ~1 GB a compile); a remembered mask ahead of use: from the cache only
+        map_variant_pending = std::async(std::launch::async, [this, layout = map_layout, next, ahead] { return compile_map_pipelines(layout, next, 1, ahead); });
     }
     // local/cache/map-variants.txt: the masks this machine's runs used, most recent last (map_variants_max of them), one hex number a line.
     std::vector<std::uint32_t> remembered_variants;
@@ -8067,7 +8107,9 @@ struct VulkanRenderer::Impl {
     }
     // `variant_off` != 0: a frame feature variant (map.frag s3_frame_off) of every map.frag pipeline; `workers_wanted` != 0: that many
     // compile threads (a variant compiles while the game runs: two, not half the CPU).
-    std::array<VkPipeline,mp_count> compile_map_pipelines(VkPipelineLayout pipeline_layout, std::uint32_t variant_off = 0, std::size_t workers_wanted = 0) {
+    // `cache_only`: every pipeline from the pipeline cache, or none (all VK_NULL_HANDLE, nothing compiled; pipeline_cache_control).
+    std::array<VkPipeline,mp_count> compile_map_pipelines(VkPipelineLayout pipeline_layout, std::uint32_t variant_off = 0, std::size_t workers_wanted = 0,
+                                                         bool cache_only = false) {
         const auto& mb = map_vertex_binding;
         const auto& ma = map_vertex_attributes;
         // Culling follows TU3's per-effect rasterizer state (research/CULLING.md). The opaque pipeline takes the cull mode per draw
@@ -8148,6 +8190,7 @@ struct VulkanRenderer::Impl {
             std::atomic<std::size_t> next{0};
             const auto worker=[&]{
                 map_fragment_specialization=fragment_spec; // this thread's make_pipeline calls (cleared below)
+                map_cache_only=cache_only;
                 // a variant compiles while the game runs: below the game's threads
                 const int priority=GetThreadPriority(GetCurrentThread());
                 if(variant_off)SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
@@ -8157,10 +8200,23 @@ struct VulkanRenderer::Impl {
                     took[i]=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();
                 }
                 map_fragment_specialization=nullptr;
+                map_cache_only=false;
                 if(variant_off)SetThreadPriority(GetCurrentThread(),priority);
             };
             // SKATE3_MAP_PIPELINE_WORKERS=N (HOST) overrides the worker count (1 = one after another, as before the variants).
             std::size_t workers=workers_wanted?workers_wanted:std::thread::hardware_concurrency()/2;
+            // ==== memory ==== (research/PERFORMANCE.md "Memory") with the pipeline cache missing (the first start after map.frag
+            // changed) each of these workers is a driver compile of the whole map shader, ~0.6-0.9 GB: 14 at once took the game to
+            // 11.0 GB private (RTX 4070 Ti SUPER, 64 s; 5 workers 8.0 GB / 120 s, 3 workers 6.6 GB / 152 s). As many as the free
+            // memory holds at ~1 GB each, 3 GB left over, so a PC with the memory free keeps the fast first load and one without
+            // it does not page. From the cache every job is ~0.1 s either way.
+            if(!workers_wanted){
+                MEMORYSTATUSEX memory{};memory.dwLength=sizeof(memory);
+                if(GlobalMemoryStatusEx(&memory)){
+                    const std::uint64_t free_gb=memory.ullAvailPhys>>30;
+                    workers=std::min<std::size_t>(workers,std::max<std::size_t>(2,static_cast<std::size_t>(free_gb>3?free_gb-3:0)));
+                }
+            }
             {char* v=nullptr;std::size_t n=0;if(_dupenv_s(&v,&n,"SKATE3_MAP_PIPELINE_WORKERS")==0&&v&&std::atoi(v)>0)workers=static_cast<std::size_t>(std::atoi(v));std::free(v);}
             workers=std::clamp<std::size_t>(workers,1,jobs.size());
             {
@@ -8170,6 +8226,11 @@ struct VulkanRenderer::Impl {
                 for(auto& r:running)r.wait();
             }
             if(failure){for(auto pipeline:result)if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);std::rethrow_exception(failure);}
+            if(cache_only&&pipeline_cache_control){ // ==== memory ==== one missing (only a variant's glow cards are never made): none
+                bool missing=false;
+                for(std::size_t i=0;i<result.size();++i)if(!result[i]&&!(variant_off&&i==mp_world_blend_add))missing=true;
+                if(missing){for(auto& pipeline:result){if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);pipeline=VK_NULL_HANDLE;}return result;}
+            }
             std::cout<<(variant_off?"MAP_VARIANT":"LOADING map pipelines");
             if(variant_off)std::cout<<" off=0x"<<std::hex<<variant_off<<std::dec;
             std::cout<<" workers="<<workers<<" ms: character opaque/blend/hair "<<took[mp_char_opaque]<<'/'<<took[mp_char_blend]<<'/'

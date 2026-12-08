@@ -126,6 +126,7 @@ std::string attrib_hex_name(std::uint64_t key) {
 std::uint64_t NameTable::add(std::string_view name) {
     if (name.empty()) return 0;
     const auto key = attrib_hash64(name);
+    if (base_ && base_->find(key)) return key;
     names_.try_emplace(key, name);
     return key;
 }
@@ -198,7 +199,8 @@ void NameTable::add_strings_from(std::span<const std::uint8_t> blob) {
 
 const std::string* NameTable::find(std::uint64_t key) const {
     const auto it = names_.find(key);
-    return it == names_.end() ? nullptr : &it->second;
+    if (it != names_.end()) return &it->second;
+    return base_ ? base_->find(key) : nullptr;
 }
 
 std::string NameTable::name(std::uint64_t key) const {
@@ -315,19 +317,16 @@ float AttribSampler::raw_word0_as_float() const { return std::bit_cast<float>(ra
 
 // ---------------------------------------------------------------- database
 
-AttribDatabase AttribDatabase::load(std::span<const std::uint8_t> schema_vlt, std::span<const std::uint8_t> schema_bin,
-                                    std::span<const std::uint8_t> collections_vlt,
-                                    std::span<const std::uint8_t> collections_bin, NameTable names) {
-    AttribDatabase db;
-    db.names_ = std::move(names);
-    db.schema_ = load_vault(schema_vlt, schema_bin);
-    db.collections_vault_ = load_vault(collections_vlt, collections_bin);
-    db.names_.add_known_names();
-    db.names_.add_strings_from(db.schema_.bin);
-    db.names_.add_strings_from(db.collections_vault_.bin);
+std::shared_ptr<const AttribSchema> AttribSchema::load(std::span<const std::uint8_t> schema_vlt, std::span<const std::uint8_t> schema_bin,
+                                                       NameTable names) {
+    auto schema = std::make_shared<AttribSchema>();
+    schema->names = std::move(names);
+    schema->vault = load_vault(schema_vlt, schema_bin);
+    schema->names.add_known_names();
+    schema->names.add_strings_from(schema->vault.bin);
 
-    const std::span<const std::uint8_t> sv = db.schema_.vlt, sb = db.schema_.bin;
-    for (const auto& e : db.schema_.exports) {
+    const std::span<const std::uint8_t> sv = schema->vault.vlt, sb = schema->vault.bin;
+    for (const auto& e : schema->vault.exports) {
         if (e.type != vlt::kExportClass) continue;
         if (e.size < 32) fail("class export too small");
         AttribClass c;
@@ -345,10 +344,25 @@ AttribDatabase AttribDatabase::load(std::span<const std::uint8_t> schema_vlt, st
             c.fields.push_back({be64(sb, f), be64(sb, f + 8), be16(sb, f + 16), be16(sb, f + 18), be16(sb, f + 20),
                                 sb[f + 22], sb[f + 23]});
         }
-        db.class_index_[c.key] = db.classes_.size();
-        db.classes_.push_back(std::move(c));
+        schema->class_index[c.key] = schema->classes.size();
+        schema->classes.push_back(std::move(c));
     }
+    return schema;
+}
 
+AttribDatabase AttribDatabase::load(std::span<const std::uint8_t> schema_vlt, std::span<const std::uint8_t> schema_bin,
+                                    std::span<const std::uint8_t> collections_vlt,
+                                    std::span<const std::uint8_t> collections_bin, NameTable names) {
+    return load(AttribSchema::load(schema_vlt, schema_bin, std::move(names)), collections_vlt, collections_bin);
+}
+
+AttribDatabase AttribDatabase::load(std::shared_ptr<const AttribSchema> schema, std::span<const std::uint8_t> collections_vlt,
+                                    std::span<const std::uint8_t> collections_bin) {
+    AttribDatabase db;
+    db.names_ = NameTable(std::shared_ptr<const NameTable>(schema, &schema->names));
+    db.schema_ = std::move(schema);
+    db.collections_vault_ = load_vault(collections_vlt, collections_bin);
+    db.names_.add_strings_from(db.collections_vault_.bin);
     db.parse_collection_vault(db.collections_vault_, false);
     return db;
 }
@@ -372,9 +386,9 @@ void AttribDatabase::parse_collection_vault(const VltVault& vault, bool lenient)
         if (e.size < 48 + std::size_t{types_len} * 8 + std::size_t{count} * 16)
             fail("collection export size " + std::to_string(e.size) + " too small for its entries");
         for (std::size_t i = 0; i < types_len; ++i) c.types.push_back(be64(cv, at + 48 + i * 8));
-        const auto cls_it = class_index_.find(c.class_key);
-        if (cls_it == class_index_.end()) { if (lenient) continue; fail("collection of unknown class " + attrib_hex_name(c.class_key)); }
-        const AttribClass& cls = classes_[cls_it->second];
+        const auto cls_it = schema_->class_index.find(c.class_key);
+        if (cls_it == schema_->class_index.end()) { if (lenient) continue; fail("collection of unknown class " + attrib_hex_name(c.class_key)); }
+        const AttribClass& cls = schema_->classes[cls_it->second];
 
         const auto make_value = [&](const AttribFieldDef& f, std::span<const std::uint8_t> data, std::size_t pos,
                                     AttribValueSource source) {
@@ -432,8 +446,8 @@ void AttribDatabase::add_collections(std::span<const std::uint8_t> vlt, std::spa
 }
 
 const AttribClass* AttribDatabase::find_class(std::uint64_t key) const {
-    const auto it = class_index_.find(key);
-    return it == class_index_.end() ? nullptr : &classes_[it->second];
+    const auto it = schema_->class_index.find(key);
+    return it == schema_->class_index.end() ? nullptr : &schema_->classes[it->second];
 }
 
 const AttribCollection* AttribDatabase::find_collection(std::uint64_t class_key, std::uint64_t key) const {

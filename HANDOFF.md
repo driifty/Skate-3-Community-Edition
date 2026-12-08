@@ -1,3 +1,19 @@
+RAM: THE 10 GB WAS THE MAP SHADER'S DRIVER COMPILES AND THE CHALLENGE VAULTS' SCHEMA COPIES (2026-12-08, branch `ram-usage` from CE main
+  5dc7969d, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "ram usage is high asf like 10gb if thats needed then explain
+  why otherwise get that shi down"). Details: research/PERFORMANCE.md section 12.
+- Causes: (1) frame feature variants compiled a whole map.frag set (~1 GB a compile in the driver, 1-3 minutes) for every new mask on
+  two threads, 8 sets kept: the user's session climbed 5.2 -> 9.7 -> 12.1 GB; (2) the first start after map.frag changes compiles the
+  base set on 14 workers: 11.0 GB; (3) ChallengeDb re-parsed skaterschema + its names for every challenge vault: ~640 MB.
+- Fixes: vk_renderer.cpp select_map_variant (a kept subset set covers a new mask, its own compile after 1800 frames, 4 sets, 1 thread,
+  remembered masks ahead cache-only via pipelineCreationCacheControl); compile_map_pipelines workers by free memory (~1 GB each, 3 GB
+  spare); attrib_vlt AttribSchema shared, NameTable base; challenge_db parses the schema once.
+- Diagnostics: SKATE3_ALLOC_REPORT_MB (tools/deck_viewer/alloc_report.cpp; names need LINK=/DEBUG:FULL); LOADING cpu / gpu lines with
+  private_mb.
+- Checks: ctest -E world_query_candidate 251/251; hidden runs before / after: University 80 s mean / max 5.70 / 6.90 -> 3.61 / 3.73 GB; six
+  University <-> Industrial trips 5.66 / 7.43 -> 4.07 / 4.73 GB; Skate 1 7.17 / 8.75 -> 5.77 / 6.37 GB; loading screen 1.73 -> 0.99 GB.
+- Kept (needed, explained in PERFORMANCE.md 12): reload district, anim warm, streamed Tex copies, Glow Painter triangles, collision.
+- State: not committed; asking the user to commit and merge into CE main.
+
 SKATE 2 TRUCKER CAPS: OPTION 3 (45 RIGHT) NO LONGER STRETCHED (2026-12-08, branch `skate2-hat-45right` from CE main e0965371, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "option 3 on some hats broken", "Hair or head pokes through", "its male option 3
   black hat"). Details: research/CREATE_A_SKATER.md "Skate 2's trucker at Option 3".
