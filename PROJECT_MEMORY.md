@@ -208,7 +208,7 @@ ignored and local; no commits/uploads without explicit instruction.
 ## Pictures use the game's own renderer; closing never hangs (2026-12-01)
 
 - RULE (user, 2026-12-01: "rendering a preview should turn off the custom renderer same with the edit skater photo"): the Edit Skater
-  photo and the Cosmetic Builder's pictures / previews are drawn without the Graphics Overhaul, Skater Trail or Performance Mode. An
+  photo and the Cosmetic Builder's pictures / previews are drawn without the Graphics Overhaul or Performance Mode. An
   off-screen picture holds `render::GameRendererScope` (render/host_sky.hpp) over its draw; a picture run (`--cosmetic-preview`,
   `--cosmetic-thumbnail`) starts with those mods off. A new kind of picture does the same.
 - RULE (user, 2026-12-01: "make sure the game actually handles its closes so it doesnt just hang when you click close"): the window's

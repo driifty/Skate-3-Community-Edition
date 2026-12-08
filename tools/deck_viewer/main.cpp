@@ -2952,6 +2952,7 @@ constexpr bool kCareerStory=false;
 std::optional<float> g_session_exposure_ev;
 std::optional<bool> g_session_fps_counter;
 std::optional<bool> g_session_colour_grade; // ==== colour grade toggle ==== switched in the game this launch
+std::optional<bool> g_session_mods_view_icons; // ==== mods list ==== Game Settings > Mods' view (Y) switched this launch
 std::optional<bool> g_session_performance_mode; // ==== performance mode ==== the Video Settings row's choice this launch
 std::optional<int> g_session_fov_percent; // ==== field of view ==== the Video Settings row's choice this launch
 // ==== mods ==== The mods the player switched in Game Settings > Mods during this launch (mod id -> on): they win over config.ini
@@ -3132,6 +3133,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         float exposure_ev=0.f;std::optional<float> exposure_ev_arg;std::filesystem::path exposure_config;
         bool fps_counter = false;
         bool colour_grade_setting = true; // ==== colour grade toggle ==== config.ini colour_grade
+        bool mods_view_icons = false; // ==== mods list ==== config.ini mods_view (list / icons)
         // ==== performance mode ==== config.ini performance_mode, --performance-mode on|off (render/host_sky.hpp host_performance_mode)
         bool performance_mode = false;
         int fov_percent = playtest_config::default_fov_percent; // ==== field of view ==== config.ini fov_percent
@@ -3430,6 +3432,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         int party_physics_arg=-1,party_round_arg=0,party_cutscenes_arg=1; // ==== Better Party Play ==== (--party-physics / --party-round / --party-cutscenes)
         std::optional<std::array<float,3>> menu_test_lamp_pointer;
         std::optional<std::array<float,3>> menu_test_mouse; // --menu-input "mouse=x/y/down" (the window 0..1 from its top left; "mouse=off")
+        float menu_test_wheel=0.f; // ==== mods list ==== --menu-input "wheel=N": N notches this frame (+ = rolled away)
         std::array<std::array<float,2>,2> menu_test_sticks{}; // --menu-input lstick= / rstick= (the park editor's cursor and camera)
         // --menu-input "F:pad=lt+a/N": buttons / triggers held for N frames (default 1), OR-ed into the pad the FE (menu_buttons +
         // pad_triggers: TU3's key codes, presses and releases) and the GodHand (park_editor::read_input: D-pad elevate / zoom, LT the
@@ -3649,7 +3652,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!id){ // ==== plugins ==== a plugin mod's id (its pack decides whether it exists): taken as written, lower case
                     std::string name=v.substr(0,eq);for(char& c:name)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                     if(name.size()>=2&&std::all_of(name.begin(),name.end(),[](char c){return std::isalnum(static_cast<unsigned char>(c))||c=='-'||c=='_'||c=='.';}))id=name;}
-                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (christmas, clean-replays, custom-logos, graphics-overhaul, hud-colours, media-controls, party-play-plus, realistic-mod, regular-board-catch, skater-trail): "+v);
+                if(!id||!on)throw std::invalid_argument("--mod expects <mod>=on|off (christmas, clean-replays, custom-font, custom-logos, graphics-overhaul, hud-colours, media-controls, movable-hud, party-play-plus, realistic-mod, weather): "+v);
                 mod_launcher[*id]=*on;continue;}
             if(arg=="--performance-mode"&&i+1<argc){ // ==== performance mode ==== on / off (overrides config.ini performance_mode)
                 const auto on=playtest_config::parse_bool(argv[++i]);if(!on)throw std::invalid_argument(std::string("--performance-mode expects on or off: ")+argv[i]);
@@ -3759,6 +3762,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if (config.fps_counter) fps_counter = *config.fps_counter;
                 if (config.advanced_replay_editor) menu_options.advanced_replay_editor = *config.advanced_replay_editor; // ==== replay studio ====
                 if (config.colour_grade) colour_grade_setting = *config.colour_grade;
+                if (config.mods_view_icons) mods_view_icons = *config.mods_view_icons; // ==== mods list ====
                 if (config.performance_mode) performance_mode = *config.performance_mode;
                 if (config.fov_percent) fov_percent = *config.fov_percent;
                 else playtest_config::save_setting(argv[i], "performance_mode", "off", playtest_config::performance_mode_description); // ==== performance mode ==== once, so the launcher lists it
@@ -3777,6 +3781,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.score_multiplier)score_multiplier=*config.score_multiplier;
                 exposure_config=argv[i]; // ==== exposure ==== the file Up / Down write back to (and Game Settings > Mods its [mods] keys)
                 for(const auto& [key,on]:config.mods)if(const auto id=skate3::modding::mod_id(key))mod_launcher[*id]=on; // ==== mods ==== [mods]
+                playtest_config::remove_retired_mod_keys(argv[i]); // ==== mods list ==== Regular Board Catch / Skater Trail are gone: their switches too
                 if(config.blender&&!config.blender->empty())blender_path=*config.blender; // ==== custom maps ====
                 if(config.skaterxl_maps)skate3::viewer::set_skaterxl_linked_folders(*config.skaterxl_maps); // ==== Skater XL maps ==== linked folders
                 if(config.exposure_ev)exposure_ev=*config.exposure_ev;
@@ -5768,11 +5773,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         bool leader_wiping=false;std::optional<int> leader_indicator;
         ftl_ribbon::Trail ftl_trail;ftl_ribbon::Style trail_style;bool trail_textures=false; // ==== missions ==== follow trail
         // ==== neon paths ==== this frame's glowing tubes (render/ui.hpp NeonPath): the follow trails' (follow_trail.hpp neon_sink, Graphics
-        // Overhaul's Neon Indicators) and the Skater Trail mod's, handed to the viewer once a frame (set_neon_paths)
+        // Overhaul's Neon Indicators), handed to the viewer once a frame (set_neon_paths)
         std::vector<render::NeonPath> neon_paths;
-        struct SkaterTrailPoint{std::array<float,3> at;std::chrono::steady_clock::time_point time;};
-        std::deque<SkaterTrailPoint> skater_trail; // ==== Skater Trail mod ==== the board's path, oldest first
-        std::array<float,2> skater_trail_dir{0.f,0.f};std::optional<std::array<float,3>> skater_trail_centre; // its travel (x, z) and last centre
         std::map<std::uint64_t,std::pair<std::uint32_t,std::uint32_t>> ribbon_colour_textures; // ==== career story ==== ribbon_spline_colour key -> (front, back)
         std::uint64_t endpoint_guid{};
         std::optional<std::vector<viewer::IndicatorCubic>> endpoint_spline;
@@ -6151,6 +6153,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             });
             // ==== field of view ==== lives only in Mods > Other (no Video Settings row: set_fov_percent is never called)
         }
+        if (menu) // ==== mods list ==== Game Settings > Mods opens in the view picked last (Y switches; config.ini mods_view)
+            menu->set_mod_list_icons(g_session_mods_view_icons.value_or(mods_view_icons), [config = exposure_config](bool icons) {
+                g_session_mods_view_icons = icons;
+                if (!config.empty())
+                    playtest_config::save_setting(config, "mods_view", icons ? "icons" : "list",
+                        "Game Settings > Mods shows the mods as a list (list) or a grid of their icons (icons); Y switches it in the game.");
+            });
         { // ==== colour grade toggle ==== Video Settings > Colour Grade: applied at once, kept for the launch, written to config.ini
             const bool grade_on = g_session_colour_grade.value_or(colour_grade_setting);
             viewer.set_colour_grade(grade_on);
@@ -6208,6 +6217,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             skate3::modding::PackMod pack;
             pack.info.id=p->id;pack.info.name=p->name;pack.info.version=p->version;pack.info.author=p->author;pack.info.description=p->description;
             pack.info.default_on=p->default_on;
+            if(std::error_code thumb_error;skate3::io::is_regular_file(p->folder/"thumb.png",thumb_error)) // ==== mods list ==== its card's picture
+                pack.info.icon_file=reinterpret_cast<const char*>((p->folder/"thumb.png").u8string().c_str());
             for(const auto& s:p->settings)pack.settings.push_back({s.key,s.title,s.values,s.default_index});
             pack.changed=[plugin=p.get()](const std::string& key,int index){plugin->set_setting(key,index);};
             mod_manager.add_pack_mod(std::move(pack));
@@ -11297,7 +11308,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(landing){
                         if(const auto wobble=obo::finish_landing(*offboard,c,u)){deck_wobble.trigger(wobble->near_deck,wobble->mirrored);
                             std::cout<<"DECK_WOBBLE near deck at tick "<<lab.ticks()<<(wobble->mirrored?" (reversed)":"")<<'\n';}
-                    } else obo::finish_air(*offboard,c,out.regular_stance&&mod_manager.is_running("regular-board-catch")); // ==== Regular Board Catch ==== (built-in mod, off by default)
+                    } else obo::finish_air(*offboard,c);
                     biped_call=u.reckoning;
                     if(graph)graph->set_skeleton_root(roots.animation_to_world);
                     if(offboard_trace){
@@ -19545,6 +19556,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             auto& stick=action[0]=='l'?menu_test_sticks[0]:menu_test_sticks[1];
                             sscanf_s(action.c_str()+7,"%f/%f",&stick[0],&stick[1]);
                         }
+                        else if (action.starts_with("wheel=") && options.hidden) menu_test_wheel += std::stof(action.substr(6)); // ==== mods list ==== (HOST test hook)
                         else if (action.starts_with("mouse=") && options.hidden) { // ==== hex colours ==== Edit Skater's mouse (HOST test hook)
                             if (action == "mouse=off") menu_test_mouse.reset();
                             else {
@@ -19827,6 +19839,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         else if(demo_render&&demo_file&&demo_tick>0&&demo_tick-1<demo_file->rows.size())row=&demo_file->rows[static_cast<std::size_t>(demo_tick-1)];}
                     if(row)menu->set_controller_input(replay::ControllerInput{row->buttons,row->left_trigger,row->right_trigger,row->left_x,row->left_y,row->right_x,row->right_y});
                     else menu->set_controller_input(std::nullopt);}
+                { // ==== mods list ==== the mouse on Game Settings > Mods (over an entry highlights it, a click opens it, the wheel scrolls):
+                  // the window's cursor, or the scripted one (--menu-input mouse=x/y/down, the window 0..1), in UI units (720 high)
+                    std::optional<std::array<float,2>> mods_pointer;bool mods_down=false;float mods_wheel=0.f;
+                    if(menu_test_mouse){mods_pointer=std::array{(*menu_test_mouse)[0]*menu->ui_width(),(*menu_test_mouse)[1]*720.f};mods_down=(*menu_test_mouse)[2]>0.f;}
+                    else if(!options.hidden){const auto mouse=viewer.mouse_input();mods_pointer=mouse.pointer;mods_down=mouse.left;mods_wheel=mouse.wheel;}
+                    if(menu_test_wheel!=0.f){mods_wheel+=menu_test_wheel;menu_test_wheel=0.f;}
+                    menu->mods_mouse(mods_pointer,mods_down,mods_wheel);
+                }
                 if(assets::hud_editor_has_pad())menu_buttons=0; // ==== Movable HUD ==== the layout editor has the pad (Start does not pause over it)
                 {const skate3::viewer::frame_profile::Scope profile_hud(skate3::viewer::frame_profile::hud);menu->frame(viewer,menu_buttons,options.screenshot?1.0/60.0:frame_seconds);} // HOST diagnostic scope
                 if(pad_trace){ // ==== pad poll rate ==== each button press the menus got (their `pressed`: down now, up last frame)
@@ -24225,78 +24245,6 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                                   options.screenshot?1.0/60.0:frame_seconds,steps/60.0});
             }
             if(menu)menu->replay_trace_=replay_trace; // also the BACK_REPLAY refusals while the editor is closed
-            { // ==== Skater Trail mod ==== (modding/src/builtin_mods.cpp SkaterTrail, assets::host_skater_trail) a neon trail behind the
-              // player's board: the path of the back of the board (a point every 10 cm; a jump over 5 m, a teleport or respawn, starts it again), smoothed
-              // (Catmull-Rom, as the follow trail's), bright at the board and out at `length` metres back or after kLife seconds (a board
-              // that stops leaves no trail). Not while the Replay Editor plays its recording.
-                constexpr float kLife=2.5f;
-                const auto trail=assets::host_skater_trail();
-                const auto trail_now=std::chrono::steady_clock::now();
-                const bool trail_live=trail.on&&!(menu&&menu->replay_active());
-                std::optional<std::array<float,3>> board_at;
-                if(!trail_live){skater_trail.clear();skater_trail_centre.reset();}
-                else if((board_at=viewer.body_position(options.board_body_id))){
-                    // The trail comes out of the back of the board, under its back truck: kBack metres behind the board's centre along the
-                    // way it is going and kDown lower. The way it is going, not the board's own axis: a spinning board (a shove-it, a flip)
-                    // keeps it behind the skater (user: "move it to the back of the board under the trucks ... offset from the back so
-                    // when the board spins it needs to stay behind the skater"). The travel is the centre's horizontal motion, smoothed;
-                    // a still board keeps the last. HOST display choices.
-                    constexpr float kBack=0.22f,kDown=0.05f;
-                    const std::array<float,3> centre_now=*board_at;
-                    if(skater_trail_centre){
-                        const float dx=centre_now[0]-(*skater_trail_centre)[0],dz=centre_now[2]-(*skater_trail_centre)[2],moved=std::hypot(dx,dz);
-                        if(moved>0.002f&&moved<5.f){
-                            float nx=dx/moved,nz=dz/moved;
-                            if(skater_trail_dir[0]!=0.f||skater_trail_dir[1]!=0.f){
-                                nx=skater_trail_dir[0]*0.7f+nx*0.3f;nz=skater_trail_dir[1]*0.7f+nz*0.3f;
-                                const float k=std::hypot(nx,nz);if(k>1e-4f){nx/=k;nz/=k;}}
-                            skater_trail_dir={nx,nz};}}
-                    skater_trail_centre=centre_now;
-                    board_at=std::array<float,3>{centre_now[0]-skater_trail_dir[0]*kBack,centre_now[1]-kDown,centre_now[2]-skater_trail_dir[1]*kBack};
-                    const auto& q=*board_at;
-                    float d2=0.f;
-                    if(!skater_trail.empty()){const auto& b=skater_trail.back().at;d2=(q[0]-b[0])*(q[0]-b[0])+(q[1]-b[1])*(q[1]-b[1])+(q[2]-b[2])*(q[2]-b[2]);}
-                    if(d2>25.f)skater_trail.clear();
-                    if(skater_trail.empty()||d2>0.01f)skater_trail.push_back({q,trail_now});
-                    float back=0.f; // drop what is past its length and its life
-                    for(std::size_t i=skater_trail.size();i-->1;){
-                        const auto& a=skater_trail[i].at;const auto& b=skater_trail[i-1].at;
-                        back+=std::sqrt((a[0]-b[0])*(a[0]-b[0])+(a[1]-b[1])*(a[1]-b[1])+(a[2]-b[2])*(a[2]-b[2]));
-                        if(back>trail.length+0.5f){skater_trail.erase(skater_trail.begin(),skater_trail.begin()+static_cast<std::ptrdiff_t>(i-1));break;}}
-                    while(skater_trail.size()>1&&std::chrono::duration<float>(trail_now-skater_trail.front().time).count()>kLife)skater_trail.pop_front();
-                }
-                if(trail_live&&board_at&&skater_trail.size()>=2){
-                    std::vector<SkaterTrailPoint> pts(skater_trail.begin(),skater_trail.end());
-                    pts.push_back({*board_at,trail_now}); // to the back of the board
-                    render::NeonPath path;
-                    const auto age=[&](const SkaterTrailPoint& s){return std::chrono::duration<float>(trail_now-s.time).count();};
-                    for(std::size_t i=0;i+1<pts.size();++i){
-                        const auto& a=pts[i>0?i-1:i].at;const auto& b=pts[i].at;const auto& c=pts[i+1].at;const auto& e=pts[i+2<pts.size()?i+2:i+1].at;
-                        const float age0=age(pts[i]),age1=age(pts[i+1]);
-                        for(int k=0;k<3;++k){
-                            const float t=static_cast<float>(k)/3.f,t2=t*t,t3=t2*t;
-                            render::NeonPathPoint np;
-                            for(int r=0;r<3;++r)np.position[r]=0.5f*(2.f*b[r]+(-a[r]+c[r])*t+(2.f*a[r]-5.f*b[r]+4.f*c[r]-e[r])*t2+(-a[r]+3.f*b[r]-3.f*c[r]+e[r])*t3);
-                            np.fade=age0+(age1-age0)*t; // the age for trail_now: the fade below
-                            path.points.push_back(np);}
-                    }
-                    {render::NeonPathPoint np;for(int r=0;r<3;++r)np.position[r]=pts.back().at[r];np.fade=0.f;path.points.push_back(np);}
-                    float back=0.f; // fade: by the distance back from the board and by the age
-                    for(std::size_t i=path.points.size();i-->0;){
-                        if(i+1<path.points.size()){const auto& a=path.points[i+1].position;const auto& b=path.points[i].position;
-                            back+=std::sqrt((a[0]-b[0])*(a[0]-b[0])+(a[1]-b[1])*(a[1]-b[1])+(a[2]-b[2])*(a[2]-b[2]));}
-                        const float by_length=std::clamp(1.f-back/trail.length,0.f,1.f),by_age=std::clamp(1.f-path.points[i].fade/kLife,0.f,1.f);
-                        const float x=std::min(by_length,by_age);
-                        path.points[i].fade=x*x*(3.f-2.f*x);}
-                    if(trail.colour==-2&&trail_textures)path.texture=trail_style.colour_texture; // the HUD colour: the indicators' blue, swapped as theirs
-                    else{const auto rgb=trail.colour>=0?static_cast<std::uint32_t>(trail.colour):0x4D99FFu; // -1 (or no textures): the blue
-                        path.colour[0]=static_cast<float>((rgb>>16)&0xFFu)/255.f;path.colour[1]=static_cast<float>((rgb>>8)&0xFFu)/255.f;
-                        path.colour[2]=static_cast<float>(rgb&0xFFu)/255.f;path.colour[3]=1.f;}
-                    path.radius=trail.radius;
-                    path.light=trail.light?0.5f:0.f;
-                    neon_paths.push_back(std::move(path));
-                }
-            }
             { // ==== christmas ==== the bulbs as cards facing the camera (christmas_pack.hpp): added to the picture (ONE / ONE), depth-tested;
               // those outside the view or past kCardReach left out, at most kMostCards (the nearest). Far bulbs are a few pixels: past
               // kThinFrom every other one is drawn, sqrt(2) the size (the same light), past kThinMore every fourth, twice the size
@@ -24349,7 +24297,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 viewer.set_decoration_cards(cards,card_batches);
             }
-            viewer.set_neon_paths(std::exchange(neon_paths,{})); // ==== neon paths ==== this frame's (the follow trails' and the Skater Trail's)
+            viewer.set_neon_paths(std::exchange(neon_paths,{})); // ==== neon paths ==== this frame's (the follow trails')
             viewer.set_replay_stream_focus(std::exchange(render_stream_focus,std::nullopt)); // ==== demo render ==== the editor's camera of a render (else none)
             if(menu&&menu->replay_active()){ // ==== replay editor ==== the editor's pad, then the take at the playhead replaces this frame's presentation
                 const bool test=replay_test_frames>0;if(test)--replay_test_frames;
@@ -25021,9 +24969,9 @@ static int deck_viewer_main(int argc,char** argv){
         arguments.insert(arguments.begin()+3,{"--scene-picker","--cas"});
         arguments.insert(arguments.end(),{"--spawn","-0.05,0,-2.5","--mission-bundle","private/none.s3mission","--menu-open","0"});
         // the game's own renderer (user 2026-12-01: "rendering a preview should turn off the custom renderer"): after config.ini's
-        // [mods] (the --config the playtest puts first), so the player's Graphics Overhaul / Skater Trail / Performance Mode stay
-        // out of the pictures. The launcher's word is not saved: the player's own settings are untouched.
-        arguments.insert(arguments.end(),{"--mod","graphics-overhaul=off","--mod","skater-trail=off","--performance-mode","off"});
+        // [mods] (the --config the playtest puts first), so the player's Graphics Overhaul / Performance Mode stay out of the
+        // pictures. The launcher's word is not saved: the player's own settings are untouched.
+        arguments.insert(arguments.end(),{"--mod","graphics-overhaul=off","--performance-mode","off"});
     }
     // ==== foreign cosmetics ==== the part data (Create-A-Skater's CasSources, opened once, below) reads Skate 2's and Skate 1's character data
     // from SKATE2_DATA / SKATE1_DATA: --config's skate2_data / skate1_data are set here, before that first open (run_viewer sets them again).

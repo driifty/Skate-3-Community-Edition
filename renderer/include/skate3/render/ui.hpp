@@ -107,7 +107,7 @@ struct SplineBlock {
     // strength of the tube's bloom (Graphics Overhaul's Light Bloom, 0..2).
     float host_tube[4][4]{};
 };
-// HOST (Graphics Overhaul's Neon Indicators, the Skater Trail mod): a glowing tube along a centre line, drawn as the location ribbons'
+// HOST (Graphics Overhaul's Neon Indicators): a glowing tube along a centre line, drawn as the location ribbons'
 // tubes are (vk_renderer.cpp neon paths: neon_path.vert + ribbon_tube.frag, their bloom, their light): the follow-the-leader trail,
 // the follow endpoint arrow and the objective splines (tools/deck_viewer/follow_trail.hpp), a skater's own trail.
 struct NeonPathPoint {

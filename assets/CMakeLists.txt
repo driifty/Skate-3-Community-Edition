@@ -56,6 +56,7 @@ add_library(skate3_assets STATIC
   src/hud_layout.cpp
   src/font_raster.cpp
   src/custom_fonts.cpp
+  src/mod_icons.cpp
   src/exr_dwa.cpp
   src/exr_piz.cpp
   src/ropa.cpp
@@ -160,7 +161,7 @@ if(NOT TARGET skate3_replay_take)
 endif()
 target_link_libraries(skate3_assets PUBLIC skate3_replay_take)
 if(WIN32)
-  target_link_libraries(skate3_assets PRIVATE windowscodecs ole32 mfplat mfreadwrite mfuuid dwrite) # (dwrite: ==== Custom Font ==== font_raster.cpp)
+  target_link_libraries(skate3_assets PRIVATE windowscodecs ole32 mfplat mfreadwrite mfuuid dwrite gdi32) # (dwrite: ==== Custom Font ==== font_raster.cpp; gdi32: ==== mods list ==== mod_icons.cpp)
 endif()
 target_compile_features(skate3_assets PUBLIC cxx_std_20)
 if(MSVC)

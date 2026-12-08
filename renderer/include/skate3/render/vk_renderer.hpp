@@ -338,7 +338,7 @@ struct FrameParams {
     std::span<const RibbonVertex> backdrop;
     // The constant blocks of the RibbonBatch::spline_block batches (spline_defaultVS run on the GPU, ribbon_spline.vert).
     std::span<const SplineBlock> ribbon_splines;
-    // HOST (Neon Indicators, the Skater Trail mod): glowing tubes along centre lines (render/ui.hpp NeonPath), with their bloom and light.
+    // HOST (Neon Indicators): glowing tubes along centre lines (render/ui.hpp NeonPath), with their bloom and light.
     std::span<const NeonPath> neon_paths;
     // The skate.Park ribbon labels (0x82869488, after the gizmo in 0x8277F838: the scene target, before the post effects): glyph quads as
     // triangle lists, font technique 0x77D60133 (depth 8307DDA8 LESSEQUAL + z write, blend 8307DEBC SRC_ALPHA / INV_SRC_ALPHA, raster
