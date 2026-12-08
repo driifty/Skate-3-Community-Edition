@@ -18,6 +18,12 @@ FIRST PERSON BHOP: A FUN MOD AS A PLUGIN (.SCE WITH ITS OWN CODE), HALF-LIFE 2 /
   in 7.9 s; skater / board / shadow not drawn. Video: session notes ce-bhop-first-person.mp4.
 - Not checked: real keyboard / mouse / pad input and the mouse capture (hidden runs have none); a map travel while possessed.
 - State: committed on `first-person-bhop`; not merged; Bhop.sce not put in build-dist\Distributable mods (waits for the user's word).
+- TEST FOLDER (user: "Make test folder"): `.TESTING BUILDS\Skate 3 Community Edition - Bhop` (tools/make_test_folder.py from the worktree,
+  build 105317 = 8dd03575, config.ini from the New Mods folder; launcher/assets/runtime/SCEPatchRuntime.dll restored after). Bhop.sce
+  installed + enabled in its launcher (profile default), synced to gamedata\plugins (signature accepted). Smoke: the folder's skate 3.exe
+  hidden with --mod first-person-bhop=on + the CS:GO bot: plugin from gamedata\plugins, first person, 5 location teleports. (The
+  playtest exe takes no map / `retail` arguments: passing them ended it at once with 0xC0000409, no log.) In game: Game Settings > Mods >
+  First Person Bhop > Enabled (off by default).
 
 RAM: THE 10 GB WAS THE MAP SHADER'S DRIVER COMPILES AND THE CHALLENGE VAULTS' SCHEMA COPIES (2026-12-08, branch `ram-usage` from CE main
   5dc7969d, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "ram usage is high asf like 10gb if thats needed then explain
