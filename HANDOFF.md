@@ -1,3 +1,15 @@
+BETTER PARTY PLAY: SCORING BOXES ON / OFF (2026-12-07/08, branch `party-scoring-boxes` from GitHub main 84f0c238, worktree
+  .claude/worktrees/party-scoring-boxes; user: "i want the actual retail scoring boxes to be visable on all the spot battles and 1upx",
+  "just like the courner outline"). Details: research/PARTY_PLAY.md section 29.
+- On: a Spot Battle's own SpotVolumes drawn in the world as cyan outlines (tools/deck_viewer/scoring_boxes.hpp). Off by default, on the
+  mod's page only (user: "i want it in the mod settings"; works in play). Display only: scoring unchanged. Local Party Play only.
+- 1-Ups draw nothing: none of them has a scoring area (their tricks count anywhere).
+- An earlier "lines count anywhere" rule on this branch was removed at the user's word; do not bring it back.
+- skate3_mods_check is built with /bigobj (its one test file passed the object format's section limit).
+- Checks: mods_builtin; hidden runs with pictures: The Kink, Rosalita Park, Grinds of Destiny (box shown), a 1-Up (none), the mod page On / Off by pad
+  and kept after a restart; ctest -E world_query_candidate 250/250. Not run: Skate 1 / Skate 2 spots, DLC spots, switching it mid-battle.
+- State: committed on `party-scoring-boxes` and pushed to GitHub main on the user's word (2026-12-08).
+
 ONLINE: SKATE SCHOOL AND SKATE 1'S SAN VAN AS FREE SKATE LOCATIONS (2026-12-07, branch `online-skate-school` from CE main 795401bc,
   worktree .claude/worktrees/online-skate-school; user: "there is no skate school location in online", "also add the skate 1
   freeskate locations aswell"). Details: research/ONLINE.md "Skate School and San Van free skates".

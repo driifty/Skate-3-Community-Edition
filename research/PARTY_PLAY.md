@@ -1122,3 +1122,16 @@ time is not as long for the host, i believe wispp has a fix for host drops on hi
   run 121 ticks in 2.017 s (two on one game, three on the other), `ots_univ_10_ol` (Skate 2's script) 121 ticks in 2.017 s
   on the player whose run ended, nothing on the one watching; the two games' state lines the same, `SHUTDOWN clean`. ctest -E
   world_query_candidate 247/247. NOT RUN: by hand on a pad; against a Skate 2 port player (nothing of it is on the wire).
+
+## 29. Better Party Play's Scoring Boxes (HOST display, 2026-12-07/08, branch `party-scoring-boxes`)
+
+- The boxes a Spot Battle line must touch are the challenge's `SpotVolumes` (RECOVERED from the spot_battle graph's bytecode:
+  entering sets `vars.InScoringBoundary`; leaving with a line begun sets ForceEnableScoring). `challenge_running` does not read
+  the larger `ScoringBoundary`. TU3 draws neither.
+- Scoring Boxes On (the mod's flag `show_boxes`, off by default, read twice a second) draws each SpotVolume's twelve edges as
+  world ribbons (tools/deck_viewer/scoring_boxes.hpp, `party_play::Host::spot_boxes`). HOST; nothing in the rules reads it.
+- Data: of the 44 playable Spot Battles in db.big + the packs, 43 have their boxes in the mission groups (41 one, one two, one
+  three). `ots_dwgh_01_ol` (Danny Way) misses its box, start and wait locators there.
+- 1-Ups: every one (15 base, 5 DLC) has empty SpotVolumes / ScoringBoundary / ChallengeBoundary and the objective
+  `1up_sequence_anywhere`. missions.big still holds per-round boxes for two of them, `_1up_univ_01` (5) and `_1up_univ_04` (14);
+  no record in db.big holds their ids (a byte search), so they look like leftovers of a cut rule and are not drawn.

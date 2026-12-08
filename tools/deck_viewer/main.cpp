@@ -471,6 +471,7 @@ static void career_story_save_team(skate3::viewer::host::RetailCareer& career){
 #include "skate3/assets/jpeg.hpp"
 #include "skate3/assets/cheat_codes.hpp" // ==== cheat codes ====
 #include "party_play_host.hpp" // ==== Party Play ==== TU3's party rounds (research/PARTY_PLAY.md)
+#include "scoring_boxes.hpp" // ==== Better Party Play ==== "Scoring Boxes"
 #include "custom_party_play.hpp" // HOST: a custom map's challenge boxes as Party Play and online games
 #include "online_challenge.hpp" // ==== online ==== an online challenge round: the same graphs on every player's facts
 #include "online_scenes.hpp"    // ==== online ==== the scenes a Skate 2 port game plays at a Skate 3 spot
@@ -17402,7 +17403,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // Type 1 items (S.K.A.T.E.'s glowing arena outline) need the challenge's own spline: `indicator_arena` finds it (Party Play:
             // party_play::Host::arena_spline; an online round: online_challenge.hpp arena_spline, the same search, since 2026-11-28).
             const auto draw_indicators=[&](const std::vector<party_play::Host::Indicator>& indicator_list,const char* indicator_tag,
-                                           const std::function<std::optional<viewer::IndicatorSplineTu3>(std::uint64_t)>& indicator_arena){
+                                           const std::function<std::optional<viewer::IndicatorSplineTu3>(std::uint64_t)>& indicator_arena,
+                                           const std::vector<assets::ArenaTriggerVolume>& boxes={}){ // boxes: Better Party Play's "Scoring Boxes"
                 if(trail_textures&&options.game_big_dir){
                     static std::vector<std::uint8_t> vi_rx2;static bool vi_read=false;
                     static std::map<std::uint64_t,location_ribbon::Style> styles;
@@ -17464,7 +17466,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         frame.add(*sp->second,st->second.ribbon,world_axes,centre,trail_style.colour_texture,trail_style.background_texture);
                     }
                     static std::size_t party_drawn=~std::size_t{0};if(frame.blocks.size()!=party_drawn){party_drawn=frame.blocks.size();std::cout<<indicator_tag<<" indicators drawn "<<frame.blocks.size()<<"\n";}
-                    std::vector<render::RibbonVertex> ribbon;std::vector<render::RibbonBatch> ribbon_batches;frame.append_to(ribbon,ribbon_batches);
+                    std::vector<render::RibbonVertex> ribbon;std::vector<render::RibbonBatch> ribbon_batches;for(const auto& box:boxes)scoring_boxes::append(box,{cam.x,cam.y,cam.z},ribbon,ribbon_batches);
+                    frame.append_to(ribbon,ribbon_batches);
                     viewer.set_ribbon_splines(std::move(frame.blocks));viewer.set_world_ribbons(std::move(ribbon),std::move(ribbon_batches));
                 }
             };
@@ -17722,7 +17725,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // the waiting players: every placed player but the one on show, at his spot (GetSpawnLocation's slot for his posID), upright on
                     // the spot's heading and stood on the ground below it
                     party_ghosts_step(0.f); // ==== Party Play ==== the waiting players as the last tick left them (stepped after every tick: demo_props_after)
-                    draw_indicators(party->indicators(),"PARTY_PLAY",[&](std::uint64_t arena_guid){return party->arena_spline(arena_guid);}); // VisualIndicators (the drawer above); the arena outline from the challenge's own mission group
+                    // ==== Better Party Play ==== "Scoring Boxes", read again twice a second (the pause menu switches it in play)
+                    static bool boxes_shown=false;static std::uint64_t boxes_read=~std::uint64_t{0};
+                    if(const auto half=viewer.presented_frames()/30;half!=boxes_read){boxes_read=half;boxes_shown=viewer::host::PauseMenuHost::party_flag("show_boxes",false);}
+                    draw_indicators(party->indicators(),"PARTY_PLAY",[&](std::uint64_t arena_guid){return party->arena_spline(arena_guid);},boxes_shown?party->spot_boxes():std::vector<assets::ArenaTriggerVolume>{}); // VisualIndicators (the drawer above); the arena outline from the challenge's own mission group
                     // the intro NIS's overlay channel: id 2 / 6 -> challenge/spotfound's BottomLeft intro (screen state 4), its outro as the
                     // NIS fades out (hud_spotfound.hpp)
                     if(auto* banner=menu->hud_spotfound_screen()){
