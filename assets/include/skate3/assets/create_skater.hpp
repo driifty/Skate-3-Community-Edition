@@ -235,6 +235,11 @@ struct Record {
     // row of the Props cigarette (is_smoking_prop): the drawn skater's cigarette smokes. The readable record keeps it ("smoke" line),
     // and so does the host text a skater setup carries (host_overlay_text); the profile save has no field for it.
     bool smoke = true;
+    // ==== full characters ==== (HOST, full_character.hpp) Body Mods > Characters: the picked character's id as 16 hex digits (a pack's
+    // "character": true entry, 0xCE61...), empty for none. The skater is then that character's glb, the board its own; what else the
+    // record wears stays as picked under it (None brings it back). The readable record keeps it ("character" line), and so does the host
+    // text a skater setup carries; the profile save has no field for it.
+    std::string character;
     const Stamp* stamp(int key) const { for (const auto& s : stamps) if (s.key == key) return &s; return nullptr; }
     void set_stamp(int key, std::string path, std::string material); // SetStampInformation (replace, or append below 5)
     void remove_stamp(int key) { std::erase_if(stamps, [key](const Stamp& s) { return s.key == key; }); } // RemoveStamp
@@ -384,8 +389,8 @@ struct CasSession {
     struct FeState {
         struct Menu { int current = 0, window = 0; std::vector<int> options; };
         std::vector<int> stack;                  // +5840 the menu stack
-        static constexpr std::size_t menu_count = 40;
-        std::array<Menu, menu_count> menus{};    // gCACMenu records plus the host's Custom Logos menu
+        static constexpr std::size_t menu_count = 41;
+        std::array<Menu, menu_count> menus{};    // gCACMenu records plus the host's Custom Logos menu (and the host's others after it)
         int banner = 0;                          // +6012: 0 Merchandise, 1 Body Mods, 2 Edit Skater
         int part_filter = 0, extra_filter = 0;   // +6028 option filter, +6036 the Filters menu choice
         std::uint16_t brand = 0xFFFF;            // the brand filter's sponsor name (+5260+16, a part string id)
@@ -393,6 +398,7 @@ struct CasSession {
         std::vector<int> parts;                  // +6040 (-2 = the remove entry, +6788)
         std::vector<int> stamps;                 // +6112 the stamp list (Misc parts; -2 = the remove entry +6792)
         std::vector<std::string> local_graphics;  // the Custom Logos list's local PNG references
+        std::vector<std::uint64_t> characters;   // ==== full characters ==== (HOST) Body Mods > Characters: 0 (None) then each character
         bool unlimited_logo_scaling = false;
         int tattoo_category = 0;                 // the Tattoo Categories row (cac_tattoo_category_order index)
         int tattoo_lower = 0;                    // +6064: 0 upper, 1 lower tattoo flow

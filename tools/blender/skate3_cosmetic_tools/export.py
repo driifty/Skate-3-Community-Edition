@@ -56,19 +56,21 @@ def check(scene):
 
 
 def picture(obj, skater_parts, path, size=256):
-    """The item on its skater, close on the item (the body faded behind it), as a transparent PNG."""
+    """The item on its skater, close on the item (the body faded behind it), as a transparent PNG. obj may be a list of objects
+    (a whole character: its meshes, framed together)."""
     scene = bpy.context.scene
+    targets = list(obj) if isinstance(obj, (list, tuple)) else [obj]
     saved = (scene.camera, scene.render.engine, scene.render.resolution_x, scene.render.resolution_y, scene.render.film_transparent,
              scene.render.filepath, scene.render.image_settings.file_format)
     hidden = []
     for o in scene.objects:
-        if o is not obj and o not in skater_parts and not o.hide_render:
+        if o not in targets and o not in skater_parts and not o.hide_render:
             o.hide_render = True
             hidden.append(o)
     cam_data = bpy.data.cameras.new("s3_picture")
     cam = bpy.data.objects.new("s3_picture", cam_data)
     scene.collection.objects.link(cam)
-    pts = [obj.matrix_world @ v.co for v in obj.data.vertices] or [Vector()]
+    pts = [t.matrix_world @ v.co for t in targets for v in t.data.vertices] or [Vector()]
     lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
     hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
     centre = (lo + hi) / 2
@@ -98,6 +100,23 @@ def picture(obj, skater_parts, path, size=256):
         for o in hidden:
             o.hide_render = False
     return path
+
+
+def write_pack(work, out_path):
+    """Packs the folder `work` as a .sce (a zip) when out_path ends in .sce, else copies it as a folder. Returns the path."""
+    out_path = bpy.path.abspath(out_path)
+    if out_path.lower().endswith(".sce"):
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
+        with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as z:
+            for root, _, files in os.walk(work):
+                for fn in files:
+                    full = os.path.join(root, fn)
+                    z.write(full, os.path.relpath(full, work).replace(os.sep, "/"))
+    else:
+        if os.path.isdir(out_path):
+            shutil.rmtree(out_path)
+        shutil.copytree(work, out_path)
+    return out_path
 
 
 def export_pack(scene, out_path, report=print):
@@ -201,18 +220,7 @@ def export_pack(scene, out_path, report=print):
             json.dump(info, f, indent=2)
         if thumb:
             shutil.copyfile(thumb, os.path.join(work, "thumb.png"))
-        out_path = bpy.path.abspath(out_path)
-        if out_path.lower().endswith(".sce"):
-            os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
-            with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as z:
-                for root, _, files in os.walk(work):
-                    for fn in files:
-                        full = os.path.join(root, fn)
-                        z.write(full, os.path.relpath(full, work).replace(os.sep, "/"))
-        else:
-            if os.path.isdir(out_path):
-                shutil.rmtree(out_path)
-            shutil.copytree(work, out_path)
+        out_path = write_pack(work, out_path)
         report("%d entries -> %s" % (len(entries), out_path))
         return entries
     finally:

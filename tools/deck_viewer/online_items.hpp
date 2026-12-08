@@ -308,6 +308,301 @@ inline assets::CustomCosmeticPack write_item_pack(const items::Item& item, const
     return assets::parse_custom_cosmetic_pack(json, dir);
 }
 
+// ---------------------------------------------------------------------------------------------------------------- full characters
+// ==== full characters ==== (assets/full_character.hpp; user 2026-12-08: "for stream, limit it to a set amount of verts if its too many
+// just load default skater") A character goes as ordinary S3CI version 1 items, so a server that checks items (the Rust port's
+// check_item) takes them unchanged:
+//   - its SKELETON: slot "CharacterSkeleton", model = the character's id (0xCE61...), material = how many parts follow, location
+//     "female" / "male"; a 4 x 4 picture (an item needs one) and one mesh whose points are the joints: joints = their names, positions =
+//     their rest positions, joint_index[0] = the parent (the joint itself for the root), one triangle (0, 0, 0).
+//   - each PART (a material's triangles, 65536 at most a part): slot "CharacterPart", model = the character's id, material = the part's
+//     key (0xCE62...), base_under_material = its index, location "opaque" / "mask" / "blend", cloth = the alpha cutoff (0 .. 0.5);
+//     pictures: image = base colour (the colour factor in it), normal (glTF's, OpenGL: flag NormalOpenGl), roughness = occlusion /
+//     roughness / metallic packed in R / G / B (the factors in it), emissive (the factor in it); one skinned mesh on every joint.
+// The manifest carries the skeleton under the character's id and the parts under their keys. A receiver builds the character only once
+// it holds every one of them, and only within the limits below (a modified sender gets the default skater too).
+inline constexpr std::size_t character_stream_vertices = 50000; // the most a character streams; past it, others see the default skater
+inline constexpr std::size_t character_stream_parts = 20;       // (the manifest's 24 items: the skeleton, the parts and a few board items)
+inline constexpr std::uint64_t character_part_tag = 0xCE62ull << 48;
+inline bool is_character_part_key(std::uint64_t key) { return (key >> 48) == 0xCE62u; }
+inline std::uint64_t character_part_key(std::uint64_t character, std::size_t index) {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    for (const char c : hex16(character) + ':' + std::to_string(index)) { h ^= static_cast<unsigned char>(c); h *= 0x100000001b3ull; }
+    return character_part_tag | (h & 0x0000FFFFFFFFFFFFull);
+}
+// The character a profile text names ("character" line), else 0.
+inline std::uint64_t worn_character(std::string_view text) {
+    for (std::size_t at = 0; at < text.size();) {
+        const auto end = std::min(text.find('\n', at), text.size());
+        const auto line = text.substr(at, end - at);
+        at = end + 1;
+        if (line.starts_with("character\t"))
+            if (const auto id = assets::parse_full_character(line.substr(10))) return *id;
+    }
+    return 0;
+}
+// A string the container's rules allow (letters and digits and `extra`, `max` at most), others made '_'.
+inline std::string wire_text(std::string_view s, std::string_view extra, std::size_t max, bool printable = false) {
+    std::string out;
+    for (const char c : s) {
+        if (out.size() >= max) break;
+        const auto u = static_cast<unsigned char>(c);
+        const bool ok = printable ? u >= 0x20 && u <= 0x7E && c != '"' && c != '\\' : std::isalnum(u) || extra.find(c) != std::string_view::npos;
+        out += ok ? c : '_';
+    }
+    return out.empty() && !printable ? std::string("x") : out;
+}
+// A picture as a container texture: a power of two of at most `max_side` (box-filtered down), BC1, or BC3 when any texel is not opaque.
+inline items::Item::Texture wire_texture(const assets::SkateTexture& t, std::uint8_t role, std::uint32_t max_side) {
+    assets::SkateTexture s = t;
+    while (s.width > max_side || s.height > max_side || (s.width & (s.width - 1)) || (s.height & (s.height - 1)) || s.width < 4 || s.height < 4) {
+        std::uint32_t w = 4, h = 4;
+        while (w * 2 <= std::min(s.width, max_side)) w *= 2;
+        while (h * 2 <= std::min(s.height, max_side)) h *= 2;
+        if (w == s.width && h == s.height) break;
+        assets::SkateTexture next;
+        next.width = w;
+        next.height = h;
+        next.rgba.resize(std::size_t(w) * h * 4);
+        for (std::uint32_t y = 0; y < h; ++y)
+            for (std::uint32_t x = 0; x < w; ++x) { // the source texels this one covers, averaged
+                const std::size_t x0 = std::size_t(x) * s.width / w, x1 = std::max<std::size_t>(x0 + 1, std::size_t(x + 1) * s.width / w);
+                const std::size_t y0 = std::size_t(y) * s.height / h, y1 = std::max<std::size_t>(y0 + 1, std::size_t(y + 1) * s.height / h);
+                for (std::size_t k = 0; k < 4; ++k) {
+                    unsigned sum = 0, count = 0;
+                    for (std::size_t sy = y0; sy < y1 && sy < s.height; ++sy)
+                        for (std::size_t sx = x0; sx < x1 && sx < s.width; ++sx) { sum += s.rgba[(sy * s.width + sx) * 4 + k]; ++count; }
+                    next.rgba[(std::size_t(y) * w + x) * 4 + k] = static_cast<std::uint8_t>(count ? sum / count : 255);
+                }
+            }
+        s = std::move(next);
+    }
+    bool alpha = false;
+    for (std::size_t i = 3; i < s.rgba.size() && !alpha; i += 4) alpha = s.rgba[i] != 255;
+    items::Item::Texture out;
+    out.role = role;
+    out.format = alpha ? items::Item::Bc3 : items::Item::Bc1;
+    out.width = static_cast<std::uint16_t>(s.width);
+    out.height = static_cast<std::uint16_t>(s.height);
+    out.data = assets::bc::encode(s.rgba.data(), s.width, s.height, alpha);
+    return out;
+}
+// This game's character `id` as its containers (the skeleton first, then the parts) under their manifest keys, or none (and `why`).
+inline std::optional<std::vector<std::pair<std::uint64_t, net::Bytes>>> make_character_items(std::uint64_t id, std::string& why) {
+    const auto c = assets::full_character(id);
+    if (!c) { why = "no pack of this game has that character"; return std::nullopt; }
+    assets::FullCharacterGlb glb;
+    try { glb = assets::read_full_character_glb(c->mesh); } catch (const std::exception& e) { why = e.what(); return std::nullopt; }
+    if (glb.vertex_count() > character_stream_vertices) {
+        why = "it has " + std::to_string(glb.vertex_count()) + " vertices (" + std::to_string(character_stream_vertices) + " at most go online): others see the default skater";
+        return std::nullopt;
+    }
+    const auto pack = wire_text(c->pack, "_.-", items::MAX_STRING_PACK), key = wire_text(c->key, "_.-() ", items::MAX_STRING_KEY - 8);
+    const auto name = wire_text(c->name, "", items::MAX_STRING_NAME, true);
+    std::vector<std::pair<std::uint64_t, net::Bytes>> out;
+    // its parts: each material's triangles, 65536 at most (and their points) a part
+    std::vector<items::Item> parts;
+    for (std::uint32_t m = 0; m < glb.materials.size(); ++m) {
+        const auto& mat = glb.materials[m];
+        std::vector<std::pair<std::size_t, std::uint32_t>> tris; // (primitive, first index)
+        for (std::size_t p = 0; p < glb.primitives.size(); ++p)
+            if (glb.primitives[p].material == m)
+                for (std::uint32_t t = 0; t + 2 < glb.primitives[p].indices.size(); t += 3) tris.emplace_back(p, t);
+        if (tris.empty()) continue;
+        // the pictures, factors baked in (shared by the material's parts)
+        std::vector<items::Item::Texture> textures;
+        {
+            assets::SkateTexture base;
+            if (mat.base) base = *mat.base;
+            else { base.width = base.height = 4; base.rgba.assign(64, 255); }
+            for (std::size_t i = 0; i < base.rgba.size(); i += 4)
+                for (std::size_t k = 0; k < 4; ++k) base.rgba[i + k] = static_cast<std::uint8_t>(std::clamp(base.rgba[i + k] * mat.colour[k] + .5f, 0.f, 255.f));
+            textures.push_back(wire_texture(base, items::Item::Image, static_cast<std::uint32_t>(items::MAX_TEXTURE_SIDE)));
+            if (mat.normal) textures.push_back(wire_texture(*mat.normal, items::Item::Normal, 512));
+            assets::SkateTexture orm;
+            orm.width = mat.metal_rough ? mat.metal_rough->width : mat.occlusion ? mat.occlusion->width : 4;
+            orm.height = mat.metal_rough ? mat.metal_rough->height : mat.occlusion ? mat.occlusion->height : 4;
+            orm.rgba.resize(std::size_t(orm.width) * orm.height * 4);
+            for (std::uint32_t y = 0; y < orm.height; ++y)
+                for (std::uint32_t x = 0; x < orm.width; ++x) {
+                    const auto texel = [&](const std::optional<assets::SkateTexture>& t, std::size_t k) -> float {
+                        if (!t || !t->width || !t->height) return 255.f;
+                        const std::size_t sx = std::size_t(x) * t->width / orm.width, sy = std::size_t(y) * t->height / orm.height;
+                        return t->rgba[(sy * t->width + sx) * 4 + k];
+                    };
+                    auto* o = &orm.rgba[(std::size_t(y) * orm.width + x) * 4];
+                    o[0] = static_cast<std::uint8_t>(texel(mat.occlusion, 0));
+                    o[1] = static_cast<std::uint8_t>(std::clamp(texel(mat.metal_rough, 1) * mat.roughness + .5f, 0.f, 255.f));
+                    o[2] = static_cast<std::uint8_t>(std::clamp(texel(mat.metal_rough, 2) * mat.metallic + .5f, 0.f, 255.f));
+                    o[3] = 255;
+                }
+            textures.push_back(wire_texture(orm, items::Item::Roughness, 512));
+            if (mat.emissive || mat.emissive_factor != std::array<float, 3>{0, 0, 0}) {
+                assets::SkateTexture e;
+                if (mat.emissive) e = *mat.emissive;
+                else { e.width = e.height = 4; e.rgba.assign(64, 255); }
+                for (std::size_t i = 0; i < e.rgba.size(); i += 4)
+                    for (std::size_t k = 0; k < 3; ++k) e.rgba[i + k] = static_cast<std::uint8_t>(std::clamp(e.rgba[i + k] * mat.emissive_factor[k] + .5f, 0.f, 255.f));
+                textures.push_back(wire_texture(e, items::Item::Emissive, 512));
+            }
+        }
+        for (std::size_t first = 0; first < tris.size(); first += items::MAX_INDICES / 3) {
+            items::Item part;
+            part.flags = items::Item::Pbr | (mat.normal ? items::Item::NormalOpenGl : 0);
+            part.pack = pack;
+            part.name = wire_text(mat.name, "", items::MAX_STRING_NAME, true);
+            part.slot = "CharacterPart";
+            part.location = mat.alpha == 1 ? "mask" : mat.alpha == 2 ? "blend" : "opaque";
+            part.cloth = std::clamp(mat.cutoff, 0.f, 0.5f);
+            part.model = id;
+            part.textures = textures;
+            items::Item::Shape s;
+            s.role = items::Item::Mesh;
+            for (const auto& j : glb.joints) s.joints.push_back(j.name);
+            std::map<std::pair<std::size_t, std::uint32_t>, std::uint32_t> point; // (primitive, vertex) -> this part's
+            const auto end = std::min(tris.size(), first + items::MAX_INDICES / 3);
+            for (std::size_t t = first; t < end; ++t)
+                for (std::uint32_t k = 0; k < 3; ++k) {
+                    const auto& prim = glb.primitives[tris[t].first];
+                    const auto v = prim.indices[tris[t].second + k];
+                    auto [it, fresh] = point.emplace(std::pair{tris[t].first, v}, static_cast<std::uint32_t>(s.positions.size()));
+                    if (fresh) {
+                        if (s.positions.size() >= items::MAX_VERTICES) { why = "a material has more than 65535 points in one part"; return std::nullopt; }
+                        for (const float x : prim.positions[v]) if (!(std::abs(x) <= 8.f)) { why = "it reaches past 8 m"; return std::nullopt; }
+                        for (const float x : prim.uvs[v]) if (!(std::abs(x) <= 64.f)) { why = "it has UVs past 64"; return std::nullopt; }
+                        s.positions.push_back(prim.positions[v]);
+                        s.normals.push_back(prim.has_normals ? prim.normals[v] : std::array<float, 3>{0, 0, 0});
+                        s.uvs.push_back(prim.uvs[v]);
+                        s.joint_index.push_back(prim.joints[v]);
+                        s.weights.push_back(prim.weights[v]);
+                    }
+                    s.indices.push_back(it->second);
+                }
+            part.meshes.push_back(std::move(s));
+            parts.push_back(std::move(part));
+        }
+    }
+    if (parts.empty()) { why = "it has no triangles"; return std::nullopt; }
+    if (parts.size() > character_stream_parts) { why = "it makes " + std::to_string(parts.size()) + " parts (" + std::to_string(character_stream_parts) + " at most go online)"; return std::nullopt; }
+    // the skeleton
+    items::Item skeleton;
+    skeleton.pack = pack;
+    skeleton.key = key;
+    skeleton.name = name;
+    skeleton.slot = "CharacterSkeleton";
+    skeleton.location = c->female ? "female" : "male";
+    skeleton.model = id;
+    skeleton.material = parts.size();
+    {
+        items::Item::Texture blank;
+        blank.role = items::Item::Image;
+        blank.format = items::Item::Bc1;
+        blank.width = blank.height = 4;
+        blank.data.assign(8, 0);
+        skeleton.textures.push_back(std::move(blank));
+        items::Item::Shape s;
+        s.role = items::Item::Mesh;
+        for (std::size_t j = 0; j < glb.joints.size(); ++j) {
+            const auto& joint = glb.joints[j];
+            for (const float x : joint.rest) if (!(std::abs(x) <= 8.f)) { why = "a bone is more than 8 m out"; return std::nullopt; }
+            s.joints.push_back(joint.name);
+            s.positions.push_back(joint.rest);
+            s.normals.push_back({0, 1, 0});
+            s.uvs.push_back({0, 0});
+            s.joint_index.push_back({static_cast<std::uint8_t>(joint.parent < 0 ? j : static_cast<std::size_t>(joint.parent)), 0, 0, 0});
+            s.weights.push_back({1, 0, 0, 0});
+        }
+        s.indices = {0, 0, 0};
+        skeleton.meshes.push_back(std::move(s));
+    }
+    std::size_t total = 0;
+    const auto add = [&](std::uint64_t k, const items::Item& item) {
+        auto bytes = items::encode_item(item);
+        if (bytes.size() > items::MAX_ITEM) throw std::runtime_error("a part is over 8 MiB (smaller pictures)");
+        total += bytes.size();
+        out.emplace_back(k, std::move(bytes));
+    };
+    try {
+        add(id, skeleton);
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            parts[i].key = key + "." + std::to_string(i);
+            parts[i].material = character_part_key(id, i);
+            parts[i].base_under_material = i;
+            add(parts[i].material, parts[i]);
+        }
+    } catch (const std::exception& e) { why = e.what(); return std::nullopt; }
+    if (total > items::MAX_MANIFEST_BYTES) { why = "its items are over 32 MiB together"; return std::nullopt; }
+    return out;
+}
+// A character from the items its player announced (every one checked by decode_item): the glb the builder takes. Throws naming what does
+// not fit (a part of another character, a joint loop, past the limits a sender keeps to).
+inline assets::FullCharacterGlb assemble_character(const items::Item& skeleton, const std::vector<const items::Item*>& parts) {
+    if (skeleton.slot != "CharacterSkeleton" || skeleton.meshes.size() != 1) throw std::runtime_error("not a character's skeleton");
+    const auto& sk = skeleton.meshes[0];
+    const std::size_t n = sk.joints.size();
+    if (!n || sk.positions.size() != n || sk.joint_index.size() != n) throw std::runtime_error("a skeleton whose points are not its joints");
+    if (parts.empty() || parts.size() != skeleton.material || parts.size() > character_stream_parts) throw std::runtime_error("not every part came");
+    assets::FullCharacterGlb glb;
+    // the joints, parent first
+    std::vector<std::int32_t> parent(n), order_of(n, -1);
+    for (std::size_t j = 0; j < n; ++j) parent[j] = sk.joint_index[j][0] == j ? -1 : static_cast<std::int32_t>(sk.joint_index[j][0]);
+    std::vector<std::size_t> order;
+    for (std::size_t pass = 0; order.size() < n && pass <= n; ++pass)
+        for (std::size_t j = 0; j < n; ++j)
+            if (order_of[j] < 0 && (parent[j] < 0 || order_of[static_cast<std::size_t>(parent[j])] >= 0)) { order_of[j] = static_cast<std::int32_t>(order.size()); order.push_back(j); }
+    if (order.size() != n) throw std::runtime_error("its bones loop");
+    std::set<std::string> names;
+    for (const auto j : order) {
+        auto upper = sk.joints[j];
+        for (auto& ch : upper) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        if (!names.insert(upper).second) throw std::runtime_error("two bones share a name");
+        glb.joints.push_back({sk.joints[j], parent[j] < 0 ? -1 : order_of[static_cast<std::size_t>(parent[j])], sk.positions[j]});
+    }
+    std::size_t vertices = 0;
+    for (const auto* part : parts) {
+        if (!part || part->slot != "CharacterPart" || part->model != skeleton.model || part->meshes.size() != 1) throw std::runtime_error("a part of another character");
+        const auto& s = part->meshes[0];
+        if (s.joints != sk.joints) throw std::runtime_error("a part on another skeleton");
+        vertices += s.positions.size();
+        if (vertices > character_stream_vertices) throw std::runtime_error("more than " + std::to_string(character_stream_vertices) + " vertices");
+        auto& mat = glb.materials.emplace_back();
+        mat.name = part->name;
+        mat.metallic = mat.roughness = 1.f; // (baked into the packed map)
+        mat.alpha = part->location == "mask" ? 1 : part->location == "blend" ? 2 : 0;
+        mat.cutoff = part->cloth > 0.f ? part->cloth : 0.5f;
+        for (const auto& t : part->textures) {
+            assets::SkateTexture rgba;
+            rgba.width = t.width;
+            rgba.height = t.height;
+            rgba.rgba = assets::bc::decode(t.data.data(), t.width, t.height, t.format == items::Item::Bc3);
+            if (t.role == items::Item::Image) mat.base = rgba;
+            else if (t.role == items::Item::Normal) mat.normal = rgba;
+            else if (t.role == items::Item::Roughness) { mat.metal_rough = rgba; mat.occlusion = std::move(rgba); }
+            else if (t.role == items::Item::Emissive) { mat.emissive = std::move(rgba); mat.emissive_factor = {1, 1, 1}; }
+        }
+        auto& prim = glb.primitives.emplace_back();
+        prim.material = static_cast<std::uint32_t>(glb.materials.size() - 1);
+        prim.positions = s.positions;
+        prim.uvs = s.uvs;
+        prim.indices = s.indices;
+        prim.has_normals = std::any_of(s.normals.begin(), s.normals.end(), [](const auto& v) { return v[0] != 0 || v[1] != 0 || v[2] != 0; });
+        prim.normals = s.normals;
+        for (auto& v : prim.normals) { const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); if (l > 1e-6f) for (auto& c : v) c /= l; }
+        prim.joints.resize(s.positions.size());
+        prim.weights.resize(s.positions.size());
+        for (std::size_t i = 0; i < s.positions.size(); ++i) {
+            float total = 0;
+            for (std::size_t k = 0; k < 4; ++k) total += s.weights[i][k];
+            if (!(total > 0)) throw std::runtime_error("a point without bone weights");
+            for (std::size_t k = 0; k < 4; ++k) {
+                prim.joints[i][k] = static_cast<std::uint8_t>(order_of[s.joint_index[i][k]]);
+                prim.weights[i][k] = s.weights[i][k] / total;
+            }
+        }
+    }
+    return glb;
+}
+
 // Whether `key` names an item of the pack `item` came from (pack id and entry), after it was applied.
 inline bool key_is_item(std::uint64_t key, const items::Item& item) {
     if (assets::is_custom_cosmetic_model(key)) {
@@ -432,6 +727,11 @@ public:
         return users;
     }
     void mark_failed(const items::Hash& hash) { failed_.insert(hash); done_.erase(hash); }
+    // ==== full characters ==== what a player announced (null: nothing)
+    const std::vector<items::ItemRef>* worn_by(std::uint64_t user) const {
+        const auto it = wearing_.find(user);
+        return it == wearing_.end() ? nullptr : &it->second;
+    }
 
 private:
     struct Incoming { std::uint32_t size = 0; net::Bytes data; std::uint64_t key = 0; };

@@ -146,6 +146,35 @@ def test_mesh_items_and_wear_styles_are_valid(tmp_path: Path) -> None:
     assert [i.name for i in shown] == ["Crop", "off", "Pleated Mini"] and shown[0].wear_style and shown[2].base_under
 
 
+def test_full_characters_are_valid(tmp_path: Path) -> None:
+    """==== full characters ==== a pack of whole skaters (the Blender kit's Export Character): no model, no image, a glb and its gender."""
+    from backend.cosmetics import check_cosmetics, items_of
+    items = [{"id": "robot", "name": "Robot", "character": True, "gender": "male", "mesh_file": "robot.glb", "thumbnail": "robot_thumb.png"},
+             {"id": "tall", "character": True, "gender": "female", "mesh_file": "tall.glb"}]
+    files = {"mod/robot.glb": GLB, "mod/robot_thumb.png": PNG, "mod/tall.glb": GLB}
+    info = cosmetics_info("characters", items)
+    package = make_cosmetics_sce(tmp_path / "characters.sce", info, files)
+    with zipfile.ZipFile(package) as archive:
+        robot, tall = check_cosmetics(info, archive.namelist(), archive.read).items
+    assert robot.character == "male" and robot.mesh == "mod/robot.glb" and robot.name == "Robot" and "full character" in robot.shading_label
+    assert tall.character == "female" and tall.name == "tall"
+    assert [i.character for i in items_of(info)] == ["male", "female"]
+
+
+@pytest.mark.parametrize("item, files, message", [
+    ({"character": True, "mesh_file": "c.glb"}, {"mod/c.glb": GLB}, "gender"),
+    ({"character": True, "gender": "male"}, None, "needs a \"mesh_file\""),
+    ({"character": "yes", "gender": "male", "mesh_file": "c.glb"}, {"mod/c.glb": GLB}, "\"character\" must be"),
+    ({"character": True, "gender": "male", "mesh_file": "c.glb", "thumbnail": "gone.png"}, {"mod/c.glb": GLB}, "thumbnail"),
+])
+def test_bad_full_characters_are_refused(tmp_path: Path, item: dict, files: dict | None, message: str) -> None:
+    from backend.cosmetics import check_cosmetics
+    info = cosmetics_info("bad", [item])
+    package = make_cosmetics_sce(tmp_path / "bad.sce", info, files or {})
+    with zipfile.ZipFile(package) as archive, pytest.raises(ValidationError, match=re.escape(message)):
+        check_cosmetics(info, archive.namelist(), archive.read)
+
+
 @pytest.mark.parametrize("item, files, message", [
     ({"model": "shortsleeve_tshirt_female", "wear_style": "yes", "mesh_file": "s.glb"}, None, "wear_style"),
     ({"model": "shortsleeve_tshirt_female", "wear_style": True}, None, "needs a \"mesh_file\""),

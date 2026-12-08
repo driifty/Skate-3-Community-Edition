@@ -78,6 +78,7 @@ show it), **A** steps to the next value, **B** goes back.
 | Frame Rate Cap | `max_fps` | at once (Off = no cap; F3 still switches a cap off and on) |
 | Input Delay | `input_delay_ms` | at once: the game reads every controller this many ms late, in 1 ms steps (Off, 1, 2 ... 500 ms); the game reads the pad once a tick (about 17 ms), so it plays as the nearest whole tick |
 | Online Speed | `online_speed` | at once |
+| Custom Meshes | `online_custom_meshes` | the next look a player sends: off, other players' full characters show as the default skater (their files are not even fetched) and their custom items with a mesh of their own as the game's own item; custom pictures still show |
 | 1.0 Bounce Pop | `v10_bounce_pop` | at once (F5 does the same in play) |
 | Barrier Break | `skate_barrier_break` | at once (the next challenge) |
 | Brightness | `exposure_ev` | at once (the Up / Down keys do the same) |
@@ -511,6 +512,27 @@ items (the Skate 2 Rust port's server with the custom items extension; research/
 sends each item once through the server (its pictures at most 1024 pixels a side, its meshes as they are, at most 8 MiB an item), and
 theirs checks it and builds it onto your skater. They are not added to their Edit Skater. Skate 2 players and servers without the
 extension see you as before.
+
+**Full characters.** A pack entry with `"character": true` is a whole skater in one `.glb`: its own body, clothes and hair, on a
+skeleton you may reshape. Pick one in Edit Skater under **Body Mods > Characters** (the first row once a pack brings one; **None** gives
+you your own skater back, dressed as you left them). Your board stays yours, and the Merchandise and Body Mods rows say "hidden under
+your character" while one is picked.
+
+```json
+{"id": "robot", "name": "Robot", "character": true, "gender": "male", "mesh_file": "robot.glb", "thumbnail": "robot_thumb.png"}
+```
+
+The `.glb` has one armature with every mesh skinned to it (or parented to one of its bones), UVs on every mesh, glTF PBR materials
+with their pictures in the file (at most 16 materials, 250,000 points and 255 bones). Bones named as the game's (Hips, Spine, LeftArm
+... as the Blender kit's skeleton names them) are animated by the game. You may move them, which makes the character taller, shorter or
+longer-armed: the game turns each bone as it turns its own and places it from your bone positions, and the hips are raised or
+lowered by your difference, so longer legs still stand on the board. Bones of other names (a tail, ears, a chain) must hang under a
+game bone and follow it. `gender` is the game skeleton it was made on. The Blender kit makes these: its **Full Character** panel
+(docs/COSMETIC_KIT.md) starts from the game's skater, checks the rules above and exports the pack.
+
+Online, other Community Edition players see your character on a server that carries custom items: it goes as items the server
+already takes (its skeleton, then each material). Over 50,000 points it is not sent and others see the default skater, and so does
+anyone who turns **Custom Meshes** off in Mods > Other.
 
 **Cosmetic Builder.** The launcher makes packs for you in developer mode (Settings > Developer > Developer mode, then the
 Cosmetic Builder button in the sidebar): name the pack, add items, pick each item's model from the alias list, drop its images

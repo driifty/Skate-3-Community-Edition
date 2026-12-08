@@ -17,7 +17,7 @@ from mathutils import Vector
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import skate3_cosmetic_tools as kit_addon  # noqa: E402
-from skate3_cosmetic_tools import export, skaters  # noqa: E402
+from skate3_cosmetic_tools import character, export, skaters  # noqa: E402
 
 failures = []
 
@@ -46,6 +46,116 @@ def material(obj, rgb, metallic=0.0, roughness=0.5):
 
 def bone_head(arm, name):
     return arm.matrix_world @ arm.data.bones[name].head_local
+
+
+def character_test(out_dir):
+    """A full character: New Character, a leg bone moved, an added bone with a mesh, Check, Export, and the pack read back."""
+    import re
+    bpy.ops.wm.read_factory_settings(use_empty=True)  # (the item test above changed the spawned skater)
+    scene = bpy.context.scene
+    bpy.ops.s3cos.new_character(gender="female")
+    arm = character.find(bpy.context)
+    check(arm is not None and arm[character.TAG] == "female", "New Character makes a female character")
+    check(len(character.meshes_of(arm)) >= 5 and all(not o.hide_select for o in character.meshes_of(arm)), "its body meshes are editable")
+    orig_arm, orig_parts = skaters.skater("female")
+    check(all(m.object is orig_arm for p in orig_parts for m in p.modifiers if m.type == "ARMATURE"), "the spawned skater is untouched")
+    errors, warnings, info = character.check(arm)
+    check(not errors, "a fresh character passes Check (%s)" % "; ".join(errors))
+    n_game = len(arm.data.bones)
+    # the leg bone down 5 cm, a tail bone under the hips with a small mesh on it
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    leg = arm.data.edit_bones["LeftUpLeg"]
+    leg.head.z -= 0.05
+    hips = arm.data.edit_bones["Hips"]
+    tail = arm.data.edit_bones.new("TailBase")
+    tail.head = hips.head + Vector((0, 0.1, -0.05))
+    tail.tail = tail.head + Vector((0, 0.15, -0.05))
+    tail.parent = hips
+    bpy.ops.object.mode_set(mode="OBJECT")
+    head = arm.data.bones["TailBase"].head_local.copy()
+    bpy.ops.mesh.primitive_cube_add(location=head, size=0.06)
+    cube = bpy.context.object
+    cube.name = "tail mesh"
+    material(cube, (0.9, 0.3, 0.1))
+    bpy.ops.object.transform_apply(location=True)
+    cube.vertex_groups.new(name="TailBase").add(list(range(len(cube.data.vertices))), 1.0, "REPLACE")
+    cube.parent = arm
+    mod = cube.modifiers.new("Skeleton", "ARMATURE")
+    mod.object = arm
+    errors, warnings, info = character.check(arm)
+    print("     ", info, warnings)
+    check(not errors, "Check: no errors after the edits (%s)" % "; ".join(errors))
+    check("1 moved" in info[0] and "1 added" in info[0], "Check counts 1 moved and 1 added (%s)" % info[0])
+    # a bad name is reported, and Fix Bone Names renames it
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    hips = arm.data.edit_bones["Hips"]
+    bad = arm.data.edit_bones.new("Bone.001")
+    bad.head, bad.tail = hips.head + Vector((0.1, 0, 0)), hips.head + Vector((0.1, 0, 0.1))
+    bad.parent = hips
+    bpy.ops.object.mode_set(mode="OBJECT")
+    errors, _, _ = character.check(arm)
+    check(any("Bone.001" in e for e in errors), "a bone named Bone.001 is reported")
+    bpy.ops.s3cos.fix_character_names()
+    errors, _, _ = character.check(arm)
+    check(not errors and "Bone_001" in arm.data.bones, "Fix Bone Names renames it (%s)" % "; ".join(errors))
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    arm.data.edit_bones.remove(arm.data.edit_bones["Bone_001"])
+    bpy.ops.object.mode_set(mode="OBJECT")
+    # an unweighted mesh is reported
+    cube.vertex_groups.clear()
+    check(any("no bone weight" in e for e in character.check(arm)[0]), "points with no bone weight are reported")
+    cube.vertex_groups.new(name="TailBase").add(list(range(len(cube.data.vertices))), 1.0, "REPLACE")
+    # export
+    scene.s3_char.name = "Test Robot"
+    sce = os.path.join(out_dir, "test_robot.sce")
+    lines = []
+    entry = character.export_character(arm, "Test Robot", "test_robot", sce, author="kit test", report=lines.append)
+    for line in lines:
+        print("     ", line)
+    z = zipfile.ZipFile(sce)
+    names = set(z.namelist())
+    info = json.loads(z.read("info.json"))
+    e = info["cosmetic_data"][0]
+    check(info["type"] == "cosmetics_texture" and info["name"] == "Test Robot" and len(info["cosmetic_data"]) == 1, "info.json is a one-entry cosmetics pack")
+    check(e == {"id": "test_robot", "name": "Test Robot", "character": True, "gender": "female", "mesh_file": "test_robot.glb",
+                "thumbnail": "test_robot_thumb.png"}, "the entry is the game's format (%s)" % e)
+    check({"info.json", "mod/test_robot.glb", "mod/test_robot_thumb.png"} <= names, "the pack holds the glb and its picture (%s)" % sorted(names))
+    data = z.read("mod/test_robot.glb")
+    g = glb_json(data)
+    check(len(g.get("skins", [])) == 1, "exactly one skin")
+    skin = g["skins"][0]
+    joint_names = [g["nodes"][j]["name"] for j in skin["joints"]]
+    check(all(re.match(r"^[A-Za-z0-9_]{1,48}$", n) for n in joint_names) and len({n.lower() for n in joint_names}) == len(joint_names),
+          "bone names are valid and unique (%d joints)" % len(joint_names))
+    check(len(joint_names) == n_game + 1, "every game bone plus TailBase is a joint (%d)" % len(joint_names))
+    check("inverseBindMatrices" in skin, "inverseBindMatrices are there")
+    parent = {c: i for i, n in enumerate(g["nodes"]) for c in n.get("children", [])}
+    game = set(json.loads(arm["s3_game_bones"]))
+    node = joint_names.index("TailBase") and next(i for i, n in enumerate(g["nodes"]) if n.get("name") == "TailBase")
+    chain = []
+    while node in parent:
+        node = parent[node]
+        chain.append(g["nodes"][node]["name"])
+    check(chain and chain[0] == "Hips" and chain[0] in game, "TailBase hangs under the game's Hips (%s)" % chain[:3])
+    points = 0
+    for m in g["meshes"]:
+        for p in m["primitives"]:
+            a = p["attributes"]
+            check(all(k in a for k in ("POSITION", "TEXCOORD_0", "JOINTS_0", "WEIGHTS_0")), "a primitive has UVs, joints and weights")
+            points += g["accessors"][a["POSITION"]]["count"]
+    moved_head = [n for n in g["nodes"] if n.get("name") == "LeftUpLeg"][0]
+    print("      glb: %d joints (%d added), %d points, %d materials, LeftUpLeg node %s" % (len(joint_names), len(joint_names) - len(game & set(joint_names)),
+                                                                                       points, len(g.get("materials", [])), moved_head.get("translation")))
+    check(len(g.get("materials", [])) >= 1 and "images" in g, "materials and embedded images are in the glb")
+    # a moved skeleton is reported
+    arm.location.x = 1
+    check(any("moved" in e for e in character.check(arm)[0]), "a moved skeleton is reported")
+    bpy.ops.s3cos.fix_character_transforms()
+    check(not character.check(arm)[0], "Apply Transforms fixes it")
+    return True
 
 
 def run(out_dir, tool=None):
@@ -180,6 +290,7 @@ def run(out_dir, tool=None):
         run_tool = subprocess.run([os.path.abspath(tool), "check", folder], capture_output=True, text=True, timeout=600)
         print(run_tool.stdout[-3000:])
         check(run_tool.returncode == 0 and "CUSTOM_COSMETICS 6 items in Edit Skater" in run_tool.stdout, "the game reads the pack: 6 items in Edit Skater")
+    character_test(out_dir)
     print("KIT TESTS: %d failed" % len(failures))
     return not failures
 
