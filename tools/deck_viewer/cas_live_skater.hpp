@@ -10,6 +10,7 @@
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/assets/custom_cosmetics.hpp"
+#include "skate3/assets/full_character.hpp"
 #include "skate3/assets/foreign_cosmetics.hpp"
 #include "skate3/assets/griptape.hpp"
 #include "skate3/assets/ropa.hpp"
@@ -19,6 +20,8 @@
 #include <chrono>
 #include <cstdio>
 #include <unordered_map>
+#include <filesystem>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <map>
@@ -58,6 +61,9 @@ public:
         // ==== Custom Cosmetics meshes ==== (HOST) a top with its own shape: the bare torso whose uncovered skin shows (by slot)
         struct Skin { std::uint64_t asset = 0, material = 0; };
         std::map<std::string, Skin> skins;
+        // ==== full characters ==== (HOST, full_character.hpp) the "character" line: the skater is that character's glb (0: none). The
+        // parts stay listed: the board is built from them, and the character's look falls back to them where it cannot be built.
+        std::uint64_t character = 0;
         assets::FaceHairLook face; // ==== face hair ==== (HOST) the head's brow colour and facial hair style (tint lines FaceBrow / FaceHair_<style>)
         assets::GripLook grip; // ==== griptape ==== (HOST) tint lines GripColour / GripGraphic_<material>, the stamp_png line GripGraphic
         bool male = true;
@@ -131,6 +137,9 @@ public:
                 key << line << '\n'; shape << line << '\n';
             } else if (f[0] == "male" && f.size() >= 2) { r.male = f[1] != "0"; key << line << '\n'; shape << line << '\n'; }
             else if (f[0] == "skin" && f.size() >= 4) { r.skins[f[1]] = {hex(f[2]), hex(f[3])}; key << line << '\n'; shape << line << '\n'; }
+            else if (f[0] == "character" && f.size() >= 2) { // ==== full characters ==== (HOST) the skater is this character's glb
+                if (const auto id = assets::parse_full_character(f[1])) { r.character = *id; key << line << '\n'; shape << line << '\n'; }
+            }
         }
         // ==== body base ==== the body's game (its head's) and the gender, on every part
         auto body = assets::CosmeticSource::skate3;
@@ -166,6 +175,12 @@ public:
         }
     }
     bool ready() const { return db_ && banks_; }
+    // ==== full characters ==== (HOST, full_character.hpp) the game's default skater of a gender as profile text (main.cpp
+    // default_recipe_text): the skeleton a character's glb stands on (its joints, their binds). Set by the host when it opens this.
+    std::function<std::optional<std::string>(bool female)> default_profile;
+    // ==== full characters ==== the game's skater a character of that gender stands on (composed once; online_items.hpp builds another
+    // player's character on it). Throws when the game data has none.
+    std::shared_ptr<const assets::SkaterModel> full_character_skeleton(bool female) { return character_reference(female); }
     const assets::CasBankContext* banks() const { return banks_.get(); } // ==== Free Play characters ==== marquee_skater.hpp builds pros with them
     bool busy() const { return job_.valid(); }
     std::shared_ptr<const assets::CasDb> db() const { return db_; } // ==== saves ==== Edit Skater's recipe rebuild (CasSession::recipe_db)
@@ -278,6 +293,7 @@ public:
             // ==== Custom Cosmetics ==== what its pack items were built from (custom_cosmetics_build_current: the caches rebuild on a change)
             std::vector<std::uint64_t> materials;
             for (const auto& p : r.parts) { materials.push_back(p.material); materials.push_back(p.asset); } // (a mesh wear style: its model)
+            if (r.character) materials.push_back(r.character); // ==== full characters ==== its glb
             assets::save_custom_cosmetics_build_stamp(out, materials);
             return true;
         } catch (const std::exception& e) { std::cout << "CAS save failed: " << e.what() << '\n'; return false; }
@@ -383,6 +399,15 @@ private:
                 std::cout << "CAS Skate 1 " << p.slot << " " << model->second.name << ": " << g->model.skin->joint_names.size() - rebound
                           << " joints without a Skate 3 bind (kept their own)\n";
         }
+        // ==== foreign cosmetics ==== (user, 2026-12-08: "option 3 on some hats broken", "its male option 3 black hat") Skate 2's trucker cap
+        // at 45 degrees right (trucker_cap_45right_male: the Style row's Option 3 of all eleven Skate 2 truckers) is skinned to Skate 2's
+        // whole head rig, 53 joints (most points on HeadEnd and Face, the rest on its eye, brow and hair joints), where every other Skate 2
+        // cap hangs on Head alone (foreign_cosmetics_tests SKATE3_HAT_MESHES). On Skate 3's head those joints do not stand where Skate 2's
+        // did, and the cap was pulled up out of shape with the head showing through. A cap is rigid on the head: every point of a Skate 2
+        // hat goes on Head with its whole weight, its bind-pose shape kept (the other Skate 2 caps are already so: no change for them).
+        if (source == assets::CosmeticSource::skate2 && p.slot == "Hat" && g->model.skin)
+            if (const auto moved = assets::hat_rigid_on_head(*g); moved)
+                std::cout << "CAS Skate 2 Hat " << model->second.name << ": " << moved << " points moved onto Head (the cap was skinned to Skate 2's face and hair joints)\n";
         // ==== marquee items ==== every marquee part moved from its character's skeleton onto Skate 3's of the skater's gender
         // (skate3_binds): each point by its joints' bind moves blended by its weights, then bound with Skate 3's joints. The characters'
         // bodies bind within 1 cm of Skate 3's male (foreign_cosmetics_tests SKATE3_MARQUEE_SURVEY), their face rigs 2-5 cm apart (user
@@ -888,7 +913,90 @@ private:
         return materials_.emplace(key.str(), std::move(built)).first->second;
     }
     // remember: the shown skater for morphed() (only for the set's builds)
+    // ==== full characters ==== (HOST, full_character.hpp) the game's default skater of a gender, composed once: the skeleton a
+    // character stands on (its skin's joints and binds) and the game's front faces
+    std::shared_ptr<const assets::SkaterModel> character_reference(bool female) {
+        {
+            std::lock_guard lock(cache_mutex_);
+            if (const auto it = references_.find(female); it != references_.end()) return it->second;
+        }
+        std::optional<std::string> text;
+        {
+            static std::mutex profile_mutex; // (the host's session reads its tables: one at a time)
+            std::lock_guard lock(profile_mutex);
+            if (default_profile) text = default_profile(female);
+        }
+        if (!text) throw std::runtime_error(std::string("the game's default ") + (female ? "female" : "male") + " skater cannot be read");
+        const auto d = parse(*text);
+        std::vector<Geometry> held;
+        std::vector<const assets::CasPartGeometry*> raw;
+        for (const auto& p : d.parts) {
+            if (board_slot(p.slot)) continue;
+            try { held.push_back(geometry(p)); raw.push_back(held.back().get()); }
+            catch (const std::exception& e) { std::cout << "FULL_CHARACTER default skater part " << p.slot << ": " << e.what() << '\n'; }
+        }
+        if (raw.empty()) throw std::runtime_error("the game's default skater has no parts");
+        auto model = std::make_shared<const assets::SkaterModel>(assets::compose_cas_skater(raw, {}));
+        std::lock_guard lock(cache_mutex_);
+        return references_.emplace(female, std::move(model)).first->second;
+    }
+    // The skater from a character's glb (read and built once, again when the file changes); nullopt (logged) when the character is not
+    // installed or cannot be built: the record's own look is built instead.
+    std::optional<Built> build_character(const Request& r, const Request* remember) {
+        const auto c = assets::full_character(r.character);
+        if (!c) {
+            std::cout << "FULL_CHARACTER 0x" << std::hex << r.character << std::dec << " is not installed: the skater's own look\n";
+            return std::nullopt;
+        }
+        try {
+            std::error_code ec;
+            const auto time = skate3::io::last_write_time(c->mesh, ec);
+            std::shared_ptr<const assets::FullCharacterBuild> built;
+            {
+                std::lock_guard lock(cache_mutex_);
+                if (character_built_ && character_id_ == c->id && character_time_ == time) built = character_built_;
+            }
+            if (!built) {
+                const auto began = std::chrono::steady_clock::now();
+                const auto glb = assets::read_full_character_glb(c->mesh);
+                const auto reference = character_reference(c->female);
+                built = std::make_shared<const assets::FullCharacterBuild>(assets::build_full_character(glb, *reference, c->name));
+                std::cout << "FULL_CHARACTER \"" << c->name << "\" built in "
+                          << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << " ms\n";
+                std::lock_guard lock(cache_mutex_);
+                character_built_ = built;
+                character_id_ = c->id;
+                character_time_ = time;
+            }
+            Built out{built->model, built->maps, r.key, r.revision};
+            if (remember) { // nothing for morphed() / retinted(): a change rebuilds (from the cache above)
+                std::lock_guard lock(shown_mutex_);
+                shown_.reset();
+                shown_parts_.clear();
+                shown_key_ = r.key;
+                shown_request_ = r;
+            }
+            return out;
+        } catch (const std::exception& e) {
+            std::cout << "FULL_CHARACTER \"" << c->name << "\" not built: " << e.what() << " (the skater's own look)\n";
+            return std::nullopt;
+        }
+    }
     Built build(const Request& r, const Request* remember, bool puppet = false) {
+        // ==== full characters ==== the skater is the character's glb (another player's: online_items.hpp builds it)
+        if (r.character && !puppet)
+            if (auto c = build_character(r, remember)) {
+                // the board's maps as a build of the record gives them (its banks: Retail_SkateBoard / Truck / Wheel), the board being the
+                // record's own (seen 2026-12-08: without them the set's deck lost its colour once a character was picked)
+                Request board = r;
+                board.character = 0;
+                std::erase_if(board.parts, [](const Request::Part& p) { return !board_slot(p.slot); });
+                if (!board.parts.empty()) try {
+                    for (auto& m : build(board, nullptr).maps)
+                        if (m.material.starts_with("Retail_Skate")) c->maps.push_back(std::move(m));
+                } catch (const std::exception& e) { std::cout << "FULL_CHARACTER the board's maps: " << e.what() << '\n'; }
+                return std::move(*c);
+            }
         const auto began = std::chrono::steady_clock::now();
         std::vector<Geometry> parts;
         std::vector<const assets::CasPartGeometry*> raw;
@@ -1290,6 +1398,11 @@ private:
     // part's material is named after its slot, so a geometry is kept per model and slot
     static std::string geometry_key(const Request::Part& p) { return std::to_string(p.asset) + ' ' + p.slot; }
     std::map<std::string, Geometry> geometry_;
+    // ==== full characters ==== the default skater of each gender (character_reference) and the last character built
+    std::map<bool, std::shared_ptr<const assets::SkaterModel>> references_;
+    std::shared_ptr<const assets::FullCharacterBuild> character_built_;
+    std::uint64_t character_id_ = 0;
+    std::filesystem::file_time_type character_time_{};
     std::map<std::uint64_t, std::shared_ptr<const assets::SkateTexture>> textures_;
     std::map<std::string, std::shared_ptr<const assets::CasPartMaterial>> materials_;
     std::pair<std::string, std::shared_ptr<const assets::CasPartMaterial>> face_material_; // ==== face hair ====

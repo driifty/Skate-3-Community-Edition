@@ -1,5 +1,6 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/apt_script.hpp"
+#include "skate3/assets/custom_fonts.hpp"
 #include "skate3/assets/hud_layout.hpp"
 #include <algorithm>
 #include <bit>
@@ -462,7 +463,15 @@ const AptFontBinding* AptInstance::font() const {
     const auto id = c->text.font_id;
     const auto* f = id < chars.size() && chars[id] ? &*chars[id] : nullptr;
     if (!f && !font_family_) return nullptr;
-    auto it = movie_->fonts.find(font_family_ ? *font_family_ : f->font_name);
+    const std::string& name = font_family_ ? *font_family_ : f->font_name;
+    // ==== Custom Font ==== the player's font in place of the game's of that name (the HUD size in HUD movies, the menu size elsewhere)
+    if (custom_fonts()) {
+        if (movie_->hud_text < 0) movie_->hud_text = hud_text_movie(movie_->asset->source) ? 1 : 0;
+        if (const auto* custom = custom_font(name, movie_->hud_text == 1)) return custom;
+        if (!movie_->fonts.contains(name))
+            if (const auto* custom = custom_font(movie_->fallback_font, movie_->hud_text == 1)) return custom;
+    }
+    auto it = movie_->fonts.find(name);
     if (it == movie_->fonts.end()) it = movie_->fonts.find(movie_->fallback_font);
     return it == movie_->fonts.end() ? nullptr : &it->second;
 }
@@ -893,11 +902,14 @@ namespace {
 // (mPrimary), the replay editor's button chips, bottom bar (mBottomLine 3B4E66) and playhead. Their artwork is the `theme` layer:
 // ui.frag's blue-family swap in the glow colour (no `always`), so neutral and non-blue art (button pictures, the yellow turn marker,
 // player and team colours) keeps its colours. The menus' panels are neutral greys and cream (the Options panel), so they are not here.
+// User, 2026-12-08 (HUD Colours, the music display and "the media overlay"): the now-playing card (main/chyron: its navy panel and
+// light-blue rim stayed blue; the EA logo is tan, and the Media Controls cover is host art drawn before any tint) and the LB quick
+// menu with the Media Controls rows (hud2/hudphonelist: the same navy panel and rim).
 constexpr std::string_view kThemeMovies[] = {
     "hud2/leaderboardhud.apt", "hud2/homscoring.apt", "hud2/dpo.apt", "hud2/hudabd.apt", "hud2/hudthrowmes.apt",
     "hud2/hudonlinevoting.apt", "hud2/hud_online_eventlog2.apt", "hud2/hudcountdown.apt", "challenge/spotfound.apt",
     "challenge/throwdownresults.apt", "partyplay/partyplay_start.apt", "online/friends.apt",
-    "replay2/replay_editor2.apt", "replay2/replay_editor3.apt",
+    "replay2/replay_editor2.apt", "replay2/replay_editor3.apt", "main/chyron.apt", "hud2/hudphonelist.apt",
 };
 bool theme_movie(std::string_view source) {
     for (const auto movie : kThemeMovies)
@@ -1039,6 +1051,180 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
             if (solid && x0 <= .5f && x1 >= stage_w - .5f && y0 <= .5f && y1 >= stage_h - .5f)
                 reframe = false; // stretched as on the original 16:9 frame: a flat fill does not distort
         }
+        // ==== Custom Font ==== the HUD's pictures of words, drawn as text in the player's font (research/modding/CUSTOM_FONT.md).
+        // TU3 draws these as bitmaps, so a font swap never reached them: trickdisplay2's multiplier x2 / x3 (textures 71 / 67; x1.5 is
+        // a text field, x1 shows no number) and SWITCH / FAKIE stance word (27 / 30); hudcountdown's 3 / 2 / 1 / Go! and the other
+        // languages' words; leaderboardhud's S.K.A.T.E. and 1-Up letter strips (one picture for each number of letters earned). The
+        // text is laid out in the bitmap's own pixels (the art's measures in the table) and mapped to the shape through the inverse
+        // of its texture matrix, so it sits, moves and fades where the art did. The S.K.A.T.E. / 1-Up intro's big stencil letters
+        // (hudthrowmes, each cut into pieces) stay pictures.
+        enum class PictureStyle { badge, stance, countdown, letters, hidden };
+        struct PictureWord {
+            std::u16string_view text;
+            PictureStyle style;
+            float left, right, top, baseline; // picture pixels: the box the line is centred in and fits, its capitals' top, baseline
+            int lit;                          // letters: how many are lit (earned)
+        };
+        enum class PictureMovie { none, trick, countdown, leaderboard };
+        PictureMovie picture_movie = PictureMovie::none;
+        const auto fonts_now = custom_fonts();
+        const AptFontBinding* word_font = nullptr;
+        const AptFontBinding* word_halo = nullptr;
+        if (fonts_now && fonts_now->body) {
+            const std::string_view source = inst.movie_->asset->source;
+            const auto ends = [&](std::string_view tail) {
+                if (source.size() < tail.size()) return false;
+                for (std::size_t i = 0; i < tail.size(); ++i)
+                    if (std::tolower(static_cast<unsigned char>(source[source.size() - tail.size() + i])) != tail[i]) return false;
+                return true;
+            };
+            picture_movie = ends("trickdisplay2.apt") ? PictureMovie::trick
+                            : ends("hudcountdown.apt") ? PictureMovie::countdown
+                            : ends("leaderboardhud.apt") ? PictureMovie::leaderboard : PictureMovie::none;
+            if (picture_movie != PictureMovie::none) {
+                word_font = custom_font("Futura Std Medium", true);
+                word_halo = custom_font("FuturaOuterGlow", true);
+                if (!word_halo) word_halo = custom_font("Futura Shadow", true);
+            }
+        }
+        const auto picture_word = [&](const AptGeometryElement& e) -> std::optional<PictureWord> {
+            using S = PictureStyle;
+            if (!word_font || e.kind == AptGeometryElement::Kind::solid) return std::nullopt;
+            if (picture_movie == PictureMovie::trick) switch (e.texture_id) {
+                // x2 / x3 (64 x 64): white digits 55 % of the picture high, their bottoms at 80 %, within 86 % of its width
+                case 71: return PictureWord{u"x2", S::badge, 4.5f, 59.5f, 16.f, 51.2f, 0};
+                case 67: return PictureWord{u"x3", S::badge, 4.5f, 59.5f, 16.f, 51.2f, 0};
+                // the stance word (32 x 64): along the art's circle (draw_picture_word), capitals 10 px
+                case 27: return PictureWord{u"SWITCH", S::stance, 0.f, 0.f, 0.f, 10.f, 0};
+                case 30: return PictureWord{u"FAKIE", S::stance, 0.f, 0.f, 0.f, 10.f, 0};
+                default: return std::nullopt;
+                }
+            if (picture_movie == PictureMovie::countdown) switch (e.texture_id) {
+                // white, centred on the art's ink, as tall as its capitals (128 x 128; Partez 256 x 128, the ! after Los 32 x 128)
+                case 1: return PictureWord{u"3", S::countdown, 1.f, 127.f, 10.f, 121.f, 0};
+                case 3: return PictureWord{u"2", S::countdown, 2.f, 127.f, 10.f, 118.f, 0};
+                case 5: return PictureWord{u"1", S::countdown, 1.f, 125.f, 12.f, 118.f, 0};
+                case 7: return PictureWord{u"Go!", S::countdown, 1.f, 126.f, 33.f, 93.f, 0};
+                case 9: return PictureWord{u"\u00A1Ya!", S::countdown, 1.f, 127.f, 33.f, 93.f, 0};
+                case 11: return PictureWord{u"!", S::countdown, 1.f, 21.f, 27.f, 93.f, 0};
+                case 12: return PictureWord{u"Los", S::countdown, 14.f, 127.f, 27.f, 93.f, 0};
+                case 14: return PictureWord{u"Partez", S::countdown, 1.f, 234.f, 31.f, 95.f, 0};
+                case 16: return PictureWord{u"Via!", S::countdown, 2.f, 127.f, 37.f, 92.f, 0};
+                default: return std::nullopt;
+                }
+            if (picture_movie == PictureMovie::leaderboard) switch (e.texture_id) {
+                // S.K.A.T.E. (64 x 32, the S's left edge an 8 x 32 sliver of its own beside it: 141 unearned, 144 earned, hidden
+                // here, the line covers it) with 0 .. 5 letters earned, 1-Up (32 x 32) with 0 .. 3: capitals 19 px, edge to edge
+                case 140: return PictureWord{u"SKATE", S::letters, -8.f, 64.f, 2.f, 21.f, 0};
+                case 143: return PictureWord{u"SKATE", S::letters, -8.f, 64.f, 2.f, 21.f, 1};
+                case 146: return PictureWord{u"SKATE", S::letters, -8.f, 64.f, 2.f, 21.f, 2};
+                case 148: return PictureWord{u"SKATE", S::letters, -8.f, 64.f, 2.f, 21.f, 3};
+                case 150: return PictureWord{u"SKATE", S::letters, -8.f, 64.f, 2.f, 21.f, 4};
+                case 152: return PictureWord{u"SKATE", S::letters, -8.f, 64.f, 2.f, 21.f, 5};
+                case 141:
+                case 144: return PictureWord{u"", S::hidden, 0.f, 0.f, 0.f, 0.f, 0};
+                case 155: return PictureWord{u"1UP", S::letters, 0.f, 32.f, 3.f, 21.f, 0};
+                case 157: return PictureWord{u"1UP", S::letters, 0.f, 32.f, 3.f, 21.f, 1};
+                case 159: return PictureWord{u"1UP", S::letters, 0.f, 32.f, 3.f, 21.f, 2};
+                case 161: return PictureWord{u"1UP", S::letters, 0.f, 32.f, 3.f, 21.f, 3};
+                default: return std::nullopt;
+                }
+            return std::nullopt;
+        };
+        const auto draw_picture_word = [&](const AptGeometryElement& e, const PictureWord& picture, const AptTextureBinding& art) {
+            const std::u16string_view word = picture.text;
+            // the bitmap's pixels -> the shape's coordinates
+            const auto& t = e.texture_matrix;
+            const float det = t.a * t.d - t.b * t.c;
+            if (std::abs(det) < 1e-12f || !art.width || !art.height) return;
+            const AptMatrix to_shape{t.d / det, -t.b / det, -t.c / det, t.a / det, (t.c * t.ty - t.d * t.tx) / det, (t.b * t.tx - t.a * t.ty) / det};
+            const float aw = static_cast<float>(art.width), ah = static_cast<float>(art.height);
+            const auto& metrics = word_font->metrics;
+            const auto* capital = metrics.mapped_glyph(u'H');
+            const float cap_units = capital && capital->height > 0.f ? capital->height : std::max(1.f, metrics.ascent * .7f);
+            float advance = 0.f;
+            for (const char16_t ch : word)
+                if (const auto* g = metrics.mapped_glyph(static_cast<std::uint16_t>(ch))) advance += glyph_advance(metrics, *g);
+            if (advance <= 0.f) return;
+            const bool stance = picture.style == PictureStyle::stance;
+            // the style's colours (the art's): x2 / x3 white with a blue glow (3073FF); the stance word light blue (C8E0E8) with a
+            // dark outline (445A78); the countdown plain white; the letter strips beige when earned (BBAE8E), else dark blue-grey
+            // (394554), outlined (0F1620). The stance word runs along the circle its art's letters follow (fitted to SWITCH:
+            // centre (78, 34.2), radius 65.9 through the letters' middles, in its 32 x 64 pixels), reading up, tops outward.
+            float s = (picture.baseline - picture.top) / cap_units;
+            const float room = stance ? .9f * (ah - 8.f) : picture.right - picture.left;
+            s = std::min(s, room / advance);
+            const float cx = 78.f * aw / 32.f, cy = 34.2f * ah / 64.f, r_base = (65.9f - 5.f) * aw / 32.f;
+            const float phi_mid = std::asin(std::clamp((.5f * ah - cy) / r_base, -1.f, 1.f));
+            const float length = advance * s;
+            const int halos = picture.style == PictureStyle::countdown ? 0 : picture.style == PictureStyle::letters ? 1 : 2;
+            const std::uint32_t argb_halo = picture.style == PictureStyle::badge ? 0xFF3073FFu : stance ? 0xFF445A78u : 0xFF0F1620u;
+            const auto argb_letter = [&](std::size_t index) -> std::uint32_t {
+                switch (picture.style) {
+                case PictureStyle::stance: return 0xFFC8E0E8u;
+                case PictureStyle::letters: return static_cast<int>(index) < picture.lit ? 0xFFBBAE8Eu : 0xFF394554u;
+                default: return 0xFFFFFFFFu;
+                }
+            };
+            for (int pass = 0; pass <= halos; ++pass) { // the outline / glow (twice: as dense as the art's), then the letters
+                const bool halo = pass < halos;
+                const AptFontBinding* font = halo ? word_halo : word_font;
+                if (!font) continue;
+                if (g_draw_trace) {
+                    const std::uint32_t argb = halo ? argb_halo : argb_letter(0);
+                    const float rgba[4] = {channel(argb, 16), channel(argb, 8), channel(argb, 0), 1.f};
+                    render::UiVertex probe; shade(rgba, probe);
+                    std::string text;
+                    for (const char16_t ch : word) text += ch < 128 ? static_cast<char>(ch) : '?';
+                    g_draw_trace({&inst, true, halo, "Custom Font picture '" + text + "'", font->atlas.slot, {probe.colour[0], probe.colour[1], probe.colour[2], probe.colour[3]}});
+                }
+                const float fw = static_cast<float>(std::max(1u, font->atlas.width)), fh = static_cast<float>(std::max(1u, font->atlas.height));
+                float pen = 0.f; // along the line, in picture pixels
+                for (std::size_t index = 0; index < word.size(); ++index) {
+                    const char16_t ch = word[index];
+                    const auto* letter = metrics.mapped_glyph(static_cast<std::uint16_t>(ch));
+                    const auto* g = font->metrics.mapped_glyph(static_cast<std::uint16_t>(ch));
+                    if (!letter || !g) continue;
+                    const std::uint32_t argb = halo ? argb_halo : argb_letter(index);
+                    const float rgba[4] = {channel(argb, 16), channel(argb, 8), channel(argb, 0), 1.f};
+                    // the glyph's box: across the line from its own middle (the letter's middle, so the padded halo stays centred)
+                    const float middle = pen + (letter->x_offset + letter->width * .5f) * s;
+                    const float lx0 = (g->x_offset - (letter->x_offset + letter->width * .5f)) * s, lx1 = lx0 + g->width * s;
+                    const float ly0 = g->y_offset * s, ly1 = ly0 + g->height * s;
+                    std::array<std::array<float, 2>, 4> corner{}; // top left, top right, bottom right, bottom left (picture pixels)
+                    if (!stance) { // a straight line, centred in the picture's box, on its baseline
+                        const float left = .5f * (picture.left + picture.right - length), base = picture.baseline;
+                        const float x0 = left + middle + lx0, x1 = left + middle + lx1;
+                        corner = {{{x0, base + ly0}, {x1, base + ly0}, {x1, base + ly1}, {x0, base + ly1}}};
+                    } else {
+                        const float along = middle - .5f * length;      // from the word's middle, up the circle
+                        const float phi = phi_mid - along / r_base;
+                        const float ox = cx - r_base * std::cos(phi), oy = cy + r_base * std::sin(phi);
+                        const float tx = -std::sin(phi), ty = -std::cos(phi);   // reading direction (up)
+                        const float nx = std::cos(phi), ny = -std::sin(phi);    // a glyph's down: in, to the circle's centre
+                        const auto at = [&](float lx, float ly) { return std::array<float, 2>{ox + lx * tx + ly * nx, oy + lx * ty + ly * ny}; };
+                        corner = {at(lx0, ly0), at(lx1, ly0), at(lx1, ly1), at(lx0, ly1)};
+                    }
+                    const float u0 = g->u / fw, u1 = (g->u + g->width) / fw, v0 = g->v / fh, v1 = (g->v + g->height) / fh;
+                    const std::array<std::array<float, 4>, 6> quad{{{corner[0][0], corner[0][1], u0, v0}, {corner[1][0], corner[1][1], u1, v0},
+                                                                    {corner[2][0], corner[2][1], u1, v1}, {corner[0][0], corner[0][1], u0, v0},
+                                                                    {corner[2][0], corner[2][1], u1, v1}, {corner[3][0], corner[3][1], u0, v1}}};
+                    batches.push_back({static_cast<std::uint32_t>(vertices.size()), 6, false});
+                    for (const auto& q : quad) {
+                        render::UiVertex v;
+                        clip(to_shape.a * q[0] + to_shape.c * q[1] + to_shape.tx, to_shape.b * q[0] + to_shape.d * q[1] + to_shape.ty, v);
+                        v.uv[0] = q[2];
+                        v.uv[1] = q[3];
+                        shade(rgba, v);
+                        v.texture = font->atlas.slot;
+                        const PaletteLayer quad_layer = halo && picture.style == PictureStyle::badge ? PaletteLayer::glow_effect : layer;
+                        if (quad_layer != PaletteLayer::authored) tint(v, quad_layer);
+                        vertices.push_back(v);
+                    }
+                    pen += glyph_advance(metrics, *letter) * s;
+                }
+            }
+        };
         for (const auto& e : shape->elements) {
             if (e.kind == AptGeometryElement::Kind::line || e.positions.empty()) continue;
             const bool textured = e.kind != AptGeometryElement::Kind::solid;
@@ -1047,6 +1233,10 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
                 const auto slot = inst.movie_->texture_slots.find(e.texture_id);
                 if (slot == inst.movie_->texture_slots.end()) continue;
                 binding = slot->second;
+            }
+            if (const auto picture = picture_word(e)) {
+                if (picture->style != PictureStyle::hidden) draw_picture_word(e, *picture, binding);
+                continue;
             }
             if (g_draw_trace) {
                 render::UiVertex probe; shade(e.colour, probe);
@@ -1077,18 +1267,22 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
         // futuraheavy. 82CA2064..2108 draws black coverage first, then
         // the sharp foreground translated +1 in text X. The shadow atlas
         // alone is a blurred white silhouette, not the complete glyph.
-        const auto shadow=inst.movie_->fonts.find("Futura Shadow");
-        if(shadow!=inst.movie_->fonts.end()&&primary_font==&shadow->second){
-            const auto heavy=inst.movie_->fonts.find("Futura Std Medium");
-            if(heavy!=inst.movie_->fonts.end())foreground=&heavy->second;
-        }
-        const auto inner_glow = inst.movie_->fonts.find("Futura Glow");
-        const auto outer_glow = inst.movie_->fonts.find("FuturaOuterGlow");
+        // (==== Custom Font ==== a family by name as AptInstance::font finds it: the player's font first, so the pairing and the glow
+        // test below hold for its bindings too)
+        const bool hud_movie = custom_fonts() && hud_text_movie(inst.movie_->asset->source);
+        const auto named = [&](std::string_view name) -> const AptFontBinding* {
+            if (const auto* custom = custom_font(name, hud_movie)) return custom;
+            const auto it = inst.movie_->fonts.find(std::string(name));
+            return it == inst.movie_->fonts.end() ? nullptr : &it->second;
+        };
+        const auto* shadow = named("Futura Shadow");
+        if(shadow&&primary_font==shadow) foreground=named("Futura Std Medium");
+        const auto* inner_glow = named("Futura Glow");
+        const auto* outer_glow = named("FuturaOuterGlow");
         for(unsigned pass=0;pass<(foreground?2u:1u);++pass){
         const auto* font=pass==0?primary_font:foreground;
         const bool shadow_pass=foreground&&pass==0;
-        const bool glow_text = (inner_glow != inst.movie_->fonts.end() && font == &inner_glow->second) ||
-                               (outer_glow != inst.movie_->fonts.end() && font == &outer_glow->second);
+        const bool glow_text = (inner_glow && font == inner_glow) || (outer_glow && font == outer_glow);
         const auto& field = c->text;
         const auto formatted = format_apt_button_text(inst.text_);
         const float height=inst.font_size_?*inst.font_size_:field.height;

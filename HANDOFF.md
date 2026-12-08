@@ -11,9 +11,248 @@ BACK FOOT NO LONGER FLOATS ON BANKS (DRAWING ONLY) (2026-12-08, branch `foot-flo
 - Added: FOOT_GAP / FOOT_DRAWN lines under --foot-ik-trace.
 - State: merged into main 2026-12-08; not in a packaged testing build yet.
 
+CHRISTMAS DECORATIONS: TREES, HANGING LIGHTS AND CHRISTMAS.SCE (2026-12-05, branch `christmas-mod` from CE main
+  8b389d06, worktree ..\.CLAUDE WORKSPACES\skate3-ce-christmas; asked through the CE main session: "a Christmas mod ... two placement
+  modes like Drifty's light editor ... save out to a file ... pack those placements into the mod file"). Details: research/modding/CHRISTMAS.md.
+- New built-in mod `christmas` (config.ini `christmas = on`, default on) + a plain `.sce` pack type `christmas` (Christmas.sce, CMake target
+  skate3_christmas_pack: mod/models/christmas_tree.glb + mod/textures/bulb_card.png + mod/placements.txt). Placements format + catenary:
+  modding/include/skate3/modding/christmas.hpp. (The Decoration Editor it was placed with is removed since 2026-12-07.) Game side: tools/deck_viewer/christmas_pack.hpp (static .glb reader, materials shell merged at world load,
+  geometry), VulkanRenderer::upload_decorations (own buffer after the dynamic props; each tree / wire frustum-culled per frame, trees
+  cast only into the near shadow tiles they touch, with a lighter copy; SKATE3_DECOR_TRACE=1), bulbs as additive camera-facing cards
+  (pack 1.1.0; the 1.0.0 neon-tube glows cost ~2 ms CPU per 113 bulbs: the user's 144 -> 70 fps).
+- Launcher: backend/christmas.py + mod_validator / runtime / launcher / main_window; tests/test_christmas.py. Playtest layout passes
+  --christmas-dir gamedata\christmas.
+- Since pack 1.2.0 the tree is generated (tools/christmas/make_tree_glb.py: 398 triangles, 34 fairy-light markers drawn as bulb cards):
+  no third-party asset left (1.0 / 1.1 had the user's download with no licence file).
+- Since pack 1.3.0 (user: "use skate 3s existing ways of building trees in the map and its textures with the alphas") the tree is
+  built like University's retail pines: a bark trunk + crossed alpha-tested sprig cards over their texture 0x00007dc803e3870a, read at
+  run time from University's Tex cell (assets::read_high_texture, cached per process, so every district has it); the glb tree is the
+  fallback. The decorations in view draw nearest first (64-tree forest: 3.1 -> 1.3 ms of drawing at 1440p).
+- 2026-12-07 (user: "pack ts into the mod remove the editor and this just be a toggle for on and off"): pack 1.4.0 ships the placer's
+  file as mod/placements.txt (196 trees, 374 strings, 2349 pins in University / DownTown / Industrial / SkateSchool); the mod (1.1.0) is
+  on / off only and reads only the pack's placements. The Decoration Editor (christmas_editor.hpp), its own file, ModGlowLine /
+  glow_lines and the developer-mode hooks are removed (in history: b6e7be24). Cost with them, in-process A/B at 1440p: +0.3 ms at the
+  University spawn, +0.5 ms at its densest spot.
+- RUN: hidden runs in University / DownTown / Industrial with the pack's placements (see the CE main notes ce-christmas.md);
+  ctest -E world_query_candidate; launcher tests/test_christmas.py + test_weather.py. Test folder `.TESTING BUILDS\Skate 3 Community
+  Edition - Christmas` refreshed with --skip-launcher-build, pack installed; `build-dist\Distributable mods\Christmas.sce` = the pack.
+- State: merged into CE main on the user's "Merge christmas-mod" (2026-12-08, with main 3d624b58: kept beside plugin mods, Movable HUD and Custom Font; 13 built-in mods). Not pushed. Playtest not rebuilt.
+
+PARTY PLAY SKATE 2 SPOTS: THEIR OWN MARKERS (FUN TRACK'S SMALL CHEVRONS, NOT ALL BIG ARROWS) (2026-12-08, branch `pp-skate2-markers`
+  from CE main 994d178e, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user, with Party Play and online screenshots of Fun
+  Track: "its the small arrow, somehow in party play its not using it"). Details: research/PARTY_PLAY.md section 24.
+- Cause: skate2_party_play.hpp SpotData gave every Skate 2 marker item the TU3 base game's first marker bytes (Rosalita Park's big
+  arrow, ribbon_indicator b094183c726deb4e, spline 54 points): Fun Track's 8 markers (visualindicator1 + its chevrons) all drew
+  as big arrows. Online keeps Skate 2's own items (skate2_challenge.cpp graft): the chevrons are d6c61bc5bc0f285a (38-point ground
+  spline, flags 2).
+- Fix: Skate 2's own 80-byte items are kept; the TU3 look only fills an item without its bytes.
+- Checks: hidden Party Play Fun Track: styles d6c61bc5bc0f285a + b094183c726deb4e (as the online log), 8 drawn; before only
+  b094183c726deb4e. Not seen on screen (the start camera faces away). ctest -E world_query_candidate 252/252.
+- State: not committed; asking the user to commit and merge into CE main.
+
+FIRST PERSON BHOP: A FUN MOD AS A PLUGIN (.SCE WITH ITS OWN CODE), HALF-LIFE 2 / PORTAL AND CS:GO BUNNY HOPPING (2026-12-08, branch
+  `first-person-bhop` from CE main 67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-bhop; user: "make fun mod where when enabled it puts
+  the player in first person and gives you both portal1/hl2 style bhopping and csgo style bhopping ... make it a sce mod file so it doesnt
+  show up for me people if they dont got the sce file dont gotta be encrypted", "pack as much code into the sce ... so were not wasting
+  compile time on fun code"). Details: research/modding/PLUGINS.md, research/modding/FIRST_PERSON_BHOP.md, docs/MODDING.md.
+- New pack type `plugin`: mod/plugin.dll (x64, C ABI modding/include/skate3/modding/plugin_abi.h) + mod/plugin.dll.sig (Ed25519 by the
+  release key: tools/sign_plugin.py; the launcher installs / copies only signed ones, launcher/backend/plugins.py + plugin_signing.py,
+  SCE_ALLOW_UNSIGNED_PLUGINS=1 for a developer). Launcher copies enabled ones to gamedata\plugins; playtest layout passes --plugins-dir.
+- Game: tools/deck_viewer/plugin_host.* (load, sweep through the world's collision, mouse capture), ModManager::add_pack_mod (listed only
+  while the pack is there; rows = the plugin's), main.cpp hooks (plugin frame after the held gate; possess = skater pads neutral + pinned,
+  not drawn (DebugViewer player_hidden now zero-scales his board; joint poses empty), plugin view / stream focus; place = location
+  teleport on foot, only in free roam), PauseMenuHost::set_plugin_overlay (speedometer line, crosshair). --mod takes a plugin's id.
+- The mod: plugins/bhop (source_movement.hpp = Source SDK 2013 gamemovement port, bhop_plugin.cpp = settings / input / bot),
+  <build>/Bhop.sce (182 KB, signed in this checkout), mod/styles/hl2.cfg + csgo.cfg (Source cvar names). Off by default; page: Movement,
+  Auto Hop, Air Accelerate, Mouse / Stick Sensitivity, Field of View, Speedometer, Crosshair.
+- Checks: ctest -E world_query_candidate 252/252 (bhop_movement new, mods_builtin with the plugin checks); launcher test_plugins 11 +
+  the suite; hidden runs (SKATE3_PLUGIN_TEST bots) at University: CS:GO strafing 250 -> 859 u/s in 14 s, HL2 back hopping 285 -> 3144 u/s
+  in 7.9 s; skater / board / shadow not drawn. Video: session notes ce-bhop-first-person.mp4.
+- Not checked: real keyboard / mouse / pad input and the mouse capture (hidden runs have none); a map travel while possessed.
+- State: MERGED into CE main (user, 2026-12-08: "put Bhop.sce in the distributable mods and merge the code you made into main"; not
+  pushed); Bhop.sce 1.0.2 (signed) copied to build-dist\Distributable mods. Branch / worktree kept.
+- TEST FOLDER (user: "Make test folder"): `.TESTING BUILDS\Skate 3 Community Edition - Bhop` (tools/make_test_folder.py from the worktree,
+  build 105317 = 8dd03575, config.ini from the New Mods folder; launcher/assets/runtime/SCEPatchRuntime.dll restored after). Bhop.sce
+  installed + enabled in its launcher (profile default), synced to gamedata\plugins (signature accepted). Smoke: the folder's skate 3.exe
+  hidden with --mod first-person-bhop=on + the CS:GO bot: plugin from gamedata\plugins, first person, 5 location teleports. (The
+  playtest exe takes no map / `retail` arguments: passing them ended it at once with 0xC0000409, no log.) In game: Game Settings > Mods >
+  First Person Bhop > Enabled (off by default).
+- 1.0.1 (user: "allow mouse sense up to 15", "feel like i should be about half as tall"): Mouse Sensitivity 0.5 .. 15 (the old
+  picks keep their places), new row Player Height 40 / 50 / 60 / 75 / 100 % of Source's player, 50 % by default (eye 0.81 m; speeds,
+  jumps and the step up unchanged). Test folder's launcher has 1.0.1 installed and synced (19:50).
+- 1.0.2 (user: "autobunnyhopping is still not proper on portal 1 as stopping after a abh you can AFH by holding s, and do csgo style
+  shi", "copy the bhop settings for csgo bhop servers too"): Movement = Half-Life 2 / CS:GO / Portal. Portal: HL2's jump code, no-suit
+  150 u/s, sv_airaccelerate 3 (INFERRED, so holding S after an ABH keeps accelerating, as SourceRuns describes); CS:GO's own
+  sv_airaccelerate 150 (bhop server). ctest bhop_movement: Portal ABH->hold-S AFH 3508 u/s, HL2 the same 285. Test folder: 1.0.2 synced.
+
+LAUNCHER: THE COSMETIC BUILDER NO LONGER CLOSES THE LAUNCHER; ANY UNEXPECTED ERROR IS LOGGED AND SHOWN (2026-12-08, branch
+  `builder-crash` from CE main 44898ec4, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "cosmetic builder, when making
+  1 cosmetic, then installing and immediately making a new one, when selecting the model the launcher always crashes for certain
+  people, it doesnt crash for me"). Details: launcher/README.md "Errors".
+- Cause: each change in the builder (a pick in the Model box) runs cb.check, which copies the pack's images into a %TEMP% scratch
+  folder and removes it; run_check caught only LauncherError, and PyQt 5.15 ends the process (qFatal, nothing logged) on any other
+  error leaving a slot. Shown here: a scratch file held open (as an antivirus scanning the fresh copy does) makes the old check
+  raise PermissionError [WinError 32]; the builder page as the launcher runs it then dies at the pick (exit 127, no message). Not
+  reproduced without that (offscreen, both layouts, popup / wheel picks, 78 models): the testers' exact error is not known.
+- Fix: backend/cosmetic_builder.py check / export_sce TemporaryDirectory(ignore_cleanup_errors=True); gui/cosmetic_builder_page.py
+  run_check says any other error on the check line ("The check could not run: ..."), install makes its scratch inside the try and
+  reports any error, the Edit Skater picture's copy is guarded; gui/error_report.py (main.py): sys.excepthook / threading.excepthook
+  log to launcher.log and show "Something went wrong" (launcher keeps running), faulthandler into data/logs/crash.log.
+- Checks: launcher pytest 238 passed, 1 failed = test_the_builder_fits_the_window_at_full_size (fails on CE main too: the editor
+  column's minimum width at 1600x950, not this change); new tests: held scratch file, a check that cannot run, the error report.
+  Held-file pick: old page dies, new page carries on; a timer's ZeroDivisionError with the hook: shown, launcher still running.
+- State: committed c713573f, merged into CE main 1e546e04 (user: "Commit and merge"), not pushed. If a tester still crashes: their data\logs\launcher.log
+  and crash.log say where.
+
+PARTY PLAY 1-UP: "PRESS A TO START" NOW WORKS (THE HOST'S OWN READY SCREEN BEFORE EACH RUN) (2026-12-08, branch `press-a-1up` from
+  CE main 67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "the press a to start toggle doesnt work in 1 up my
+  guy fix that shi"). Details: research/PARTY_PLAY.md section 30.
+- Cause: TU3's 1up graph never calls FrontEnd.OpenPressADialog (challenge lab trace: 0 calls; Spot Battle 6), so the switch had
+  nothing to switch: On and Off both played 1-Up with no ready screen.
+- Fix (Better Party Play only): party_play_host.hpp ready_1up / ready_held: with the switch On the host asks for the ready screen at
+  each 1-Up countdown (player on show, Better Party Play's round count), holds the graph until A, keeps the hudcomplete; main.cpp
+  sets it from the "press_a" flag, holds the countdown HUD / central message while it is up, demo header party_ready_1up (older
+  party demos play with --party-flag ready_1up=0).
+- Checks: hidden 1up_univ_01 2 players On (7 runs, 7 screens, held until A), Off (unchanged), solo On, 3-2-1 On (counts after A);
+  ctest -E world_query_candidate 251/251.
+- State: committed 9cac7d9f, merged into CE main 44898ec4 (user: "Commit and merge"), not pushed.
+
+WEATHER: AFTER RAIN IS A CLEAR SKY OVER DRIED GROUND WITH PUDDLES LEFT, ITS OWN WETNESS SLIDER (2026-12-08, branch `after-rain-dry` from CE
+  main 67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-after-rain; user: "the after rain is too much rain, have no clouds with the after
+  rain and have intermittant puddles, not like it is now like it should basically be fully dried up, actually add a slider of 'wetness'
+  when after rain is selected"). Details: research/modding/WEATHER.md "After Rain".
+- render/weather.hpp: After Rain is not `covered` (no clouds, the map's own sky); its film of water dries (wet -> 0, 90 s after rain) and
+  HostWeatherFrame::puddles = the Wetness (in 20 s, out 2 min) -> ShadowUniform host_weather_extra.w. HostWeatherFrame::watery() gates
+  the SSR copies, the drops pipeline and OFF_WEATHER (vk_renderer.cpp).
+- map.frag: puddles where the puddle field (the rain's own: wx_fbm 0.16 / m + 0.25 wx_noise 1.3 / m) passes 0.75 + 0.2 (1 - Wetness)^1.5
+  on flat open ground: 1.6 / 4.4 / 8.9 / 20 % at Wetness 1 / 3 / 5 / 10; a damp edge round each (flat ground only), still water.
+  WeatherSystem::puddle_field / puddle_threshold / puddle_at are the same numbers on the CPU: the wheels' spray and the foot splashes only
+  in a puddle (wheels: flat from the plane through three of them).
+- Settings: HostGraphics / HostLighting::Weather `wetness` (0.1..1, 0.3 default); the Weather mod (1.1.0) row Weather Intensity reads
+  **Wetness** while After Rain shows (storage `wetness`, 3); `--weather after_rain,N` sets the Wetness. Menu: HostSettingRow::title_now /
+  shown_title(); OptionsScreen notes the titles the movie was given (note_title) and retitle() writes a changed one into the drawn title
+  fields in place after a change or a Random Weather refresh (the movie's state 50 keeps titles; a state 1 redraw puts the cursor on
+  row 0, seen in a trace). A mods screen that draws rows itself must use shown_title() (the grid does).
+- Checks: ctest -E world_query_candidate 251/251; weather_system (coverage, ramps, spray / foot splashes only in puddles, none on a slope); mods_builtin (the row reads
+  Wetness under After Rain, Right steps it 3 -> 4 and saves, the cursor stays, back to Cloudy reads Weather Intensity); hidden runs at
+  University spawn and a high fixed camera, Wetness 3 and 10, validation 0 (sheet in the CE main session notes, ce-after-rain-wetness.jpg).
+- Not tried: the look in motion by hand, Skate 1 / 2 worlds and custom maps (same shader path as the rain's puddles), the spray in a
+  puddle in a real ride (unit-tested only).
+
+RAM: THE 10 GB WAS THE MAP SHADER'S DRIVER COMPILES AND THE CHALLENGE VAULTS' SCHEMA COPIES (2026-12-08, branch `ram-usage` from CE main
+  5dc7969d, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "ram usage is high asf like 10gb if thats needed then explain
+  why otherwise get that shi down"). Details: research/PERFORMANCE.md section 12.
+- Causes: (1) frame feature variants compiled a whole map.frag set (~1 GB a compile in the driver, 1-3 minutes) for every new mask on
+  two threads, 8 sets kept: the user's session climbed 5.2 -> 9.7 -> 12.1 GB; (2) the first start after map.frag changes compiles the
+  base set on 14 workers: 11.0 GB; (3) ChallengeDb re-parsed skaterschema + its names for every challenge vault: ~640 MB.
+- Fixes: vk_renderer.cpp select_map_variant (a kept subset set covers a new mask, its own compile after 1800 frames, 4 sets, 1 thread,
+  remembered masks ahead cache-only via pipelineCreationCacheControl); compile_map_pipelines workers by free memory (~1 GB each, 3 GB
+  spare); attrib_vlt AttribSchema shared, NameTable base; challenge_db parses the schema once.
+- Diagnostics: SKATE3_ALLOC_REPORT_MB (tools/deck_viewer/alloc_report.cpp; names need LINK=/DEBUG:FULL); LOADING cpu / gpu lines with
+  private_mb.
+- Checks: ctest -E world_query_candidate 251/251; hidden runs before / after: University 80 s mean / max 5.70 / 6.90 -> 3.61 / 3.73 GB; six
+  University <-> Industrial trips 5.66 / 7.43 -> 4.07 / 4.73 GB; Skate 1 7.17 / 8.75 -> 5.77 / 6.37 GB; loading screen 1.73 -> 0.99 GB.
+- Kept (needed, explained in PERFORMANCE.md 12): reload district, anim warm, streamed Tex copies, Glow Painter triangles, collision.
+- State: committed 3242ca7d, merged into CE main 67be33d0 (user: "Commit to main"), not pushed.
+
+SKATE 2 TRUCKER CAPS: OPTION 3 (45 RIGHT) NO LONGER STRETCHED (2026-12-08, branch `skate2-hat-45right` from CE main e0965371, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "option 3 on some hats broken", "Hair or head pokes through", "its male option 3
+  black hat"). Details: research/CREATE_A_SKATER.md "Skate 2's trucker at Option 3".
+- Cause: Skate 2's trucker_cap_45right_male (Option 3 of all eleven Skate 2 truckers) is skinned to Skate 2's 53-joint head rig
+  (HeadEnd, Face, eye / brow / hair joints); every other Skate 2 cap hangs on Head alone. On Skate 3's head the cap was pulled out of shape.
+- Fix: assets::hat_rigid_on_head (foreign_cosmetics), called for Skate 2 Hat parts in cas_live_skater.hpp: every point on Head.
+- Tools: foreign_cosmetics_tests SKATE3_HAT_STYLES=1 (each hat's Style options in Edit Skater's order) / SKATE3_HAT_MESHES=names.
+- Checks: picture tool before / after on the trucker's five styles (only Option 3 changed); Edit Skater with the user's skater turned
+  round on Skate 3's trucker (fine); foreign_cosmetics synthetic check; ctest -E world_query_candidate 250/250.
+- State: committed dbcb405a, merged into CE main 5dc7969d, not pushed.
+
+FULL CHARACTERS: A WHOLE SKATER FROM A GLB, ITS OWN SKELETON, BODY MODS > CHARACTERS, STREAMED ONLINE (2026-12-08, branch
+  `full-characters` from CE main 29228afb, worktree ..\.CLAUDE WORKSPACES\skate3-ce-custom-cosmetics; user: "add support for full
+  character swaps ... pick full characters that load from a glb file including allowing the person to change the skeleton, add the
+  skeleton into the blender cosmentic plugin"; "for stream, limit it to a set amount of verts if its too many just load default skater,
+  and allow a toggle in other that turns off custom mesh rendering"). Details: research/FULL_CHARACTERS.md.
+- assets: full_character.hpp/.cpp (registry, build_full_character, retarget_full_character_poses), custom_cosmetics.cpp ("character"
+  entries, read_full_character_glb, thumbnails, build stamp), SkaterModel::Skin rest / driven (bundle chunk S3RST01), create_skater.cpp
+  (Body Mods > Characters, menu 40, option 131; Record::character; rows hidden under a character say so).
+- viewer: DebugViewer set_character_joint_poses / _named / set_extra_actor_poses retarget; replace_character carries the rest set.
+- host: CasLiveSkater builds the character (reference = the default skater of its gender; the board's maps from the record);
+  online_items.hpp make_character_items / assemble_character (S3CI v1 items, no server change; 50,000 points, 20 parts);
+  main.cpp glue, Mods > Other > Custom Meshes (config.ini online_custom_meshes), test aid --character-online-test ID.
+- launcher: cosmetics.py accepts character entries. Blender kit: character.py, Full Character panel (New / Check / Fix / Export).
+- Checks: ctest -E world_query_candidate 249/249 (full_character new); launcher test_cosmetics 55; kit tests_headless 0 failed in Blender
+  4.2 and 5.2; --character-online-test on both test characters (9 items, 2.2 MB, rebuilt identical); hidden runs: a 1.2x male with a
+  tail rides University feet on the board; Edit Skater's Characters grid (None + two), a pick rebuilding the set's skater, deck intact.
+- build_cosmetic_kit.ps1 now builds data/skaters.blend with the OLDEST Blender from 4.2 (a 5.2-saved file did not open in 4.2); the
+  rebuilt kit zip is in build-distlender plugins.
+- Not done / known: two games trading a character through a 0.3.7 server (offline round trip only); a resized character's Edit Skater
+  hand misses the held board (the board stays at the game's hand); Custom Meshes applies to looks received after it is switched.
+- State: committed on `full-characters` (user: "Commit and merge"); merged into CE main by the CE main session.
+
+CUSTOM FONT MOD (2026-12-08, branch `new-mods` after b388574e, the CE New Mods session; user: "new mod allow the user to swap in any
+  font and font size they want, the font should bable to load from any font type eh ttf otf or any other common standards"; answers:
+  every text, a fonts folder + drop on the game window, a separate title font, separate HUD and menu sizes).
+  Details: research/modding/CUSTOM_FONT.md, docs/MODDING.md "Custom Font".
+- assets/font_raster (DirectWrite: ttf / otf / ttc / otc / woff / woff2 -> 1024 atlas + blurred copy), assets/custom_fonts (request,
+  published HUD / menu sets, fonts dir), PauseMenuHost::update_custom_fonts (3 fixed texture slots, capitals matched to Futura's),
+  AptInstance::font custom first, builtin mod `custom-font` (config key custom_font, on), --fonts-dir (playtest gamedata\fonts).
+- Checks: ctest font_raster, mods_builtin (Custom Font block); hidden-run screenshots.
+- Then (user: "change the images that just text to being based on fonts like the fakie/switch stuff and the x2/x3"): the HUD's
+  pictures of words in the body font: trick display x2 / x3 and SWITCH / FAKIE, the 3-2-1-Go! countdown, the leaderboard's SKATE /
+  1UP strips (apt_renderer emit picture_word; table in research/modding/CUSTOM_FONT.md). Test aid SKATE3_TEST_MULTIPLIER.
+- State: 2918b727 + 0db69105 on `new-mods`, MERGED into CE main (ff, on the user's "Merge it now", 2026-12-08; not pushed).
+  Back to retail: Body Font Game Font, Title Font Same as Body, both sizes 100 % (or the mod off).
+
+EVERY SPOT BATTLE RUN GETS ITS 2 S, THE LAST ONE TOO (QOL, 2026-12-07, branch `new-mods` after CE main 94ce3020, the CE New Mods session;
+  user: "theres a thing at the end of a online challenge in the comp community its gets called challenge and it makes it so the user
+  doesnt the extra 2 seconds you normally get, can you remove that so every round gets 2s extra", "this is a QOL mod so just rewrite
+  the code and have a dev config.ini thing to turn it off but dont expose to user"). Details: research/PARTY_PLAY.md section 29.
+- TU3's Spot Battle graph skips the 2.0 s end window on the challenge's last run; kTu3LastRunWindowSource (missions) gives it the
+  window too (online: spot_battle_online_graph; Party Play: spot_battle_last_run_graph for type 53). main.cpp's real-time end clock
+  watches its timer as well. Off: config.ini [dev] last_run_window = off (not in the shipped config).
+- Checks: ctest spot_battle_last_run_window; hidden Party Play and two-game online runs (every run's end 121 ticks in 2.0 s, the
+  last included, games in step).
+- State: b388574e on `new-mods`, MERGED into CE main with Custom Font (the user: "Both", 2026-12-08; not pushed).
+
+MUSIC DISPLAY: LONG LINES END IN "...", AND THE CARD AND THE MEDIA QUICK MENU TAKE HUD COLOURS (2026-12-08, branch `chyron-ellipsis`
+  from CE main 8a4725fb, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "the music display, can we make the text not extend
+  out the edge instead do the ...", "also make the music player recolor too properly", "the music player i mean the media overlay").
+  Details: research/SOUND_PROGRESS.md (now-playing popup), research/BUGFIX_NOV30.md (theme movies).
+- assets/src/hud_central.cpp: the chyron class's FixUpString / FixUpSmallString (RECOVERED from main/chyron.apt's ActionScript),
+  done by the host: lines cut with "..." until the hidden measuring field fits the line's width.
+- assets/src/apt_renderer.cpp kThemeMovies: + main/chyron (navy panel, light-blue rim) and hud2/hudphonelist (the LB quick menu with
+  the Media Controls rows): blue art takes the glow swatch; album cover, EA logo and button glyphs keep their colours.
+- tools/deck_viewer/main.cpp: test aid `--menu-input nowplaying=TITLE;ARTIST;ALBUM`.
+- Checks: mods_builtin (long lines stay inside the card); hud_colour_check (the card's art takes the glow; retail unchanged); hidden
+  captures with a long title and with HUD Colours (text Yellow / glow Red, the fake SMTC session for the Media Controls popup and rows);
+  ctest -E world_query_candidate 248/248.
+- State: not committed; asking the user to commit and merge into CE main.
+
+LAUNCHER AUTO-UPDATER FROM GITHUB RELEASES, SIGNED (2026-12-08, branch `launcher-updater` from CE main 35adf9f9, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-updater; user, 2026-12-07: "checks for updates on launch and then asks the user to download the new
+  version it should update both the launcher and the skate 3 exe", "make auto updating disablable and all test builds have that off",
+  "keep the last build for rollback", "sign playtest builds", "lets have a new key ... as a txt file so i can send it drifty").
+- launcher/backend/updater.py: releases from api.github.com (drafts / prereleases ignored, newest by publish time), the folder's exes
+  matched to a release by SHA-256 (build ids are random), Update / Later / Skip, download + check, rename-and-swap of the running
+  launcher.exe, relaunch with `--after-update PID` (main.py waits for the pid), previous build kept for Roll back. Details:
+  launcher/README.md "Updates".
+- Signing: launcher/backend/ed25519.py (RFC 8032, pure Python) + release_signing.py (RELEASE_PUBLIC_KEY 58a61a7a...). The private key
+  is the user's text file local\release-signing\sce-release-signing-key.txt (git-ignored, never printed). tools/sign_release.py
+  writes sce-release-<build>.sig beside a folder. tools/make_test_folder.py signs every folder it makes when the key is there, and
+  turns the folder's Automatic updates off (docs/TEST_FOLDER.md step 5).
+- UI: gui/update_dialog.py; Settings > Launch > Launcher: Automatic updates, Updates (Check now + status), Roll back.
+- Checks: launcher pytest 231 passed (test_release_signing 8, test_updater 9, test_update_dialog 3). End to end with the built
+  onefile launcher.exe: a fake GitHub on 127.0.0.1 (settings updates.api_url), signed with the real key, Update clicked through UI
+  Automation: the old launcher quit (exit 0), launcher.exe + skate 3.exe = the signed new ones, stamp build 222222, previous\ kept,
+  config / save / mods unchanged, the new launcher said "updated: build 222222".
+- Found: the launcher ended with 0xC0000005 after QApplication.quit (all work done); the update restart now ends with os._exit(0)
+  after the normal close. The tray's Exit (QApplication.quit) probably has the same exit crash: not looked into.
+- Not done: a real GitHub release with a .sig (the next published playtest is the first); Roll back through the GUI (unit-tested only).
+- Video of the update (local fake GitHub): session notes ce-launcher-update.mp4.
+- State: committed on `launcher-updater` (user: "Commit it"); not merged into CE main.
+
 BETTER PARTY PLAY: SCORING BOXES ON / OFF (2026-12-07/08, branch `party-scoring-boxes` from GitHub main 84f0c238, worktree
   .claude/worktrees/party-scoring-boxes; user: "i want the actual retail scoring boxes to be visable on all the spot battles and 1upx",
-  "just like the courner outline"). Details: research/PARTY_PLAY.md section 29.
+  "just like the courner outline"). Details: research/PARTY_PLAY.md section 31.
 - On: a Spot Battle's own SpotVolumes drawn in the world as cyan outlines (tools/deck_viewer/scoring_boxes.hpp). Off by default, on the
   mod's page only (user: "i want it in the mod settings"; works in play). Display only: scoring unchanged. Local Party Play only.
 - 1-Ups draw nothing: none of them has a scoring area (their tricks count anywhere).

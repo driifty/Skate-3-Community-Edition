@@ -482,6 +482,30 @@ CustomCosmeticPack parse_custom_cosmetic_pack(std::string_view info_json, const 
         ++n;
         try {
             if (!e.obj()) throw std::runtime_error("must be an object");
+            if (const auto* whole = e.at("character")) { // ==== full characters ==== (full_character.hpp) a whole skater in one .glb
+                const auto* b = std::get_if<bool>(&whole->v);
+                if (!b) throw std::runtime_error("\"character\" must be true or false");
+                if (*b) {
+                    FullCharacterEntry c;
+                    const auto mesh = text_field(e, "mesh_file");
+                    if (mesh.empty()) throw std::runtime_error("a \"character\" entry needs a \"mesh_file\" (the character's .glb)");
+                    c.mesh = pack_file(root, mesh, "mesh_file", false);
+                    if (lower(c.mesh.extension().string()) != ".glb") throw std::runtime_error("\"mesh_file\" must be a .glb (glTF binary)");
+                    const auto gender = lower(text_field(e, "gender"));
+                    if (gender != "female" && gender != "male")
+                        throw std::runtime_error("a \"character\" entry needs \"gender\": \"female\" or \"male\" (the game skeleton it is made on)");
+                    c.female = gender == "female";
+                    if (const auto thumb = text_field(e, "thumbnail"); !thumb.empty()) c.thumbnail = pack_file(root, thumb, "thumbnail");
+                    c.key = text_field(e, "id");
+                    if (c.key.empty()) c.key = lower(mesh);
+                    c.name = text_field(e, "name");
+                    if (c.name.empty()) c.name = c.mesh.stem().string();
+                    if (std::any_of(pack.characters.begin(), pack.characters.end(), [&](const auto& o) { return o.key == c.key; }))
+                        throw std::runtime_error("another character of the pack has the id \"" + c.key + "\"");
+                    pack.characters.push_back(std::move(c));
+                    continue;
+                }
+            }
             CustomCosmeticItem item;
             item.name = text_field(e, "name");
             item.model = lower(text_field(e, "model"));
@@ -722,6 +746,17 @@ namespace {
 std::size_t apply_packs(CasDb& db, std::span<const CustomCosmeticPack> packs, std::vector<std::string>* log, bool streamed);
 }
 std::size_t apply_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack> packs, std::vector<std::string>* log) {
+    // ==== full characters ==== (full_character.hpp) every pack's characters: no part data to resolve, their glb is the whole skater
+    std::vector<FullCharacter> characters;
+    for (const auto& pack : packs)
+        for (const auto& e : pack.characters) {
+            FullCharacter c{pack.id, pack.name, e.key, e.name, full_character_id(pack.id, e.key), e.female, e.mesh, e.thumbnail};
+            if (std::any_of(characters.begin(), characters.end(), [&](const auto& o) { return o.id == c.id; })) continue;
+            if (log) log->push_back("loaded " + pack.id + " \"" + c.name + "\": a full character (" + (c.female ? "female" : "male") + " skeleton, " +
+                                    c.mesh.filename().string() + "), id 0x" + hex16(c.id));
+            characters.push_back(std::move(c));
+        }
+    set_full_characters(std::move(characters));
     return apply_packs(db, packs, log, false);
 }
 std::size_t apply_streamed_custom_cosmetics(CasDb& db, std::span<const CustomCosmeticPack> packs, std::vector<std::string>* log) {
@@ -1196,7 +1231,11 @@ constexpr int custom_cosmetics_build_version = 4;
 // body piece (on_open_edge: the women's pointy shoulders).
 constexpr int foreign_cosmetics_build_version = 5;
 bool is_foreign_item(std::uint64_t id) { return foreign_model_source(id) != CosmeticSource::skate3; }
-bool is_stamped_item(std::uint64_t id) { return is_custom_cosmetic_material(id) || is_custom_cosmetic_model(id) || is_foreign_item(id); }
+// ==== full characters ==== the rules that build a character's skater (full_character.cpp): a change rebuilds the saved skaters
+constexpr int full_character_build_version = 1;
+bool is_stamped_item(std::uint64_t id) {
+    return is_custom_cosmetic_material(id) || is_custom_cosmetic_model(id) || is_foreign_item(id) || is_full_character(id); // (full characters)
+}
 std::filesystem::path stamp_path(const std::filesystem::path& skater) {
     auto p = skater;
     p.replace_extension(".cosmetics.txt");
@@ -1235,6 +1274,8 @@ std::string custom_cosmetics_build_stamp(std::span<const std::uint64_t> material
         } else if (const auto* m = custom_cosmetic_model(id)) { // ==== mesh wear styles ====
             o << " style of " << hex16(m->base_model) << ' ' << file_stamp(m->mesh) << ' ' << file_stamp(m->skin_mesh);
             if (m->cloth > 0) o << " cloth " << m->cloth;
+        } else if (const auto ch = full_character(id)) { // ==== full characters ==== its glb (and the rules that build it)
+            o << " character " << full_character_build_version << (ch->female ? " female " : " male ") << file_stamp(ch->mesh);
         } else o << " gone";
         o << '\n';
     }
@@ -1343,9 +1384,12 @@ bool is_custom_cosmetic_thumbnail(std::string_view name) {
 }
 std::optional<SkateTexture> load_custom_cosmetic_thumbnail(std::string_view name, std::uint32_t width, std::uint32_t height) {
     if (!is_custom_cosmetic_thumbnail(name) || !width || !height) return std::nullopt;
-    const auto* c = custom_cosmetic_by_material(name.substr(custom_cosmetic_thumbnail_prefix.size()));
-    if (!c) return std::nullopt;
-    const auto& file = c->thumbnail.empty() ? c->image : c->thumbnail;
+    std::filesystem::path file;
+    if (const auto* c = custom_cosmetic_by_material(name.substr(custom_cosmetic_thumbnail_prefix.size())))
+        file = c->thumbnail.empty() ? c->image : c->thumbnail;
+    else if (const auto id = parse_id(name.substr(custom_cosmetic_thumbnail_prefix.size())); id && is_full_character(*id)) // ==== full characters ====
+        if (const auto ch = full_character(*id)) file = ch->thumbnail;
+    if (file.empty()) return std::nullopt;
     // fitted, centred on a transparent square: the grid's slots are square and a deck or shirt sheet is not
     auto full = decode_image_file(file, 0, 0);
     if (!full) return std::nullopt;
@@ -1781,6 +1825,234 @@ CustomCosmeticMesh read_custom_cosmetic_mesh(const std::filesystem::path& mesh_f
     out.weights = std::move(vw);
     out.indices = std::move(idx);
     return out;
+}
+
+// ==== full characters ==== (full_character.hpp) a character's .glb: its one skin, every mesh on it (a mesh parented to a bone without a
+// skin rides that bone), its materials with their embedded images
+FullCharacterGlb read_full_character_glb(const std::filesystem::path& file) {
+    try {
+        const auto g = read_glb(file);
+        const auto* nodes_json = g.json.at("nodes");
+        if (!nodes_json || !nodes_json->arr()) throw std::runtime_error("no nodes");
+        const auto& nodes = *nodes_json->arr();
+        const auto* skins = g.json.at("skins");
+        if (!skins || !skins->arr() || skins->arr()->empty()) throw std::runtime_error("no armature (the character's meshes must be skinned to one)");
+        if (skins->arr()->size() > 1) throw std::runtime_error("more than one armature (one skeleton for the whole character)");
+        const auto& skin = (*skins->arr())[0];
+        // the node tree: parents and world transforms
+        std::vector<std::size_t> parent(nodes.size(), SIZE_MAX);
+        for (std::size_t n = 0; n < nodes.size(); ++n)
+            if (const auto* kids = nodes[n].at("children"); kids && kids->arr())
+                for (const auto& k : *kids->arr())
+                    if (const auto c = static_cast<std::size_t>(number(&k)); c < nodes.size()) parent[c] = n;
+        const auto world = [&](std::size_t n) {
+            M4 m = identity4();
+            for (std::size_t at = n, guard = 0; at != SIZE_MAX && guard <= nodes.size(); at = parent[at], ++guard) m = mul4(local4(nodes[at]), m);
+            return m;
+        };
+        // the joints, put parent first
+        const auto* js = skin.at("joints");
+        if (!js || !js->arr() || js->arr()->empty()) throw std::runtime_error("the armature has no bones");
+        const std::size_t count = js->arr()->size();
+        if (count > full_character_max_joints) throw std::runtime_error("the armature has " + std::to_string(count) + " bones (255 at most)");
+        std::vector<std::size_t> node_of(count);
+        std::unordered_map<std::size_t, std::size_t> joint_of_node;
+        for (std::size_t j = 0; j < count; ++j) {
+            node_of[j] = static_cast<std::size_t>(number(&(*js->arr())[j]));
+            if (node_of[j] >= nodes.size()) throw std::runtime_error("a bone names a node the file has not");
+            if (!joint_of_node.emplace(node_of[j], j).second) throw std::runtime_error("a bone is listed twice");
+        }
+        std::vector<std::int32_t> glb_parent(count, -1);
+        for (std::size_t j = 0; j < count; ++j)
+            for (std::size_t at = parent[node_of[j]], guard = 0; at != SIZE_MAX && guard <= nodes.size(); at = parent[at], ++guard)
+                if (const auto it = joint_of_node.find(at); it != joint_of_node.end()) { glb_parent[j] = static_cast<std::int32_t>(it->second); break; }
+        std::vector<std::int32_t> order_of(count, -1); // glb joint -> its place in parent-first order
+        std::vector<std::size_t> order;
+        for (std::size_t pass = 0; order.size() < count && pass <= count; ++pass)
+            for (std::size_t j = 0; j < count; ++j)
+                if (order_of[j] < 0 && (glb_parent[j] < 0 || order_of[static_cast<std::size_t>(glb_parent[j])] >= 0)) {
+                    order_of[j] = static_cast<std::int32_t>(order.size());
+                    order.push_back(j);
+                }
+        if (order.size() != count) throw std::runtime_error("the bones loop");
+        std::vector<double> ibm;
+        if (skin.at("inverseBindMatrices")) {
+            ibm = accessor(g, number(skin.at("inverseBindMatrices")), 16);
+            if (ibm.size() != count * 16) throw std::runtime_error("the armature's bind matrices do not match its bones");
+        }
+        FullCharacterGlb out;
+        std::set<std::string> names;
+        for (const auto j : order) {
+            const auto& node = nodes[node_of[j]];
+            auto& joint = out.joints.emplace_back();
+            joint.name = node.at("name") && node.at("name")->str() ? *node.at("name")->str() : std::string();
+            if (joint.name.empty() || joint.name.size() > 48 ||
+                !std::all_of(joint.name.begin(), joint.name.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }))
+                throw std::runtime_error("the bone \"" + joint.name + "\" must be named with 1 .. 48 letters, digits or _");
+            if (!names.insert(upper_name(joint.name)).second) throw std::runtime_error("two bones are named \"" + joint.name + "\"");
+            joint.parent = glb_parent[j] < 0 ? -1 : order_of[static_cast<std::size_t>(glb_parent[j])];
+            if (!ibm.empty()) { // its rest: the inverse bind matrix's inverse
+                const double* m = &ibm[j * 16];
+                const double a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9], gg = m[2], h = m[6], i = m[10];
+                const double det = a * (e * i - f * h) - b * (d * i - f * gg) + c * (d * h - e * gg);
+                if (std::abs(det) < 1e-12) throw std::runtime_error("the bone \"" + joint.name + "\" has a flat bind matrix");
+                const double inv[9] = {(e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det, (f * gg - d * i) / det, (a * i - c * gg) / det,
+                                       (c * d - a * f) / det, (d * h - e * gg) / det, (b * gg - a * h) / det, (a * e - b * d) / det};
+                const double t[3] = {m[12], m[13], m[14]};
+                for (int k = 0; k < 3; ++k) joint.rest[std::size_t(k)] = static_cast<float>(-(inv[3 * k] * t[0] + inv[3 * k + 1] * t[1] + inv[3 * k + 2] * t[2]));
+            } else {
+                const auto w = world(node_of[j]);
+                joint.rest = {static_cast<float>(w[12]), static_cast<float>(w[13]), static_cast<float>(w[14])};
+            }
+            for (const float c : joint.rest) if (!std::isfinite(c) || std::abs(c) > 10.f) throw std::runtime_error("the bone \"" + joint.name + "\" is more than 10 m out");
+        }
+        // the materials (as the primitives name them) and their images, decoded once each at powers of two, 2048 a side at most
+        std::map<std::size_t, std::optional<SkateTexture>> images;
+        const auto image = [&](const Json* info) -> std::optional<SkateTexture> {
+            if (!info || !info->at("index")) return std::nullopt;
+            const auto& tex = entry(g.json, "textures", number(info->at("index")));
+            if (!tex.at("source")) return std::nullopt;
+            const auto source = static_cast<std::size_t>(number(tex.at("source")));
+            if (const auto it = images.find(source); it != images.end()) return it->second;
+            const auto& img = entry(g.json, "images", static_cast<double>(source));
+            std::optional<SkateTexture> decoded;
+            if (img.at("bufferView")) {
+                const auto& view = entry(g.json, "bufferViews", number(img.at("bufferView")));
+                const auto at = static_cast<std::size_t>(number(view.at("byteOffset"))), len = static_cast<std::size_t>(number(view.at("byteLength")));
+                if (at + len > g.bin.size()) throw std::runtime_error("an image runs past the buffer");
+                const std::span<const unsigned char> bytes(g.bin.data() + at, len);
+                if (auto full = decode_image_memory(bytes, 0, 0)) {
+                    const auto w = pow2_floor(full->width, full_character_max_image_side), h = pow2_floor(full->height, full_character_max_image_side);
+                    decoded = w == full->width && h == full->height ? std::move(full) : decode_image_memory(bytes, w, h);
+                }
+            }
+            if (!decoded) std::cout << "FULL_CHARACTER " << file.filename().string() << ": image " << source << " cannot be read (left out)\n";
+            return images.emplace(source, std::move(decoded)).first->second;
+        };
+        std::map<std::int64_t, std::uint32_t> material_of; // glb material (-1: none) -> out.materials
+        const auto material = [&](std::int64_t index) -> std::uint32_t {
+            if (const auto it = material_of.find(index); it != material_of.end()) return it->second;
+            if (out.materials.size() >= full_character_max_materials) throw std::runtime_error("more than 16 materials");
+            FullCharacterGlb::Material m;
+            if (index >= 0) {
+                const auto& mj = entry(g.json, "materials", static_cast<double>(index));
+                m.name = mj.at("name") && mj.at("name")->str() ? *mj.at("name")->str() : "material " + std::to_string(index);
+                if (const auto* pbr = mj.at("pbrMetallicRoughness")) {
+                    if (const auto* f = pbr->at("baseColorFactor"); f && f->arr())
+                        for (std::size_t k = 0; k < 4 && k < f->arr()->size(); ++k) m.colour[k] = static_cast<float>(number(&(*f->arr())[k], 1.0));
+                    m.metallic = static_cast<float>(number(pbr->at("metallicFactor"), 1.0));
+                    m.roughness = static_cast<float>(number(pbr->at("roughnessFactor"), 1.0));
+                    m.base = image(pbr->at("baseColorTexture"));
+                    m.metal_rough = image(pbr->at("metallicRoughnessTexture"));
+                }
+                m.normal = image(mj.at("normalTexture"));
+                m.occlusion = image(mj.at("occlusionTexture"));
+                m.emissive = image(mj.at("emissiveTexture"));
+                if (const auto* f = mj.at("emissiveFactor"); f && f->arr())
+                    for (std::size_t k = 0; k < 3 && k < f->arr()->size(); ++k) m.emissive_factor[k] = static_cast<float>(number(&(*f->arr())[k]));
+                const auto mode = mj.at("alphaMode") && mj.at("alphaMode")->str() ? *mj.at("alphaMode")->str() : std::string("OPAQUE");
+                m.alpha = mode == "MASK" ? 1 : mode == "BLEND" ? 2 : 0;
+                m.cutoff = static_cast<float>(number(mj.at("alphaCutoff"), 0.5));
+            } else m.name = "default";
+            out.materials.push_back(std::move(m));
+            return material_of.emplace(index, static_cast<std::uint32_t>(out.materials.size() - 1)).first->second;
+        };
+        // every mesh: skinned to the armature, or parented to one of its bones (rigid on that bone)
+        std::size_t unweighted = 0;
+        for (std::size_t n = 0; n < nodes.size(); ++n) {
+            const auto& node = nodes[n];
+            if (!node.at("mesh")) continue;
+            const std::string mesh_name = node.at("name") && node.at("name")->str() ? *node.at("name")->str() : "mesh " + std::to_string(n);
+            const bool skinned = node.at("skin") != nullptr;
+            if (skinned && number(node.at("skin")) != 0) throw std::runtime_error("the mesh \"" + mesh_name + "\" is skinned to another armature");
+            std::int32_t rigid = -1; // its bone, when not skinned
+            M4 place = identity4();
+            if (!skinned) {
+                for (std::size_t at = parent[n], guard = 0; at != SIZE_MAX && guard <= nodes.size() && rigid < 0; at = parent[at], ++guard)
+                    if (const auto it = joint_of_node.find(at); it != joint_of_node.end()) rigid = order_of[it->second];
+                if (rigid < 0) throw std::runtime_error("the mesh \"" + mesh_name + "\" is neither skinned to the armature nor parented to one of its bones");
+                place = world(n);
+            }
+            const auto& mesh = entry(g.json, "meshes", number(node.at("mesh")));
+            const auto* prims = mesh.at("primitives");
+            if (!prims || !prims->arr()) continue;
+            for (const auto& prim : *prims->arr()) {
+                if (number(prim.at("mode"), 4) != 4) throw std::runtime_error("the mesh \"" + mesh_name + "\" has a primitive that is not triangles");
+                const auto* attr = prim.at("attributes");
+                if (!attr || !attr->at("POSITION")) throw std::runtime_error("the mesh \"" + mesh_name + "\" has a primitive without positions");
+                if (!attr->at("TEXCOORD_0")) throw std::runtime_error("the mesh \"" + mesh_name + "\" has no UVs: unwrap it in Blender");
+                const auto P = accessor(g, number(attr->at("POSITION")), 3);
+                const auto T = accessor(g, number(attr->at("TEXCOORD_0")), 2);
+                const auto vc = P.size() / 3;
+                if (T.size() / 2 != vc) throw std::runtime_error("the mesh \"" + mesh_name + "\": UVs and positions differ in count");
+                if (out.vertex_count() + vc > full_character_max_vertices)
+                    throw std::runtime_error("more than " + std::to_string(full_character_max_vertices) + " vertices");
+                std::vector<double> N, J0, W0, J1, W1;
+                if (attr->at("NORMAL")) N = accessor(g, number(attr->at("NORMAL")), 3);
+                if (skinned) {
+                    if (!attr->at("JOINTS_0") || !attr->at("WEIGHTS_0")) throw std::runtime_error("the mesh \"" + mesh_name + "\" has no bone weights");
+                    J0 = accessor(g, number(attr->at("JOINTS_0")), 4);
+                    W0 = accessor(g, number(attr->at("WEIGHTS_0")), 4);
+                    if (attr->at("JOINTS_1") && attr->at("WEIGHTS_1")) { J1 = accessor(g, number(attr->at("JOINTS_1")), 4); W1 = accessor(g, number(attr->at("WEIGHTS_1")), 4); }
+                }
+                auto& p = out.primitives.emplace_back();
+                p.material = material(prim.at("material") ? static_cast<std::int64_t>(number(prim.at("material"))) : -1);
+                p.has_normals = N.size() == 3 * vc;
+                for (std::size_t i = 0; i < vc; ++i) {
+                    const double x = P[3 * i], y = P[3 * i + 1], z = P[3 * i + 2];
+                    const V3 at{static_cast<float>(place[0] * x + place[4] * y + place[8] * z + place[12]), static_cast<float>(place[1] * x + place[5] * y + place[9] * z + place[13]),
+                                static_cast<float>(place[2] * x + place[6] * y + place[10] * z + place[14])};
+                    for (const float c : at) if (!std::isfinite(c) || std::abs(c) > 10.f) throw std::runtime_error("the mesh \"" + mesh_name + "\" has a point more than 10 m out");
+                    p.positions.push_back(at);
+                    if (p.has_normals) {
+                        const double a = N[3 * i], b = N[3 * i + 1], c = N[3 * i + 2];
+                        p.normals.push_back(unit3({static_cast<float>(place[0] * a + place[4] * b + place[8] * c), static_cast<float>(place[1] * a + place[5] * b + place[9] * c),
+                                                   static_cast<float>(place[2] * a + place[6] * b + place[10] * c)}));
+                    } else p.normals.push_back({0, 0, 0});
+                    const float u = static_cast<float>(T[2 * i]), v = static_cast<float>(T[2 * i + 1]);
+                    if (!std::isfinite(u) || !std::isfinite(v)) throw std::runtime_error("the mesh \"" + mesh_name + "\" has a UV that is not a number");
+                    p.uvs.push_back({u, v});
+                    // its four heaviest bones (both weight sets), summing to one
+                    std::array<std::pair<std::int32_t, float>, 8> w{};
+                    std::size_t used = 0;
+                    const auto add = [&](double joint, double weight) {
+                        const auto ji = static_cast<std::size_t>(joint);
+                        if (!(weight > 0) || ji >= count) return;
+                        const auto o = order_of[ji];
+                        for (std::size_t k = 0; k < used; ++k) if (w[k].first == o) { w[k].second += static_cast<float>(weight); return; }
+                        if (used < w.size()) w[used++] = {o, static_cast<float>(weight)};
+                    };
+                    if (skinned) {
+                        for (std::size_t k = 0; k < 4; ++k) add(J0[4 * i + k], W0[4 * i + k]);
+                        if (J1.size() == 4 * vc && W1.size() == 4 * vc) for (std::size_t k = 0; k < 4; ++k) add(J1[4 * i + k], W1[4 * i + k]);
+                    } else w[used++] = {rigid, 1.f};
+                    std::sort(w.begin(), w.begin() + static_cast<std::ptrdiff_t>(used), [](const auto& a, const auto& b) { return a.second > b.second; });
+                    used = std::min<std::size_t>(used, 4);
+                    float total = 0;
+                    for (std::size_t k = 0; k < used; ++k) total += w[k].second;
+                    if (!(total > 0)) { ++unweighted; used = 0; }
+                    std::array<std::uint8_t, 4> jj{};
+                    std::array<float, 4> ww{};
+                    for (std::size_t k = 0; k < used; ++k) { jj[k] = static_cast<std::uint8_t>(w[k].first); ww[k] = w[k].second / total; }
+                    p.joints.push_back(jj);
+                    p.weights.push_back(ww);
+                }
+                if (prim.at("indices")) {
+                    for (const double v : accessor(g, number(prim.at("indices")), 1)) {
+                        if (v < 0 || v >= static_cast<double>(vc)) throw std::runtime_error("the mesh \"" + mesh_name + "\" has an index outside its points");
+                        p.indices.push_back(static_cast<std::uint32_t>(v));
+                    }
+                } else for (std::uint32_t i = 0; i < vc; ++i) p.indices.push_back(i);
+                if (p.indices.size() % 3) throw std::runtime_error("the mesh \"" + mesh_name + "\" has a broken triangle list");
+                if (p.indices.empty()) out.primitives.pop_back();
+            }
+        }
+        if (unweighted) throw std::runtime_error(std::to_string(unweighted) + " points have no bone weights (weight every vertex to the armature in Blender)");
+        if (out.primitives.empty()) throw std::runtime_error("no triangles");
+        return out;
+    } catch (const std::exception& e) {
+        throw std::runtime_error("the character " + file.filename().string() + ": " + e.what());
+    }
 }
 
 CasPartGeometry build_custom_cosmetic_geometry(const std::filesystem::path& mesh_file, const std::string& what, const CasPartGeometry& base,

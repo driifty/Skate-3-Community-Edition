@@ -47,6 +47,8 @@ So that a player's settings and habits carry over:
 ## What changed
 
 - No `mods/` folder, no `mod.json`, no zip install, no sandbox, no API version: there are no third-party mods any more.
+  (2026-12-08: code mods are back in one form, plugin mods: a DLL in a signed `.sce`, listed on the Mods page only while its pack is
+  installed, through a small C ABI; research/modding/PLUGINS.md. The first one is First Person Bhop.)
 - A mod's on / off choice can also come from the launcher: `config.ini` `[mods]` `graphics_overhaul` / `hud_colours` /
   `custom_logos`, or `--mod <id>=on|off` / `--mods on|off`. Order of say: a switch made in the game this launch, then the
   command line, then `config.ini`, then `local/mods.txt`. The in-game switch writes its key back to the launcher's

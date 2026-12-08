@@ -14,6 +14,8 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/host_graphics.hpp"
 #include "skate3/assets/hud_layout.hpp" // ==== Movable HUD ====
+#include "skate3/assets/custom_fonts.hpp" // ==== Custom Font ====
+#include "skate3/assets/font_raster.hpp"
 #include "ce_mods_icon.hpp"
 #include "ce_challenge_options_icon.hpp"
 #include "skate3/assets/other_panel_art.hpp" // ==== Game Settings > Mods > Other ==== the card's art
@@ -298,7 +300,187 @@ public:
     std::function<void(std::vector<render::UiVertex>&,std::vector<render::UiBatch>&)> host_overlay;
     std::function<bool()> host_overlay_mouse; // a host_overlay screen is up that takes the mouse: the cursor shown, a Mouse Lock let go (main.cpp)
     std::function<bool()> host_overlay_only;  // ==== TAS scrubbing ==== the picture is an earlier tick's: no live HUD, menus or menu blur over it
-    const assets::AptFontBinding* fe_font(std::string_view name) const { const auto it=pause_fonts.find(std::string(name)); return it==pause_fonts.end()?nullptr:&it->second; }
+    // (==== Custom Font ==== the player's font of that name first, at the menu size)
+    const assets::AptFontBinding* fe_font(std::string_view name) const {
+        if(const auto* custom=assets::custom_font(name,false))return custom;
+        const auto it=pause_fonts.find(std::string(name)); return it==pause_fonts.end()?nullptr:&it->second; }
+    // ==== Custom Font ==== (assets/custom_fonts.hpp) the mod's request drawn into atlases of this table (three fixed slots: the body
+    // font, its blurred copy for the Glow / Shadow styles, the title font) and published as a binding for each of the game's font names,
+    // one set for HUD movies and one for menus. The kind of a name is the atlas its game binding draws from: Futura Overprint's =
+    // the title font; Futura Shadow's / Futura Glow's (FuturaOuterGlow aliases the shadow atlas) = the blurred body; the rest = the
+    // body. Each binding keeps the game's size: k = the game font's capital height / the custom font's (k_of: unpadded letters), its
+    // scale the game's x k x the size, its ascent and line height the game's / k (text sits and spaces as before; the letters are
+    // the custom font's). The game's picture glyphs (U+00AB the skate. logo, U+00BB a bolt) are copied into the custom atlases.
+    // Without a custom font but a size other than 100 %: the game's binding at that size. True when the UI texture table changed
+    // (the caller uploads it).
+    struct CustomFontFile { std::filesystem::path path; std::filesystem::file_time_type time{}; std::optional<assets::RasterFont> raster; std::string error; };
+    CustomFontFile custom_body_file_, custom_title_file_;
+    std::uint64_t custom_font_revision_ = 0;
+    std::array<std::optional<std::uint32_t>, 3> custom_font_slots_{};
+    const assets::RasterFont* custom_raster(CustomFontFile& file, const std::filesystem::path& path) {
+        if (path.empty()) return nullptr;
+        std::error_code ec;
+        const auto time = skate3::io::last_write_time(path, ec);
+        if (file.path != path || file.time != time || (!file.raster && file.error.empty())) {
+            file = {path, time, std::nullopt, {}};
+            file.raster = assets::rasterize_font(path, &file.error);
+            if (file.raster)
+                std::cout << "CUSTOM_FONT " << path.filename().string() << ": \"" << file.raster->family << "\", " << file.raster->metrics.glyphs.size()
+                          << " glyphs at " << file.raster->em << " px an em\n";
+            else std::cout << "CUSTOM_FONT " << file.error << '\n';
+        }
+        return file.raster ? &*file.raster : nullptr;
+    }
+    std::uint32_t custom_font_slot(std::size_t which, assets::SkateTexture texture) {
+        auto& slot = custom_font_slots_[which];
+        texture.name = "custom_font_" + std::to_string(which); // the same slot each time: a new font replaces the last one's pixels
+        if (!slot) slot = add_texture(std::move(texture));
+        else pause_textures[*slot] = std::move(texture);
+        return *slot;
+    }
+    bool update_custom_fonts() {
+        const auto& request = assets::custom_font_request();
+        if (request.revision == custom_font_revision_) return false;
+        custom_font_revision_ = request.revision;
+        if (!request.changes_anything()) {
+            if (assets::custom_fonts()) std::cout << "CUSTOM_FONT the game's own fonts again\n";
+            assets::set_custom_fonts(nullptr);
+            assets::set_custom_font_status({});
+            return false;
+        }
+        std::string status;
+        const auto* body = custom_raster(custom_body_file_, request.body);
+        if (!request.body.empty() && !body) status = custom_body_file_.error;
+        const assets::RasterFont* title = nullptr;
+        if (!request.title_game) {
+            title = request.title.empty() ? body : custom_raster(custom_title_file_, request.title);
+            if (!request.title.empty() && !title && status.empty()) status = custom_title_file_.error;
+        }
+        const auto game = [&](const char* name) -> const assets::AptFontBinding* { const auto it = pause_fonts.find(name); return it == pause_fonts.end() ? nullptr : &it->second; };
+        const auto* overprint = game("Futura Overprint");
+        const auto* shadow = game("Futura Shadow");
+        const auto* glow = game("Futura Glow");
+        const auto unit_scale = [](const assets::AptFontBinding& b) -> std::array<float, 2> { // the game's scale at a text height of 1
+            if (b.native_layout) return {b.native_layout->scale_x, b.native_layout->scale_y};
+            const auto& f = b.metrics;
+            const float em = f.size > 0.f ? (f.weight >= 700.f ? f.size - 1.f : f.size) * 96.f / 72.f : std::max(1.f, f.line_height);
+            return {1.f / em, 1.f / em};
+        };
+        const auto cap = [](const assets::AptBitmapFont& f) {
+            const auto* g = f.mapped_glyph(u'H');
+            return g && g->height > 0.f ? g->height : std::max(1.f, f.ascent * .7f);
+        };
+        // a game binding's kind: the atlas it draws from (Futura Overprint's = the title font, Futura Shadow's / Futura Glow's = the
+        // blurred body, the rest the body)
+        const auto is_title_font = [&](const assets::AptFontBinding& retail) { return overprint && retail.atlas.slot == overprint->atlas.slot; };
+        const auto is_blur_font = [&](const assets::AptFontBinding& retail) {
+            return !is_title_font(retail) && ((shadow && retail.atlas.slot == shadow->atlas.slot) || (glow && retail.atlas.slot == glow->atlas.slot)); };
+        // k: the game font's capital height / the custom font's, both without padding. Futura Shadow pads each glyph about 5 px with
+        // the same advances (its H 33 x 40, Futura Std Medium's 22 x 29), as the blurred copy pads 6: for those the letters' own
+        // heights (Futura Std Medium's and the custom font's), so the glow and shadow sit exactly on the letters.
+        const auto* medium_font = game("Futura Std Medium");
+        const auto k_of = [&](const assets::AptFontBinding& retail, const assets::RasterFont& raster) {
+            return cap(is_blur_font(retail) && medium_font ? medium_font->metrics : retail.metrics) / cap(raster.metrics); };
+        // The atlases as drawn (0 the body, 1 its blurred copy, 2 a title font of its own), and the game's picture glyphs copied in
+        // below their last row: U+00AB is the skate. logo in the game's Futura (skate.Feed, skate.Profile ...) and U+00BB a lightning
+        // bolt, which no font has. Each game font's own glyph, resized by 1 / k (k = its capital height / the custom font's) so it
+        // comes out the game's size; mapped in that font's bindings below.
+        std::array<assets::SkateTexture, 3> atlas{};
+        std::array<int, 3> free_y{}, free_x{2, 2, 2}, row_h{};
+        const auto bottom = [](const assets::AptBitmapFont& f) { float y = 0.f; for (const auto& [id, g] : f.glyphs) y = std::max(y, g.v + g.height); return static_cast<int>(std::ceil(y)) + 3; };
+        if (body) { atlas[0] = body->atlas; atlas[1] = body->glow; free_y[0] = bottom(body->metrics); free_y[1] = bottom(body->glow_metrics); }
+        if (title && title != body) { atlas[2] = title->atlas; free_y[2] = bottom(title->metrics); }
+        std::map<std::uint32_t, std::vector<std::pair<std::uint16_t, assets::AptGlyph>>> symbols; // by the game font's atlas slot
+        for (const auto& [name, retail] : pause_fonts) {
+            const bool is_title = is_title_font(retail), is_blur = is_blur_font(retail);
+            const assets::RasterFont* raster = is_title ? title : body;
+            if (!raster || symbols.contains(retail.atlas.slot) || retail.atlas.slot >= pause_textures.size()) continue;
+            auto& out = symbols[retail.atlas.slot];
+            const std::size_t to = is_blur ? 1 : is_title && title != body ? 2 : 0;
+            const float k = k_of(retail, *raster);
+            const auto& from = pause_textures[retail.atlas.slot];
+            auto& dst = atlas[to];
+            for (const std::uint16_t code : {std::uint16_t(0x00AB), std::uint16_t(0x00BB)}) {
+                const auto* g = retail.metrics.mapped_glyph(code);
+                if (!g || g->width < 1.f || g->height < 1.f || k <= 0.f || from.rgba.size() < std::size_t(from.width) * from.height * 4) continue;
+                const int w = std::max(1, static_cast<int>(std::lround(g->width / k))), h = std::max(1, static_cast<int>(std::lround(g->height / k)));
+                if (free_x[to] + w + 2 > static_cast<int>(dst.width)) { free_x[to] = 2; free_y[to] += row_h[to] + 3; row_h[to] = 0; }
+                if (free_y[to] + h + 2 > static_cast<int>(dst.height) || w + 4 > static_cast<int>(dst.width)) continue; // no room: the font's own
+                const float x0 = g->u, y0 = g->v, x1 = g->u + g->width - 1.f, y1 = g->v + g->height - 1.f;
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x) { // bilinear, inside the glyph's own box
+                        const float sx = std::clamp(x0 + (x + .5f) * g->width / w - .5f, x0, x1), sy = std::clamp(y0 + (y + .5f) * g->height / h - .5f, y0, y1);
+                        const int ix = static_cast<int>(sx), iy = static_cast<int>(sy);
+                        const int jx = std::min(ix + 1, static_cast<int>(x1)), jy = std::min(iy + 1, static_cast<int>(y1));
+                        const float fx = sx - ix, fy = sy - iy;
+                        const auto at = [&](int px, int py, int ch) { return static_cast<float>(from.rgba[(std::size_t(py) * from.width + std::size_t(px)) * 4 + std::size_t(ch)]); };
+                        for (int ch = 0; ch < 4; ++ch) {
+                            const float v = (at(ix, iy, ch) * (1.f - fx) + at(jx, iy, ch) * fx) * (1.f - fy) + (at(ix, jy, ch) * (1.f - fx) + at(jx, jy, ch) * fx) * fy;
+                            dst.rgba[(std::size_t(free_y[to] + y) * dst.width + std::size_t(free_x[to] + x)) * 4 + std::size_t(ch)] = static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.f, 255.f)));
+                        }
+                    }
+                assets::AptGlyph copy = *g;
+                copy.u = static_cast<float>(free_x[to]);
+                copy.v = static_cast<float>(free_y[to]);
+                copy.width = static_cast<float>(w);
+                copy.height = static_cast<float>(h);
+                copy.advance = g->advance / k;
+                copy.x_offset = g->x_offset / k;
+                copy.y_offset = g->y_offset / k;
+                out.emplace_back(code, copy);
+                free_x[to] += w + 3;
+                row_h[to] = std::max(row_h[to], h);
+            }
+        }
+        bool table = false;
+        std::uint32_t body_slot = 0, glow_slot = 0, title_slot = 0;
+        if (body) { body_slot = custom_font_slot(0, std::move(atlas[0])); glow_slot = custom_font_slot(1, std::move(atlas[1])); table = true; }
+        if (title) { title_slot = title == body ? body_slot : custom_font_slot(2, std::move(atlas[2])); table = true; }
+        auto set = std::make_shared<assets::CustomFontSet>();
+        set->body = body != nullptr;
+        float label_k = 1.f; // the world labels' (custom_label_scale): the body font against Futura Std Medium
+        if (const auto* medium = game("Futura Std Medium"); medium && body) label_k = cap(medium->metrics) / cap(body->metrics);
+        assets::set_custom_label_scale(label_k);
+        for (const auto& [name, retail] : pause_fonts) {
+            const bool is_title = is_title_font(retail);
+            const bool is_blur = is_blur_font(retail);
+            const assets::RasterFont* raster = is_title ? title : body;
+            for (const bool hud : {true, false}) {
+                const float size = std::clamp(hud ? request.hud_size : request.menu_size, .25f, 4.f);
+                if (!raster && size == 1.f) continue; // the game's binding as it is
+                assets::AptFontBinding b = retail;
+                const auto unit = unit_scale(retail);
+                float k = 1.f;
+                if (raster) {
+                    const auto& metrics = is_blur ? raster->glow_metrics : raster->metrics;
+                    k = k_of(retail, *raster);
+                    b.metrics = metrics;
+                    b.metrics.size = retail.metrics.size;
+                    b.metrics.weight = retail.metrics.weight;
+                    b.metrics.ascent = retail.metrics.ascent / k;
+                    b.metrics.line_height = retail.metrics.line_height / k;
+                    const auto& drawn = is_blur ? raster->glow : raster->atlas;
+                    b.atlas = {is_blur ? glow_slot : is_title ? title_slot : body_slot, drawn.width, drawn.height};
+                    if (const auto found = symbols.find(retail.atlas.slot); found != symbols.end())
+                        for (const auto& [code, glyph] : found->second) { // the game's picture glyphs (above)
+                            const auto id = static_cast<std::int32_t>(0x10000 + code);
+                            b.metrics.glyphs.insert_or_assign(id, glyph);
+                            b.metrics.character_map.insert_or_assign(code, id);
+                        }
+                }
+                const float ox = retail.native_layout ? retail.native_layout->offset_x / k : 0.f, oy = retail.native_layout ? retail.native_layout->offset_y / k : 0.f;
+                b.native_layout = assets::AptFontLayout{unit[0] * k * size, unit[1] * k * size, ox, oy};
+                (hud ? set->hud : set->menu).insert_or_assign(name, std::move(b));
+            }
+        }
+        std::cout << "CUSTOM_FONT body " << (body ? body->family : std::string("the game's")) << ", titles "
+                  << (request.title_game ? std::string("the game's") : title ? title->family : std::string("the game's")) << ", HUD "
+                  << static_cast<int>(std::lround(request.hud_size * 100.f)) << " %, menus " << static_cast<int>(std::lround(request.menu_size * 100.f))
+                  << " %: " << set->hud.size() << " HUD / " << set->menu.size() << " menu bindings" << (status.empty() ? std::string() : " (" + status + ")") << '\n';
+        assets::set_custom_fonts(set->hud.empty() && set->menu.empty() ? nullptr : std::move(set));
+        assets::set_custom_font_status(status);
+        return table;
+    }
     std::optional<std::u16string> localize(std::string_view key) const { return pause_localization?pause_localization->find(key):std::nullopt; }
     // A texture for world passes that share the APT table (visual-indicator ribbons); by name, added once. If this
     // extends an already-uploaded table, the caller must upload the changed table before drawing it.
@@ -1680,7 +1862,7 @@ public:
     bool in_crossbar()const{return pause_fe->in_crossbar();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
     void toggle() { pause_fe->toggle(); }
-    void update_for_test(double seconds){pause_fe->update(seconds);update_name_box_preview(seconds);}
+    void update_for_test(double seconds){update_custom_fonts();pause_fe->update(seconds);update_name_box_preview(seconds);}
     // test hook (mods_check): one frame of the now-playing card alone, as render() draws it (==== Movable HUD ==== its place)
     void now_playing_frame_for_test(double seconds,std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b){
         if(chyron){chyron->update(seconds);chyron->render(v,b);}}
@@ -1709,6 +1891,7 @@ public:
     // are the FE input events the crossbar and challenge map states handle.
     void frame(DebugViewer& viewer, WORD buttons, double dt) {
         using assets::FeInput;
+        if(update_custom_fonts())upload(viewer); // ==== Custom Font ==== a new font's atlases into the UI texture table
         if(!deferred_.empty()){auto run=std::move(deferred_);deferred_.clear();for(auto& f:run)f();}
         if(party_setup_)for(const auto& line:std::exchange(party_setup_->events,{}))std::cout<<"PARTY_PLAY "<<line<<'\n'; // ==== Party Play setup ====
         if(park_popup_elapsed_&&park_popup_&&pause_fe->current_screen()==park_popup_.get()){ // PopupWait::elapsed (the owner closes it)
@@ -2017,6 +2200,7 @@ public:
         if (!pause_fe->active() && !loading_outro && !boot_black_ && !movie_overlay_) {
             render_lamp_editor(assets::lamp_editor_panel());
             render_hud_layout_editor(assets::hud_editor_view()); // ==== Movable HUD ==== Edit Layout
+            render_plugin_overlay(); // ==== plugins ==== a plugin mod's line and cross (First Person Bhop)
         }
         if(controller_only_){pause_vertices.clear();pause_batches.clear();draw_controller_cam();} // ==== controller cam ==== a video with no HUD
         viewer.set_ui_frame(pause_vertices,pause_batches);
@@ -2282,6 +2466,9 @@ private:
                 pause_fonts.insert_or_assign(value("AptName").text(),std::move(binding));
             }
         }
+        // ==== Custom Font ==== a set published by the last scene's host names atlas slots of its own table: none until this host's
+        // first frame draws the request into its own (update_custom_fonts)
+        assets::set_custom_fonts(nullptr);
         std::unordered_map<std::string,std::shared_ptr<assets::AptMovieContext>> movie_cache;
         std::function<std::shared_ptr<assets::AptMovieContext>(const std::string&)> load_movie;
         // ==== replay-camera-menu ==== a movie the base front end does not have is read straight from the installed DLC packs'
@@ -3450,10 +3637,10 @@ private:
     // Keycaps and their labels in a row: at the top right (`right`) or the top left, `top` down from the screen's top (720 units)
     void draw_key_hints(const std::vector<std::pair<std::string,std::string>>& hint_items,bool right,float top){
         if(hint_items.empty())return;
-        const auto font=pause_fonts.find("Futura Std Medium");
-        if(font==pause_fonts.end())return;
-        const auto& metrics=font->second.metrics;
-        const auto& atlas=font->second.atlas;
+        const auto* font=fe_font("Futura Std Medium"); // (==== Custom Font ==== the player's first)
+        if(!font)return;
+        const auto& metrics=font->metrics;
+        const auto& atlas=font->atlas;
         const auto screen=assets::apt_screen();
         if(!atlas.width||!atlas.height||!screen.width||!screen.height)return;
         const float width=720.f*screen.width/screen.height;
@@ -3511,10 +3698,10 @@ private:
     }
     void draw_hud_label(std::string_view label, float left, float top, float line_height, bool add_shadow = false,
                         float opacity = 1.f) {
-        const auto font = pause_fonts.find("Futura Std Medium");
-        if (font == pause_fonts.end()) return;
-        const auto& metrics = font->second.metrics;
-        const auto& atlas = font->second.atlas;
+        const auto* font = fe_font("Futura Std Medium"); // (==== Custom Font ==== the player's first)
+        if(!font)return;
+        const auto& metrics = font->metrics;
+        const auto& atlas = font->atlas;
         const auto screen = assets::apt_screen();
         if (!atlas.width || !atlas.height || !screen.width || !screen.height) return;
 
@@ -3568,10 +3755,10 @@ private:
     void render_settings_grid(const assets::SettingsGrid& shown){
         const auto* grid=&shown;
         if(grid->cells.empty())return;
-        const auto font=pause_fonts.find("Futura Std Medium");
-        if(font==pause_fonts.end())return;
-        const auto& metrics=font->second.metrics;
-        const auto& atlas=font->second.atlas;
+        const auto* font=fe_font("Futura Std Medium"); // (==== Custom Font ==== the player's first)
+        if(!font)return;
+        const auto& metrics=font->metrics;
+        const auto& atlas=font->atlas;
         const auto screen=assets::apt_screen();
         if(!atlas.width||!atlas.height||!screen.width||!screen.height)return;
         const float width=720.f*screen.width/screen.height;
@@ -3625,7 +3812,7 @@ private:
                     at+=g->advance*sc;}}
             const auto count=static_cast<std::uint32_t>(pause_vertices.size())-first;
             if(count)pause_batches.push_back({first,count,false});};
-        const auto text=[&](std::string_view s,float pen,float top,float line_height,const Rgba& c,bool shadow){text_face(font->second,s,pen,top,line_height,c,shadow);};
+        const auto text=[&](std::string_view s,float pen,float top,float line_height,const Rgba& c,bool shadow){text_face(*font,s,pen,top,line_height,c,shadow);};
         // ---- layout (a 720-high screen)
         const bool placed=std::any_of(grid->cells.begin(),grid->cells.end(),[](const auto& c){return c.column>=0&&c.line>=0;});
         int columns=std::max(1,grid->columns);const int count=static_cast<int>(grid->cells.size());int lines=(count+columns-1)/columns;
@@ -3790,6 +3977,37 @@ private:
             x+=advance(h.label,22.f/std::max(1.f,metrics.line_height))+hint_gap;
         }
     }
+    // ==== plugins ==== a plugin mod that has the player: a line of text at the bottom middle (First Person Bhop's speed) and a cross in
+    // the middle of the screen, in the HUD's font; "" / false: nothing (main.cpp sets them every frame)
+public:
+    void set_plugin_overlay(std::string text, bool crosshair) { plugin_text_ = std::move(text); plugin_crosshair_ = crosshair; }
+private:
+    std::string plugin_text_;
+    bool plugin_crosshair_ = false;
+    void render_plugin_overlay() {
+        if (plugin_text_.empty() && !plugin_crosshair_) return;
+        const auto* font = fe_font("Futura Std Medium");
+        const auto screen = assets::apt_screen();
+        if (!font || !screen.width || !screen.height) return;
+        const auto& metrics = font->metrics;
+        const float width = 720.f * screen.width / screen.height;
+        const auto measure = [&](std::string_view text, float line_height) {
+            const float scale = line_height / std::max(1.f, metrics.line_height);
+            float w = 0.f;
+            for (const unsigned char ch : text) if (const auto* g = metrics.mapped_glyph(ch)) w += g->advance * scale;
+            return w;
+        };
+        if (plugin_crosshair_) {
+            constexpr float h = 44.f;
+            const float scale = h / std::max(1.f, metrics.line_height);
+            draw_hud_label("+", (width - measure("+", h)) * .5f, 360.f - metrics.ascent * scale + .3f * h, h, true, .9f);
+        }
+        if (!plugin_text_.empty()) {
+            constexpr float h = 30.f;
+            draw_hud_label(plugin_text_, (width - measure(plugin_text_, h)) * .5f, 720.f - 96.f, h, true);
+        }
+    }
+public:
     void render_fps_counter(double fps) {
         if (fps <= 0.0) return;
         char label[32];
@@ -3852,9 +4070,9 @@ private:
     }
     // ==== Movable HUD ==== the width draw_hud_label gives a label (Futura Std Medium), UI units
     float hud_label_width(std::string_view label, float line_height) const {
-        const auto font = pause_fonts.find("Futura Std Medium");
-        if (font == pause_fonts.end()) return 0.f;
-        const auto& metrics = font->second.metrics;
+        const auto* font = fe_font("Futura Std Medium"); // (==== Custom Font ==== the player's first)
+        if(!font)return 0.f;
+        const auto& metrics = font->metrics;
         const float scale = line_height / std::max(1.f, metrics.line_height);
         float pen = 0.f;
         for (const unsigned char ch : label)
