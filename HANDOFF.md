@@ -1,3 +1,26 @@
+LAUNCHER AUTO-UPDATER FROM GITHUB RELEASES, SIGNED (2026-12-08, branch `launcher-updater` from CE main 35adf9f9, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-updater; user, 2026-12-07: "checks for updates on launch and then asks the user to download the new
+  version it should update both the launcher and the skate 3 exe", "make auto updating disablable and all test builds have that off",
+  "keep the last build for rollback", "sign playtest builds", "lets have a new key ... as a txt file so i can send it drifty").
+- launcher/backend/updater.py: releases from api.github.com (drafts / prereleases ignored, newest by publish time), the folder's exes
+  matched to a release by SHA-256 (build ids are random), Update / Later / Skip, download + check, rename-and-swap of the running
+  launcher.exe, relaunch with `--after-update PID` (main.py waits for the pid), previous build kept for Roll back. Details:
+  launcher/README.md "Updates".
+- Signing: launcher/backend/ed25519.py (RFC 8032, pure Python) + release_signing.py (RELEASE_PUBLIC_KEY 58a61a7a...). The private key
+  is the user's text file local\release-signing\sce-release-signing-key.txt (git-ignored, never printed). tools/sign_release.py
+  writes sce-release-<build>.sig beside a folder. tools/make_test_folder.py signs every folder it makes when the key is there, and
+  turns the folder's Automatic updates off (docs/TEST_FOLDER.md step 5).
+- UI: gui/update_dialog.py; Settings > Launch > Launcher: Automatic updates, Updates (Check now + status), Roll back.
+- Checks: launcher pytest 231 passed (test_release_signing 8, test_updater 9, test_update_dialog 3). End to end with the built
+  onefile launcher.exe: a fake GitHub on 127.0.0.1 (settings updates.api_url), signed with the real key, Update clicked through UI
+  Automation: the old launcher quit (exit 0), launcher.exe + skate 3.exe = the signed new ones, stamp build 222222, previous\ kept,
+  config / save / mods unchanged, the new launcher said "updated: build 222222".
+- Found: the launcher ended with 0xC0000005 after QApplication.quit (all work done); the update restart now ends with os._exit(0)
+  after the normal close. The tray's Exit (QApplication.quit) probably has the same exit crash: not looked into.
+- Not done: a real GitHub release with a .sig (the next published playtest is the first); Roll back through the GUI (unit-tested only).
+- Video of the update (local fake GitHub): session notes ce-launcher-update.mp4.
+- State: committed on `launcher-updater` (user: "Commit it"); not merged into CE main.
+
 CLOTH WIGGLE ON THE GAME TICK (2026-12-07, branch `playerlist-fix`, CE main session; user: "wiggle on clothing is frame rate dependent,
   tie it to tickrate").
 - ROPA stepped once per 1/30 s (kPresentationStep, TU3's 30 Hz presentation INFERRED) with a late frame's whole time in one step; drawn
