@@ -246,6 +246,13 @@ turn marker, player / team colours and button pictures keep theirs. Text in thos
 (image_override) is never swapped; `tintBox` and `mEffects` subtrees stay authored (team tint, camera colours). Glow at Retail: no change.
 Not checked: replay_help / replay_help2 (not in the list: unknown art, a controller picture would turn), the S.K.A.T.E. letters' art
 (nothing drawn in the dump), throwdownresults / partyplay_start / friends (in the list by folder, not traced).
+2026-12-08 (user: HUD Colours with the music display, "the media overlay"): `main/chyron` (the now-playing card: navy panel, light-blue
+rim; the tan EA logo is not blue, and the Media Controls album cover is host art drawn through `AptHost::shape_override`, before any
+tint) and `hud2/hudphonelist` (the LB quick menu with the Media Controls rows: the same navy panel and rim; its button glyphs keep their
+colours, the blue PlayStation Cross included) joined `kThemeMovies`. Captures (hidden, text Yellow / glow Red, the fake SMTC session):
+card, Windows-track popup with its cover and quick menu take the red; retail colours unchanged. The pause menu's Music Player screen
+(musicplayer/musicplayertest: light-blue tab outlines) is NOT in the list (tried, then left out: not asked for).
+Check: tests/rendering/hud_colour_check.cpp "the now-playing card's artwork takes the glow swatch" (an executable, not in ctest).
 
 Hex codes (`modding/src/builtin_mods.cpp` HudColours): A on HUD Text Colour / HUD Glow Colour opens the text entry popup (the typed-row
 framework, `HostSettingRow::typed`) with the colour's code ("#" for Retail); #RRGGBB, RRGGBB, #RGB or RGB in any case; a code equal to a

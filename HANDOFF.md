@@ -1,3 +1,17 @@
+MUSIC DISPLAY: LONG LINES END IN "...", AND THE CARD AND THE MEDIA QUICK MENU TAKE HUD COLOURS (2026-12-08, branch `chyron-ellipsis`
+  from CE main 8a4725fb, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "the music display, can we make the text not extend
+  out the edge instead do the ...", "also make the music player recolor too properly", "the music player i mean the media overlay").
+  Details: research/SOUND_PROGRESS.md (now-playing popup), research/BUGFIX_NOV30.md (theme movies).
+- assets/src/hud_central.cpp: the chyron class's FixUpString / FixUpSmallString (RECOVERED from main/chyron.apt's ActionScript),
+  done by the host: lines cut with "..." until the hidden measuring field fits the line's width.
+- assets/src/apt_renderer.cpp kThemeMovies: + main/chyron (navy panel, light-blue rim) and hud2/hudphonelist (the LB quick menu with
+  the Media Controls rows): blue art takes the glow swatch; album cover, EA logo and button glyphs keep their colours.
+- tools/deck_viewer/main.cpp: test aid `--menu-input nowplaying=TITLE;ARTIST;ALBUM`.
+- Checks: mods_builtin (long lines stay inside the card); hud_colour_check (the card's art takes the glow; retail unchanged); hidden
+  captures with a long title and with HUD Colours (text Yellow / glow Red, the fake SMTC session for the Media Controls popup and rows);
+  ctest -E world_query_candidate 248/248.
+- State: not committed; asking the user to commit and merge into CE main.
+
 LAUNCHER AUTO-UPDATER FROM GITHUB RELEASES, SIGNED (2026-12-08, branch `launcher-updater` from CE main 35adf9f9, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-updater; user, 2026-12-07: "checks for updates on launch and then asks the user to download the new
   version it should update both the launcher and the skate 3 exe", "make auto updating disablable and all test builds have that off",
