@@ -10,6 +10,22 @@ BETTER PARTY PLAY: SCORING BOXES ON / OFF (2026-12-07/08, branch `party-scoring-
   and kept after a restart; ctest -E world_query_candidate 250/250. Not run: Skate 1 / Skate 2 spots, DLC spots, switching it mid-battle.
 - State: committed on `party-scoring-boxes` and pushed to GitHub main on the user's word (2026-12-08).
 
+ONLINE: THE MARKER SETS ITSELF IN THE LOBBY (2026-12-08, branch `online-marker-fix` from GitHub main 84f0c238, worktree
+  .claude/worktrees/online-marker-fix; user: "markers don t set when joining a lobby or no after a challenge (they shouldnt set while in
+  a actual challenge) fix", then "Yes, automatically"). Details: research/ONLINE.md "The marker sets itself in the lobby".
+- session_marker.hpp LobbyMark + main.cpp lobby_mark: the marker is set at each online arrival and once a round is over for the player.
+  Never during a challenge; offline, Party Play and career code paths unchanged. Test: session_marker_lobby.
+- Checked: build/game Release, ctest -E world_query_candidate 251/251 (built with env CL=/bigobj: tests/rendering/mods_check.cpp fails with
+  C1128 on this PC's compiler at 84f0c238; party-scoring-boxes and epic-khayyam-1402ff carry the CMake fix uncommitted).
+- Two hidden games, local protocol 19 server, throwaway key, ots_univ_01_ol (Spot Battle): set by itself at the join (host, joiner), after
+  a finished round, a host-ended one, Leave Challenge, and after a move to Downtown; returned to after the join, the leave and the
+  move. Set and use by pad refused in the round. Offline free skate by hand works, no automatic marker; Party Play still refuses it.
+- Host gone mid-round: the guest plays on as host; a scripted press queued during the paused results screen set the marker as the lobby
+  came back, so the automatic one was not seen there (same online_round_over). Not run: the other game types, San Vanelona / San Van,
+  a career challenge, the official server, a real pad.
+- State: committed on `online-marker-fix` and pushed to GitHub main on the user's word (2026-12-08). Only the player's own build matters (no network change).
+
+
 ONLINE: SKATE SCHOOL AND SKATE 1'S SAN VAN AS FREE SKATE LOCATIONS (2026-12-07, branch `online-skate-school` from CE main 795401bc,
   worktree .claude/worktrees/online-skate-school; user: "there is no skate school location in online", "also add the skate 1
   freeskate locations aswell"). Details: research/ONLINE.md "Skate School and San Van free skates".

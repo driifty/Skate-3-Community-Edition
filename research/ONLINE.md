@@ -2135,3 +2135,18 @@ User: "there is no skate school location in online", then "also add the skate 1 
   at every spot but Dyrdek, whose eighth player shares the locator.
 - NOT RUN: more than two players, Quit Session in San Van, the official server, a Skate 2 port player, a real pad.
 - Tests: `online_places`, `online_places_retail` (tools/deck_viewer/online_places_tests.cpp).
+
+## The marker sets itself in the lobby (2026-12-08)
+
+User: "markers don t set when joining a lobby or no after a challenge (they shouldnt set while in a actual challenge) fix"; asked, they
+want it automatic.
+
+- **Cause.** Placing by hand already worked in the lobby (the user's 7 December log). Nothing set a marker on arriving or after a round:
+  the only automatic marks were the challenge starts' of 02763387, dropped by c7aeaa44.
+- **Now** (HOST; `session_marker.hpp` `LobbyMark`, main.cpp `lobby_mark`). `request()` at every arrival (`take_arrival`: the join, the
+  host moving the session) and at `online_round_over` (every way out of a round). marker_step sets the marker where the player is after
+  3 settled steps in a row (no teleport, no bail, on the ground). Held while a round loads or runs, in the character-creator set and
+  while spectating; dropped on leaving the online game or when the player places one by hand first.
+- It replaces the marker from before the challenge. It is a forced set: no sound, the marker's objects stay, no career objective hears it.
+- In a challenge nothing changed: set and use stay refused. Another map is another scene, so its marker never carries over.
+- No network change: each game sets its own marker.

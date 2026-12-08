@@ -8411,6 +8411,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // then puts it in the animation pose at the new root (reset_to_animation 82BE27B0).
         // ==== session marker ==== (session_marker.hpp): the marker, the LB + D-pad down edge waiting for the next tick.
         viewer::marker::SessionMarker session_marker;bool marker_set_pending=false,marker_down_held=false;std::uint64_t marker_test_clock=0; // --marker-test ticks (lab.ticks() restarts at a reset)
+        viewer::marker::LobbyMark lobby_mark; // ==== session marker ==== online: the marker set by itself on arriving in a lobby and after a challenge
         bool challenge_start_mark=false; // ==== session marker ==== an accepted career challenge has just put the player at its start
         float marker_progress=0.f; // the last tick's cMsgTeleport value (the static), held across frames that run no tick
         // The marker's return data (SetSessionMarker 8289B6D8: transform +5376, foot-forward +5444, isOnBoard +5452) and this
@@ -14873,8 +14874,18 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // Wipeout300 Fill's copy of wipeoutState+569, set by ShouldTeleport 82D3E980 with the 0.5 s fade-out timer). A bail
             // still flailing / sliding may return; once it has settled into its auto respawn it may not (RECOVERED).
             const bool safe=state!=PS::Teleporting&&!wipeout_teleport_pending&&!(publication.state_59&&wipeout_reset_armed_604);
-            const auto r=session_marker.tick(set,use,here,safe);
-            if(menu){ // UpdateSessionMarker 82898FC8 -> GlobalFEPlaySound: fe cellphone_place_marker / cellphone_marker_error / cellphone_goto_marker
+            // ==== online ==== the lobby's own marker (LobbyMark: user 2026-12-08). A forced set, as TU3's cMsgSetSessionMarker: no sound, the
+            // marker's objects stay, no career objective hears it. Not while a round loads, in the character-creator set or while
+            // watching another player. The hold of a return in progress goes on (it is not a button press).
+            bool lobby_set=false;
+#if defined(SKATE3_HAS_MISSIONS)
+            {auto& online=online_play::Session::instance();
+             const bool settled=(air==Air::ground||air==Air::biped)&&state!=PS::BipedAir&&state!=PS::Teleporting&&!publication.state_59&&!wipeout_teleport_pending&&
+                 !(respawn&&respawn->reply)&&lab.skater()&&!scene_picker&&!online_free_pinned;
+             lobby_set=lobby_mark.tick(online.in_game(),in_challenge||online.round_busy(),set,settled);}
+#endif
+            const auto r=session_marker.tick(set||lobby_set,use,here,safe);
+            if(menu&&!lobby_set){ // UpdateSessionMarker 82898FC8 -> GlobalFEPlaySound: fe cellphone_place_marker / cellphone_marker_error / cellphone_goto_marker
                 using E=viewer::marker::SessionMarker::Event;
                 if(r.event==E::placed)menu->queue_fe_sound(0xB91C828Fu);
                 else if(r.event==E::refused)menu->queue_fe_sound(0xB602918Cu);
@@ -14883,11 +14894,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(r.event==viewer::marker::SessionMarker::Event::placed){
                 // ==== object dropper ==== a successful Set clears the marker's objects at once (UpdateSessionMarker 82898FC8: slot 0x3C
                 // ClearDynamicObjectLocatorsInSessionMarker 8289C2B8 right after slot 0x20; a scripted cMsgSetSessionMarker does not)
-                if(!marker_props.saved.empty()){std::cout<<"MARKER objects cleared ("<<marker_props.saved.size()<<", a new marker: 8289C2B8)\n";marker_props.clear();}
+                if(!lobby_set&&!marker_props.saved.empty()){std::cout<<"MARKER objects cleared ("<<marker_props.saved.size()<<", a new marker: 8289C2B8)\n";marker_props.clear();}
                 if(tu3){marker_return=*tu3;marker_return->on_board=!off_board;}else marker_return.reset();
-                std::cout<<"MARKER tick "<<lab.ticks()<<" placed at "<<here[3][0]<<','<<here[3][1]<<','<<here[3][2]<<(tu3?(off_board?" (off board)":" (on board)"):" (HOST deck)")<<'\n';
+                std::cout<<"MARKER tick "<<lab.ticks()<<" placed at "<<here[3][0]<<','<<here[3][1]<<','<<here[3][2]<<(tu3?(off_board?" (off board)":" (on board)"):" (HOST deck)")<<(lobby_set?" by itself (online lobby)":"")<<'\n';
 #if defined(SKATE3_HAS_MISSIONS)
-                if(mission_host)mission_host->note_session_marker_set(); // ==== career chain ==== ObjectiveSessionMarker.JustSetSessionMarker (cMsgSetMarker)
+                if(mission_host&&!lobby_set)mission_host->note_session_marker_set(); // ==== career chain ==== ObjectiveSessionMarker.JustSetSessionMarker (cMsgSetMarker)
 #endif
             }
             if(r.event!=viewer::marker::SessionMarker::Event::teleport)return {r,false};
@@ -21932,6 +21943,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // spawns in PlayerUI's spawn stance through SpawnFootForwardStance, never in the stance being ridden). Without
                         // the foot the teleport kept the current one, so a player who joined while rolling switch or fakie spawned switch.
                         const bool online_moved=online_place&&location_teleport(*online_place,true,graph?std::optional<std::uint32_t>(graph->natural_checkpoint_stance()):std::nullopt);
+                        lobby_mark.request(); // ==== session marker ==== the marker at the arrival, once the teleport has landed
                         std::cout<<"ONLINE arrival at "<<online_arrival->first<<" slot "<<static_cast<int>(online_arrival->second);
                         if(online_place)std::cout<<" ("<<(*online_place)[12]<<", "<<(*online_place)[13]<<", "<<(*online_place)[14]<<')';
                         std::cout<<(online_moved?"":online_place?": no game owner systems, staying here":": no locator in this district, staying here")<<'\n';}
@@ -22712,6 +22724,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // go in, this game's go out, and the round's HUD is drawn (the Party Play screens: the same graphs drive them).
                     const auto online_round_over=[&]{
                         online_host.reset();
+                        lobby_mark.request(); // ==== session marker ==== back in the lobby: the marker where the player is (held if the next round follows at once)
                         if(menu){if(auto* t=menu->hud_timer_screen())t->set_time(std::nullopt);
                             if(auto* board=menu->hud_leaderboard_screen();board&&board->showing())board->show(false);
                             if(auto* cd=menu->hud_countdown_screen())cd->hide();
