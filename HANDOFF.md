@@ -1,3 +1,14 @@
+EVERY SPOT BATTLE RUN GETS ITS 2 S, THE LAST ONE TOO (QOL, 2026-12-07, branch `new-mods` after CE main 94ce3020, the CE New Mods session;
+  user: "theres a thing at the end of a online challenge in the comp community its gets called challenge and it makes it so the user
+  doesnt the extra 2 seconds you normally get, can you remove that so every round gets 2s extra", "this is a QOL mod so just rewrite
+  the code and have a dev config.ini thing to turn it off but dont expose to user"). Details: research/PARTY_PLAY.md section 29.
+- TU3's Spot Battle graph skips the 2.0 s end window on the challenge's last run; kTu3LastRunWindowSource (missions) gives it the
+  window too (online: spot_battle_online_graph; Party Play: spot_battle_last_run_graph for type 53). main.cpp's real-time end clock
+  watches its timer as well. Off: config.ini [dev] last_run_window = off (not in the shipped config).
+- Checks: ctest spot_battle_last_run_window; hidden Party Play and two-game online runs (every run's end 121 ticks in 2.0 s, the
+  last included, games in step).
+- State: on `new-mods`, not merged.
+
 ONLINE NAME COLOUR BOXES (2026-12-07, branch `new-mods` after CE main 308f7fde, the CE New Mods session; user: "online name color box
   changer", then from the photo "only the colour box" + "only on my screen", "allow a transparent color btw", "when clicking it in the menu
   open a submenu where it shows the actual screen with a full set of from player 1-8 as we support 8 player lobbys and then allow you to

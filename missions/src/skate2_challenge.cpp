@@ -17,6 +17,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -2002,18 +2003,82 @@ function pc_end_spot_battle_now(self, state, vars)
     return taken
 end
 )lua";
+// ==== QOL: the last run's two seconds ==== (skate2_challenge.hpp set_last_run_window; research/PARTY_PLAY.md section 29) TU3's
+// challenge_running timerexpired (h_6C94E9C37482DE81, RECOVERED from the headless trace): when the run timer runs out it removes the
+// timer, hides its HUD and the spot's indicator, then either starts ChallengeTimer.AddCountdownTimer(2.0) as vars.EndRunTimerID
+// (whose expiry fades out and ends the turn) or, on the challenge's last run, calls ChangeState("end_turn") at once. Here that
+// direct end waits 2.0 s on a timer of ours (vars.PcLastRunTimerID); its expiry ends the turn as the last run's own end does (no
+// fade: the result follows). The same for sequencecomplete (h_01A10F679F02A963: a Session Spot's last sequence). The game's own
+// window (EndRunTimerID's expiry) is passed through untouched; vars.EndRunTimerID is never cleared by TU3's graph (61 after a
+// three-run battle), so the wrapper does not test it for nil.
+const char* const kTu3LastRunWindowSource = R"lua(
+local function pc_last_run_window(handler, self, message, vars)
+    local changeState = ChangeState
+    ChangeState = function(state)
+        if state == "end_turn" then
+            if vars.PcLastRunTimerID == nil then
+                vars.PcLastRunTimerID = ChallengeTimer.AddCountdownTimer(2.0)
+            end
+        else
+            changeState(state)
+        end
+    end
+    handler(self, message, vars)
+    ChangeState = changeState
+end
+
+function h_lastrun_6C94E9C37482DE81(self, message, vars)
+    if vars.PcLastRunTimerID ~= nil and message.TimerID == vars.PcLastRunTimerID then
+        vars.PcLastRunTimerID = nil
+        ChangeState("end_turn")
+        return
+    end
+    if vars.EndRunTimerID ~= nil and message.TimerID == vars.EndRunTimerID then
+        h_6C94E9C37482DE81(self, message, vars)
+        return
+    end
+    pc_last_run_window(h_6C94E9C37482DE81, self, message, vars)
+end
+
+function h_lastrun_01A10F679F02A963(self, message, vars)
+    pc_last_run_window(h_01A10F679F02A963, self, message, vars)
+end
+)lua";
+namespace {
+std::atomic<bool>& last_run_window_on() { static std::atomic<bool> on{true}; return on; }
+bool graph_has(const ChallengeGraphCode& graph, std::uint64_t key) {
+    for (const auto& s : graph.states)
+        for (const auto& h : s.handlers)
+            if (h.key == key) return true;
+    return false;
+}
+// the wrapper over the handlers this graph has (nothing without the timerexpired one)
+std::optional<Skate2OnlineChallenge::Wrapper> last_run_wrapper(const ChallengeGraphCode& graph) {
+    if (!last_run_window_on() || !graph_has(graph, kSpotBattleTimerExpired)) return std::nullopt;
+    Skate2OnlineChallenge::Wrapper w{kTu3LastRunWindowSource, "spot_battle_last_run", "h_lastrun_", {kSpotBattleTimerExpired}};
+    if (graph_has(graph, kSpotBattleSequenceComplete)) w.handlers.push_back(kSpotBattleSequenceComplete);
+    return w;
+}
+} // namespace
+void set_last_run_window(bool on) { last_run_window_on() = on; }
+bool last_run_window() { return last_run_window_on(); }
+std::optional<ChallengeGraphCode> spot_battle_last_run_graph(const ChallengeGraphCode& graph) {
+    auto w = last_run_wrapper(graph);
+    if (!w) return std::nullopt;
+    Skate2OnlineChallenge shell;
+    shell.graph = graph;
+    shell.wrappers.push_back(std::move(*w));
+    return skate2_port_graph(shell, false);
+}
+
 std::optional<ChallengeGraphCode> spot_battle_online_graph(const ChallengeGraphCode& graph) {
-    for (const auto key : {kSpotBattleCountdownEnter, kSpotBattleSetupEnter, kSpotBattleResetEnter}) {
-        bool found = false;
-        for (const auto& s : graph.states)
-            for (const auto& h : s.handlers)
-                if (h.key == key) found = true;
-        if (!found) return std::nullopt;
-    }
+    for (const auto key : {kSpotBattleCountdownEnter, kSpotBattleSetupEnter, kSpotBattleResetEnter})
+        if (!graph_has(graph, key)) return std::nullopt;
     Skate2OnlineChallenge shell;
     shell.graph = graph;
     shell.wrappers.push_back({kSpotBattleJoinSource, "spot_battle_join", "h_join_", {kSpotBattleCountdownEnter, kSpotBattleSetupEnter, kSpotBattleResetEnter}});
     shell.wrappers.push_back({kTu3SpotBattleEndSource, "spot_battle_end_tu3", "h_end_", {}});
+    if (auto w = last_run_wrapper(graph)) shell.wrappers.push_back(std::move(*w)); // ==== QOL: the last run's two seconds ====
     return skate2_port_graph(shell, false);
 }
 

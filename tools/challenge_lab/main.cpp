@@ -56,6 +56,7 @@ int main(int argc, char** argv) {
     std::string skate2_db; bool skate2_games = false, skate2_all = false, skate2_own = false; // ==== online ====
     bool one_up_online = false; // ==== online 1-Up turn ====
     bool one_up_join = false;   // ==== online 0.3.7 1-Up join ====
+    bool last_run_window = false; // ==== QOL: the last run's two seconds ====
     int party = 0, party_all = 0, rematches = 0, frames = 60 * 60 * 20; // 20 min: 4-player Spot Battles with TU3's fades run ~16
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
@@ -81,6 +82,7 @@ int main(int argc, char** argv) {
         else if (a == "--skate2-own") skate2_own = true;               // ==== skate 2 party play ==== argv[2]: one of Skate 2's own games
         else if (a == "--one-up-online") one_up_online = true;         // ==== online 1-Up turn ==== the online 1-Up's graph and turn calls
         else if (a == "--one-up-join") one_up_join = true;             // ==== online 0.3.7 1-Up join ==== a 1-Up joined in play
+        else if (a == "--last-run-window") last_run_window = true;     // ==== QOL: the last run's two seconds ==== a Spot Battle's runs' ends
     }
     try {
         // ==== skate 2 party play ==== --skate2 <Skate 2 db.big> --skate2-own: Skate 2's own online games (argv[2] "list": every one
@@ -374,6 +376,84 @@ int main(int argc, char** argv) {
                                   << at.name(v.type) << "] = " << show(challenge_value_from_attrib(at, v)) << '\n';
                     c = c->parent ? at.find_collection(c->class_key, c->parent) : nullptr;
                 }
+        }
+        if (last_run_window) {
+            // ==== QOL: the last run's two seconds ==== --last-run-window [--party N]: the Spot Battle played headless (auto) as shipped,
+            // with the window (spot_battle_last_run_graph: Party Play), as the online graph (spot_battle_online_graph, game mode
+            // OnlineChallenge) and as the online graph with the switch off. For each run: the updates it spends in challenge_running
+            // (auto play: every turn ends by its timer, a Session Spot's too). TU3's rule (shipped, and off): the last run is ~121
+            // (2.0 s) shorter than the others, whose window it does not get; with the window: every run the same. Every game must
+            // finish without errors.
+            if (ch->type != 53) { std::cerr << ch->name << " is not a Spot Battle\n"; return 1; }
+            const int players = party > 0 ? party : 2;
+            struct Played { std::vector<int> gaps; int end = -1, errors = 0; };
+            const auto play = [&](const ChallengeGraphCode& g, bool online_game) {
+                Played out;
+                HeadlessPartyGame game(players);
+                game.auto_play = true;
+                game.self = self;
+                game.online_mode = online_game;
+                ChallengeRuntime rt(g, self, ch->key);
+                ChallengeContext ctx;
+                ctx.game_mode = online_game ? 5 : 2; // Challenge.GameMode.OnlineChallenge / PartyPlay
+                ctx.challenge_name = ch->name;
+                ctx.challenge_type = ch->type;
+                game.context = &ctx;
+                register_challenge_natives(rt, game, ctx);
+                // (the online graph's join wrappers ask these: nobody waits to join, no carried state)
+                rt.add_native("Online", "SpotBattleHold", [](ChallengeRuntime&, std::span<const ChallengeValue>) -> std::vector<ChallengeValue> { return {ChallengeValue::number(0)}; });
+                rt.add_native("Online", "SpotBattleCarry", [](ChallengeRuntime&, std::span<const ChallengeValue>) -> std::vector<ChallengeValue> { return {}; });
+                rt.add_native("Online", "HasCarry", [](ChallengeRuntime&, std::span<const ChallengeValue>) -> std::vector<ChallengeValue> { return {ChallengeValue::boolean(false)}; });
+                rt.add_native("Online", "TakeCarry", [](ChallengeRuntime&, std::span<const ChallengeValue>) -> std::vector<ChallengeValue> { return {}; });
+                rt.start();
+                int running = -1;
+                for (int f = 0; f < frames && out.end < 0; ++f) {
+                    game.frame(rt, f);
+                    rt.tick();
+                    for (const auto& l : rt.take_log()) {
+                        if (l.starts_with("ERROR") || l.starts_with("MISSING")) {
+                            if (++out.errors < 4) std::cout << "  [" << f << "] " << l << '\n';
+                        } else if (l.starts_with("STATE ") && l.ends_with("-> challenge_running")) {
+                            running = f;
+                        } else if (l.starts_with("STATE challenge_running -> end_turn")) {
+                            out.gaps.push_back(running >= 0 ? f - running : -1);
+                            running = -1;
+                        }
+                    }
+                    game.take_log();
+                    if (game.finished()) out.end = f;
+                }
+                if (rt.failed()) ++out.errors;
+                return out;
+            };
+            int bad = 0;
+            const auto report = [&](const std::string& what, const Played& p, bool window) {
+                std::string gaps;
+                for (const int g : p.gaps) gaps += (gaps.empty() ? "" : " ") + std::to_string(g);
+                bool ok = p.end >= 0 && p.errors == 0 && p.gaps.size() >= 2 && p.gaps.front() > 0;
+                if (ok) {
+                    const int full = p.gaps.front(); // the first run: the window TU3 gives every run but the last
+                    const auto same = [full](int g) { return std::abs(g - full) <= 3; };
+                    ok = std::all_of(p.gaps.begin(), p.gaps.end() - 1, same) &&
+                         (window ? same(p.gaps.back()) : std::abs(p.gaps.back() - (full - 121)) <= 3);
+                }
+                std::cout << "LAST_RUN_WINDOW " << what << ": " << (p.end >= 0 ? "finished at frame " + std::to_string(p.end) : std::string("NOT FINISHED")) << ", "
+                          << p.errors << " errors; updates each run spends in challenge_running: " << gaps << " -> " << (ok ? "as expected" : "NOT as expected") << '\n';
+                if (!ok) ++bad;
+            };
+            set_last_run_window(true);
+            const auto windowed = spot_battle_last_run_graph(graph);
+            const auto online_graph = spot_battle_online_graph(graph);
+            if (!windowed) { std::cout << "LAST_RUN_WINDOW FAIL: no challenge_running timerexpired handler in " << ch->graph << '\n'; return 1; }
+            report("shipped (TU3's rule)", play(graph, false), false);
+            report("with the window (Party Play)", play(*windowed, false), true);
+            if (online_graph) report("online graph", play(*online_graph, true), true);
+            set_last_run_window(false);
+            if (spot_battle_last_run_graph(graph)) { std::cout << "LAST_RUN_WINDOW the switch off still gives a window graph\n"; ++bad; }
+            if (const auto off = spot_battle_online_graph(graph)) report("online graph, [dev] last_run_window off", play(*off, true), false);
+            set_last_run_window(true);
+            std::cout << "LAST_RUN_WINDOW " << (bad ? "FAILED" : "OK") << '\n';
+            return bad ? 1 : 0;
         }
         if (one_up_online) {
             // ==== online 1-Up turn ==== --one-up-online [--party N]: what an online round of Skate 3's own 1-Up graph rests on

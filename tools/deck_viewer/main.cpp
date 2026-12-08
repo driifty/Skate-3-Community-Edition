@@ -3681,6 +3681,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(config.input_delay_ms)input_delay_ms=*config.input_delay_ms; // ==== input delay ==== [dev]
                 if(config.pad_poll_hz)pad_poll_hz=*config.pad_poll_hz; // ==== pad poll rate ==== [dev]
                 if(config.startup_sequence)startup_sequence=*config.startup_sequence; // ==== startup sequence ==== [dev]
+#if defined(SKATE3_HAS_MISSIONS)
+                if(config.last_run_window){skate3::missions::set_last_run_window(*config.last_run_window); // ==== QOL: the last run's two seconds ==== [dev], hidden
+                    std::cout<<"LAST_RUN_WINDOW "<<(*config.last_run_window?"on":"off: a Spot Battle's last run ends at once (TU3's rule)")<<" ([dev] last_run_window)\n";}
+#endif
                 continue;}
             if(arg=="--input-delay-ms"&&i+1<argc){input_delay_ms=std::clamp(std::stof(argv[++i]),0.f,playtest_config::input_delay_ms_max);continue;} // ==== input delay ====
             if(arg=="--startup-sequence"){startup_sequence=true;continue;}     // ==== startup sequence ==== the boot before play
@@ -16846,8 +16850,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             bool run_end_counting=false;
 #if defined(SKATE3_HAS_MISSIONS)
             {const auto end_timer=[](const skate3::missions::ChallengeRuntime& rt){
-                    const auto id=rt.var("EndRunTimerID",1);
-                    return id&&id->kind==skate3::missions::ChallengeValue::Kind::Number&&rt.timer_seconds_left(static_cast<int>(id->n)).has_value();};
+                    // (==== QOL: the last run's two seconds ==== the last run's window is PcLastRunTimerID: spot_battle_last_run_graph)
+                    for(const char* name:{"EndRunTimerID","PcLastRunTimerID"}){
+                        const auto id=rt.var(name,1);
+                        if(id&&id->kind==skate3::missions::ChallengeValue::Kind::Number&&rt.timer_seconds_left(static_cast<int>(id->n)).has_value())return true;}
+                    return false;};
                 if(online_host&&online_host->running())run_end_counting=online_host->local_turn()&&end_timer(online_host->runtime());
                 else if(party&&party->running())run_end_counting=end_timer(party->runtime());}
 #endif
