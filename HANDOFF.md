@@ -24,6 +24,7 @@ CHRISTMAS DECORATIONS: TREES, HANGING LIGHTS AND CHRISTMAS.SCE (2026-12-05, bran
   ctest -E world_query_candidate; launcher tests/test_christmas.py + test_weather.py. Test folder `.TESTING BUILDS\Skate 3 Community
   Edition - Christmas` refreshed with --skip-launcher-build, pack installed; `build-dist\Distributable mods\Christmas.sce` = the pack.
 - State: merged into CE main on the user's "Merge christmas-mod" (2026-12-08, with main 3d624b58: kept beside plugin mods, Movable HUD and Custom Font; 13 built-in mods). Not pushed. Playtest not rebuilt.
+
 PARTY PLAY SKATE 2 SPOTS: THEIR OWN MARKERS (FUN TRACK'S SMALL CHEVRONS, NOT ALL BIG ARROWS) (2026-12-08, branch `pp-skate2-markers`
   from CE main 994d178e, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user, with Party Play and online screenshots of Fun
   Track: "its the small arrow, somehow in party play its not using it"). Details: research/PARTY_PLAY.md section 24.
@@ -235,6 +236,46 @@ LAUNCHER AUTO-UPDATER FROM GITHUB RELEASES, SIGNED (2026-12-08, branch `launcher
 - Not done: a real GitHub release with a .sig (the next published playtest is the first); Roll back through the GUI (unit-tested only).
 - Video of the update (local fake GitHub): session notes ce-launcher-update.mp4.
 - State: committed on `launcher-updater` (user: "Commit it"); not merged into CE main.
+
+BETTER PARTY PLAY: SCORING BOXES ON / OFF (2026-12-07/08, branch `party-scoring-boxes` from GitHub main 84f0c238, worktree
+  .claude/worktrees/party-scoring-boxes; user: "i want the actual retail scoring boxes to be visable on all the spot battles and 1upx",
+  "just like the courner outline"). Details: research/PARTY_PLAY.md section 31.
+- On: a Spot Battle's own SpotVolumes drawn in the world as cyan outlines (tools/deck_viewer/scoring_boxes.hpp). Off by default, on the
+  mod's page only (user: "i want it in the mod settings"; works in play). Display only: scoring unchanged. Local Party Play only.
+- 1-Ups draw nothing: none of them has a scoring area (their tricks count anywhere).
+- An earlier "lines count anywhere" rule on this branch was removed at the user's word; do not bring it back.
+- skate3_mods_check is built with /bigobj (its one test file passed the object format's section limit).
+- Checks: mods_builtin; hidden runs with pictures: The Kink, Rosalita Park, Grinds of Destiny (box shown), a 1-Up (none), the mod page On / Off by pad
+  and kept after a restart; ctest -E world_query_candidate 250/250. Not run: Skate 1 / Skate 2 spots, DLC spots, switching it mid-battle.
+- State: committed on `party-scoring-boxes` and pushed to GitHub main on the user's word (2026-12-08).
+
+ONLINE: THE MARKER SETS ITSELF IN THE LOBBY (2026-12-08, branch `online-marker-fix` from GitHub main 84f0c238, worktree
+  .claude/worktrees/online-marker-fix; user: "markers don t set when joining a lobby or no after a challenge (they shouldnt set while in
+  a actual challenge) fix", then "Yes, automatically"). Details: research/ONLINE.md "The marker sets itself in the lobby".
+- session_marker.hpp LobbyMark + main.cpp lobby_mark: the marker is set at each online arrival and once a round is over for the player.
+  Never during a challenge; offline, Party Play and career code paths unchanged. Test: session_marker_lobby.
+- Checked: build/game Release, ctest -E world_query_candidate 251/251 (built with env CL=/bigobj: tests/rendering/mods_check.cpp fails with
+  C1128 on this PC's compiler at 84f0c238; party-scoring-boxes and epic-khayyam-1402ff carry the CMake fix uncommitted).
+- Two hidden games, local protocol 19 server, throwaway key, ots_univ_01_ol (Spot Battle): set by itself at the join (host, joiner), after
+  a finished round, a host-ended one, Leave Challenge, and after a move to Downtown; returned to after the join, the leave and the
+  move. Set and use by pad refused in the round. Offline free skate by hand works, no automatic marker; Party Play still refuses it.
+- Host gone mid-round: the guest plays on as host; a scripted press queued during the paused results screen set the marker as the lobby
+  came back, so the automatic one was not seen there (same online_round_over). Not run: the other game types, San Vanelona / San Van,
+  a career challenge, the official server, a real pad.
+- State: committed on `online-marker-fix` and pushed to GitHub main on the user's word (2026-12-08). Only the player's own build matters (no network change).
+
+
+ONLINE: SKATE SCHOOL AND SKATE 1'S SAN VAN AS FREE SKATE LOCATIONS (2026-12-07, branch `online-skate-school` from CE main 795401bc,
+  worktree .claude/worktrees/online-skate-school; user: "there is no skate school location in online", "also add the skate 1
+  freeskate locations aswell"). Details: research/ONLINE.md "Skate School and San Van free skates".
+- Online Challenge Map > Freeskate Locations: Skate School (one row) and San Van (22 spots, with the player's Skate 1). Keys of this
+  port's own: only Community Edition players with this build meet there; no server change.
+- The two-player runs were before the merge of GitHub main 35adf9f9 (protocol 19), on a local protocol 17 server.
+- Checked: skate3_online_places_tests with the game data and Skate 1; hidden two-player runs on a local protocol 17 server (two players
+  see each other at Skate School; the host moves the session on to San Van and Downtown).
+  Two players arrived at all 22 San Van spots without a bail, then at Skate School, and both left with Quit Session.
+- San Van's player slots take free ground around the locator (skate1_free_spawn): a fixed step put player 2 in Zen's wall and on Joel's bench.
+- ctest -E world_query_candidate 250/250 after the merge of GitHub main 35adf9f9.
 
 CLOTH WIGGLE ON THE GAME TICK (2026-12-07, branch `playerlist-fix`, CE main session; user: "wiggle on clothing is frame rate dependent,
   tie it to tickrate").

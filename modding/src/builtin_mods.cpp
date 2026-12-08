@@ -2117,6 +2117,9 @@ public:
                                   [this](bool on) { storage.load(); storage.set("countdown", on); storage.save(); }));
         rows.push_back(toggle_row("Press A to Start", [this] { storage.load(); return storage.flag("press_a", true); },
                                   [this](bool on) { storage.load(); storage.set("press_a", on); storage.save(); }));
+        // a Spot Battle's own scoring boxes drawn in the world (scoring_boxes.hpp; display only, at once). User 2026-12-07
+        rows.push_back(toggle_row("Scoring Boxes", [this] { storage.load(); return storage.flag("show_boxes", false); },
+                                  [this](bool on) { storage.load(); storage.set("show_boxes", on); storage.save(); }));
         { // the same three values as the setup page's Difficulty row (Play Mode's Easy / Normal / Hardcore)
             assets::HostSettingRow row;
             row.title = "Difficulty";

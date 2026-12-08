@@ -1186,3 +1186,16 @@ User: "the press a to start toggle doesnt work in 1 up my guy fix that shi".
   own runs ("Player 1, Set Your Score!" after A each time). The 3-2-1 switch On too: the 3-2-1 starts after A (screenshot: "3"
   and "Player 1, Set Your Score!"), the run 88 frames later. ctest -E world_query_candidate 251/251. NOT RUN: by hand on a
   pad; a recorded demo of a 1-Up played back; a TAS in a 1-Up.
+
+## 31. Better Party Play's Scoring Boxes (HOST display, 2026-12-07/08, branch `party-scoring-boxes`)
+
+- The boxes a Spot Battle line must touch are the challenge's `SpotVolumes` (RECOVERED from the spot_battle graph's bytecode:
+  entering sets `vars.InScoringBoundary`; leaving with a line begun sets ForceEnableScoring). `challenge_running` does not read
+  the larger `ScoringBoundary`. TU3 draws neither.
+- Scoring Boxes On (the mod's flag `show_boxes`, off by default, read twice a second) draws each SpotVolume's twelve edges as
+  world ribbons (tools/deck_viewer/scoring_boxes.hpp, `party_play::Host::spot_boxes`). HOST; nothing in the rules reads it.
+- Data: of the 44 playable Spot Battles in db.big + the packs, 43 have their boxes in the mission groups (41 one, one two, one
+  three). `ots_dwgh_01_ol` (Danny Way) misses its box, start and wait locators there.
+- 1-Ups: every one (15 base, 5 DLC) has empty SpotVolumes / ScoringBoundary / ChallengeBoundary and the objective
+  `1up_sequence_anywhere`. missions.big still holds per-round boxes for two of them, `_1up_univ_01` (5) and `_1up_univ_04` (14);
+  no record in db.big holds their ids (a byte search), so they look like leftovers of a cut rule and are not drawn.
