@@ -9,7 +9,7 @@ BACK FOOT NO LONGER FLOATS ON BANKS (DRAWING ONLY) (2026-12-08, branch `foot-flo
 - Checked: full Release build (build/game, CL=-bigobj), ctest 251 / 251, the user's 20 min demo bit for bit, regular stance, default
   skater / settings, poses between ticks. Not checked: live play in a window, online.
 - Added: FOOT_GAP / FOOT_DRAWN lines under --foot-ik-trace.
-- State: uncommitted, not in any testing build.
+- State: merged into main 2026-12-08; not in a packaged testing build yet.
 
 BETTER PARTY PLAY: SCORING BOXES ON / OFF (2026-12-07/08, branch `party-scoring-boxes` from GitHub main 84f0c238, worktree
   .claude/worktrees/party-scoring-boxes; user: "i want the actual retail scoring boxes to be visable on all the spot battles and 1upx",
@@ -38,6 +38,16 @@ ONLINE: THE MARKER SETS ITSELF IN THE LOBBY (2026-12-08, branch `online-marker-f
   a career challenge, the official server, a real pad.
 - State: committed on `online-marker-fix` and pushed to GitHub main on the user's word (2026-12-08). Only the player's own build matters (no network change).
 
+ONLINE: LOBBY CODES, SESSION LIST (2026-12-08, branch `claude/epic-khayyam-1402ff` on GitHub main 84f0c238, worktree
+  .claude/worktrees/epic-khayyam-1402ff, merged into main 2026-12-08; user: "show me the session list and pw lobbys", then "Yes, finish those").
+  Details: research/ONLINE.md "Lobby codes and the session list".
+- Host Actions shows the host's lobby code; the Online Challenge Map's Sessions tab has Join By Code (keyboard or pad, over the map);
+  sessions name their players; the open map's Sessions tab fills again when the server's list comes in.
+- Dropped at the user's word: End Challenge for every type, Enter Challenge, the Spot Battle end without Infinite Rounds.
+- tests/rendering: skate3_mods_check needs /bigobj now.
+- Checked: build/game Release (one job), ctest -E world_query_candidate 250/250.
+- Before the code entry moved over the map: two hidden games on a local 0.3.7 server shared a private free skate by its code.
+- Not checked in a game: the code entry over the map, its D-pad digits, the Sessions tab filling again; the official server; a Skate 2 peer.
 
 ONLINE: SKATE SCHOOL AND SKATE 1'S SAN VAN AS FREE SKATE LOCATIONS (2026-12-07, branch `online-skate-school` from CE main 795401bc,
   worktree .claude/worktrees/online-skate-school; user: "there is no skate school location in online", "also add the skate 1

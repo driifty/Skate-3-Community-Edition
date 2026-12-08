@@ -7636,6 +7636,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         struct OnlineMenu{int stage=-1; /* 2 alone in the Player List, 3 the kick confirmation */ bool show=false,open=false,quit=false;
             std::uint64_t kick_id=0;std::string kick_name;bool kick=false; /* the Player List's Kick, once confirmed */
             bool map_listed=false; /* the Challenge Map screen's model holds the online listings */
+            std::function<std::string(skate3::assets::ChallengeMapModel&)> map_fill; /* the online listings into a model; its counts for the log */
+            std::uint32_t sessions_listed=0; /* Session::sessions_heard() the Sessions tab was filled from */
             bool map_after_sign_in=false; /* ==== EA Nation sign-in ==== the Online Challenge Map row was picked signed out: it opens once signed in */
             std::optional<std::string> picked;int option=0; /* a row of the Online Challenge Map (mission_host.hpp populate_online_map's ids) and its details option */
             std::optional<int> quick; /* Quick Match waits for the server's list: the game type asked for (-1 any) */
@@ -20432,6 +20434,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(mission_host&&anywhere_start_at&&viewer.presented_frames()==*anywhere_start_at&&!mission_host->start_anywhere(anywhere_test))
                     std::cout<<"ANYWHERE_PHOTO test: "<<anywhere_test<<" not startable (locked or not an Anywhere photo)"<<'\n';
                 if(mission_host){const WORD pb=found_slot>=0?pad_state.Gamepad.wButtons:0;mission_host->set_bumpers((pb&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0,(pb&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0);}
+                if(menu->mission_map_model().teleport_request=="online:code"){menu->mission_map_model().teleport_request.clear();menu->open_lobby_code();} // ==== lobby codes ==== Join By Code asks over the map
                 if(menu->mission_map_model().teleport_request.starts_with("online:")){ // ==== online ==== a row of the Online Challenge Map: the session plays it
                     online_menu_state->picked=std::exchange(menu->mission_map_model().teleport_request,{}).substr(7);
                     online_menu_state->option=std::exchange(menu->mission_map_model().option_request,0);
@@ -21633,7 +21636,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 menu->set_online_mode(online_in?(online_for_menu.challenge_game()?"ONLINE_CHALLENGE":"ONLINE_FREESKATE"):"",online_in&&online_for_menu.is_host(),online_in&&online_for_menu.round_busy(),online_for_menu.game_private(),online_in&&online_for_menu.can_leave_challenge());
                 menu->set_party_play_plus(party_play_plus_on(mod_launcher)); // ==== Better Party Play ====
                 if(!menu->party_round_count)menu->party_round_count=[](const std::string& c){const auto& m=party_play::one_up_round_counts();const auto it=m.find(c);return it==m.end()?0:it->second;};
-                menu->set_online_host_rows(online_in&&online_for_menu.challenge_option_kind()!=0,online_in&&online_for_menu.end_challenge_offered()); // ==== online 0.3.6 ====
+                menu->set_online_host_rows(online_in&&online_for_menu.challenge_option_kind()!=0,online_in&&online_for_menu.end_challenge_offered(),online_in?online_for_menu.lobby_code():0); // ==== online 0.3.6 ====
                 menu->set_online_signed_in(online_for_menu.connected()); // ==== EA Nation sign-out ==== the Options tab's Sign in / Sign out row
                 if(menu_open&&!online_in)online_for_menu.refresh_sessions(); // the Online Challenge Map's Sessions tab: the server's list while the pause menu is up
                 if(!online_list_hooked){online_list_hooked=true; // the Player List screen (online/friends.swf): the session's other players, by slot
@@ -21661,14 +21664,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // ==== EA Nation sign-in ==== the Online Challenge Map row opens its screen signed in only; signed out it signs
                     // in first ("OnlineChallengeMapSignIn" below). A game without online (a hidden run without --online) opens it.
                     menu->set_online_map_ready([]{const auto& online_r=online_play::Session::instance();return !online_r.enabled()||online_r.connected();});
-                    menu->set_map_opening([&,online_ms=online_menu_state](bool online_row){
-                        if(!mission_host||!menu)return;
-                        if(!online_row){const bool party_listed=menu->take_party_listed(); // ==== Party Play setup ==== its map used the model too
-                            if(std::exchange(online_ms->map_listed,false)||party_listed)mission_host->populate_map(menu->mission_map_model());return;}
+                    online_menu_state->map_fill=[&](skate3::assets::ChallengeMapModel& online_model)->std::string{
                         auto& online_s=online_play::Session::instance();
-                        // ==== EA Nation sign-in ==== the row signs in before it opens the map (set_online_map_ready); opened signed out
-                        // any other way (the test aid online_map, a lost connection) it signs in here and fills again once signed in.
-                        if(!online_s.connected()&&!online_s.signing_in()){std::cout<<"ONLINE the Online Challenge Map opened signed out: signing in\n";online_s.sign_in();}
                         viewer::host::MissionHost::OnlineMap online_data;
                         online_data.connected=online_s.enabled()&&online_s.connected();
                         online_data.in_session=online_s.in_game();online_data.host=online_s.is_host();
@@ -21715,12 +21712,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const bool online_custom_map=online_play::world_of(online_g.map).empty();
                             const std::string online_district=online_custom_map?online_g.map+" (custom map)":online_skate1_map?std::string("San Van (Skate 1)"):online_g.map=="sanvanelona"?std::string("New San Van (Skate 2)"):online_g.map=="skateschool"?std::string("Skate School")
                                 :menu->localize_utf8(online_g.map=="university"?"ID_DISTRICT_UNIVERSITY":online_g.map=="downtown"?"ID_DISTRICT_DOWNTOWN":"ID_DISTRICT_INDUSTRY");
+                            std::string online_names; // who is in it
+                            for(const auto& online_n:online_g.names)online_names+=(online_names.empty()?" Players: ":", ")+online_n;
                             online_data.sessions.push_back({"join:"+std::to_string(online_g.game),online_kind+": "+online_place+" ("+std::to_string(online_g.players)+"/"+std::to_string(online_g.max_players)+")",
-                                online_district+". "+std::to_string(online_g.players)+" / "+std::to_string(online_g.max_players)+(online_g.in_progress?". A round is under way: you watch until the next one.":"."),online_g.name});
+                                online_district+". "+std::to_string(online_g.players)+" / "+std::to_string(online_g.max_players)+(!online_g.in_progress?".":online_g.net_type==online_nc::OWN_THE_SPOT||online_g.net_type==online_nc::ONE_UP?". A round is under way: you join at its next turn.":". A round is under way: you watch until the next one.")+online_names,online_g.name});
                         }
-                        mission_host->populate_online_map(menu->mission_map_model(),online_data);
+                        mission_host->populate_online_map(online_model,online_data);
+                        return std::to_string(online_model.listings.size())+" tabs, "+std::to_string(online_data.sessions.size())+" session(s), "+(online_data.in_session?online_data.host?"hosting a session":"in a session":online_data.connected?"not in a session":"not connected");
+                    };
+                    menu->set_map_opening([&,online_ms=online_menu_state](bool online_row){
+                        if(!mission_host||!menu)return;
+                        if(!online_row){const bool party_listed=menu->take_party_listed(); // ==== Party Play setup ==== its map used the model too
+                            if(std::exchange(online_ms->map_listed,false)||party_listed)mission_host->populate_map(menu->mission_map_model());return;}
+                        auto& online_s=online_play::Session::instance();
+                        // ==== EA Nation sign-in ==== the row signs in before it opens the map (set_online_map_ready); opened signed out
+                        // any other way (the test aid online_map, a lost connection) it signs in here and fills again once signed in.
+                        if(!online_s.connected()&&!online_s.signing_in()){std::cout<<"ONLINE the Online Challenge Map opened signed out: signing in\n";online_s.sign_in();}
+                        online_ms->sessions_listed=online_s.sessions_heard();
+                        const std::string online_counts=online_ms->map_fill(menu->mission_map_model());
                         online_ms->map_listed=true;
-                        std::cout<<"ONLINE the Challenge Map lists the online games ("<<menu->mission_map_model().listings.size()<<" tabs, "<<online_data.sessions.size()<<" session(s), "<<(online_data.in_session?online_data.host?"hosting a session":"in a session":online_data.connected?"not in a session":"not connected")<<")\n";
+                        std::cout<<"ONLINE the Challenge Map lists the online games ("<<online_counts<<")\n";
                     });
                 }
                 { // ==== EA Nation sign-in ==== the Online Challenge Map opened signed out ("Unable to connect to skate online service"):
@@ -21732,6 +21743,31 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(auto* online_map_screen=menu->mission_map_screen())online_map_screen->relist();
                         std::cout<<"ONLINE signed in with the Online Challenge Map up: its listings again\n";}
                     online_map_signed_in=online_map_now;
+                }
+                // The server's session list came in with the Online Challenge Map up: its Sessions tab again, the cursor on the row it was
+                // on; the other tabs stay as they are. Not under a session's details, a search or a typed entry: once those are gone.
+                if(auto* online_map_screen=menu->mission_map_screen();online_map_screen&&mission_host&&online_menu_state->map_fill&&online_menu_state->map_listed&&!online_in&&
+                   online_menu_state->sessions_listed!=online_for_menu.sessions_heard()&&menu->in_challenge_map()&&online_map_screen->ready()&&
+                   !online_map_screen->showing_details()&&online_map_screen->search().empty()&&!menu->typing()){
+                    online_menu_state->sessions_listed=online_for_menu.sessions_heard();
+                    auto& online_model=menu->mission_map_model();
+                    skate3::assets::ChallengeMapModel online_new;online_menu_state->map_fill(online_new);
+                    const auto online_tab_of=[](const auto& online_m){return static_cast<std::size_t>(std::find(online_m.super_categories.begin(),online_m.super_categories.end(),u"Sessions")-online_m.super_categories.begin());};
+                    const std::size_t online_at=online_tab_of(online_model),online_from=online_tab_of(online_new);
+                    if(online_at<online_model.listings.size()&&online_from<online_new.listings.size()){
+                        auto& online_old_rows=online_model.listings[online_at];auto& online_rows=online_new.listings[online_from];
+                        if(!std::equal(online_old_rows.items.begin(),online_old_rows.items.end(),online_rows.items.begin(),online_rows.items.end(),
+                            [](const auto& online_a,const auto& online_b){return online_a.mission_id==online_b.mission_id&&online_a.text==online_b.text&&online_a.description==online_b.description;})){
+                            const bool online_shown=static_cast<std::size_t>(online_model.super_category)==online_at;
+                            const int online_row=online_shown?online_model.selected:online_old_rows.selected;
+                            if(online_row>=0&&static_cast<std::size_t>(online_row)<online_old_rows.items.size()&&!online_old_rows.items[static_cast<std::size_t>(online_row)].mission_id.empty())
+                                for(std::size_t online_i=0;online_i<online_rows.items.size();++online_i)
+                                    if(online_rows.items[online_i].mission_id==online_old_rows.items[static_cast<std::size_t>(online_row)].mission_id)online_rows.selected=static_cast<int>(online_i);
+                            online_old_rows=std::move(online_rows);
+                            if(online_shown)online_map_screen->relist();
+                            std::cout<<"ONLINE the open map's Sessions tab filled again: "<<online_for_menu.sessions().size()<<" session(s)\n";
+                        }
+                    }
                 }
 #endif
                 }
@@ -22645,6 +22681,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 online_menu_state->quick=online_type;online.request_listings(false); // the server's list first (above)
                                 online_notices.push_back("Searching for a session");
                             }
+                            else if(online_id.starts_with("code:"))online.join_by_code(static_cast<std::uint32_t>(std::strtoul(online_id.c_str()+5,nullptr,10))); // ==== lobby codes ==== PauseMenuHost::open_lobby_code
                             else if(online_id.starts_with("join:")){
                                 const std::uint32_t online_game_id=static_cast<std::uint32_t>(std::strtoul(online_id.c_str()+5,nullptr,10));
                                 const online_play::Session::Listing* online_found_game=nullptr;

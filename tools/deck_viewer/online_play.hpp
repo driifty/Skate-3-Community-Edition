@@ -854,7 +854,8 @@ public:
         std::string title_id; // a challenge's Title
         std::string map;      // the map it is on (lower-case stem)
         int players = 0, max_players = 0;
-        bool in_progress = false; // a challenge under way: a player who joins now watches until the next round
+        bool in_progress = false; // a challenge under way: a player who joins now watches until the next round (a Spot Battle or 1-Up takes them in)
+        std::vector<std::string> names; // its players' nicknames, in slot order (0.3.7)
     };
     // Asks the server for its games; take_listings() has the answer once (the games other than this game's own).
     void request_listings(bool asked_by_player) {
@@ -876,6 +877,7 @@ public:
         client_->send(net::client_message::list_lobbies());
     }
     const std::vector<Listing>& sessions() const { return sessions_; }
+    std::uint32_t sessions_heard() const { return sessions_heard_; } // counts the server's answers: an open map fills its Sessions tab again
     // Joins a listed game: at once when it is on this map, else as soon as its map has loaded (the caller travels).
     void join_listing(const Listing& listing) {
         if (!client_ || !signed_in_) return;
@@ -1111,6 +1113,22 @@ public:
     }
     // End Challenge: the host's, while an Infinite Rounds Spot Battle plays and has not been ended (endless_in_play).
     bool end_challenge_offered() const { return is_host() && infinite_rounds_ && game_type_ == net::challenge::OWN_THE_SPOT && round_running_ && !challenge_ended_; }
+    // ==== lobby codes ==== (0.3.7) The game's lobby code while this player hosts it (0: none).
+    std::uint32_t lobby_code() const { return is_host() ? lobby_code_ : 0; }
+    // Join By Code: the game with that lobby code, private or not; PlayNowResult says why not.
+    bool join_by_code(std::uint32_t code) {
+        if (!client_ || !signed_in_ || in_game_) return false;
+        if (!net::lobby_code::valid(code)) {
+            say("A lobby code is six digits and does not start with 0");
+            return false;
+        }
+        wish_ = Wish(); // this game and no other
+        pending_join_.reset();
+        code_join_ = true;
+        std::cout << "ONLINE joining by lobby code\n";
+        client_->send(net::client_message::join_by_code(code));
+        return true;
+    }
     bool set_challenge_option(std::uint8_t option, std::uint32_t value) {
         if (!client_ || !is_host()) return false;
         client_->send(net::client_message::game_request(net::request::SET_CHALLENGE_OPTION, option | static_cast<std::uint64_t>(value) << 8));
@@ -2105,6 +2123,7 @@ private:
                     listing.players = lobby.players;
                     listing.max_players = lobby.max_players;
                     listing.in_progress = lobby.phase != net::Phase::LobbySkate;
+                    listing.names = lobby.names;
                     if (lobby.challenge_type == net::challenge::ONLINE_FREE_SKATE) {
                         if (!hash_) continue;
                         each_location([&](const District& district, std::string_view name) {
@@ -2126,13 +2145,21 @@ private:
                 std::stable_sort(out.games.begin(), out.games.end(), [](const Listing& a, const Listing& b) { return a.players > b.players; });
                 if (out.games.size() != sessions_.size() || browse_requested_) std::cout << "ONLINE " << out.games.size() << " other game(s) to join of " << m.lobbies.size() << " listed\n";
                 sessions_ = out.games;
+                ++sessions_heard_;
                 if (std::exchange(browse_requested_, false)) listings_ = std::move(out);
             }
             break;
         case Kind::PlayNowResult:
             if (m.code != net::play_now::JOINED) {
                 std::cout << "ONLINE matchmaking result " << int(m.code) << '\n';
-                if (pending_join_) say(m.code == net::play_now::FULL ? "ID_SIDEKICK_ONLINE_SESSION_FULL_ERROR" : "That game is gone");
+                if (std::exchange(code_join_, false)) // ==== lobby codes ==== the Rust port's texts (online_menu.rs code_join_text)
+                    say(m.code == net::play_now::NO_MATCH         ? "No lobby has that code. Check the code and try again."
+                        : m.code == net::play_now::FULL           ? "That lobby is full."
+                        : m.code == net::play_now::REFUSED        ? "That lobby plays another version of the game, or content your game doesn't have."
+                        : m.code == net::play_now::TOO_MANY_TRIES ? "Too many codes tried. Wait a few seconds, then try again."
+                        : m.code == net::play_now::BUSY           ? "That lobby is in a freeskate activity. Try again once it ends."
+                                                                  : "Unable to join that lobby.");
+                else if (pending_join_) say(m.code == net::play_now::FULL ? "ID_SIDEKICK_ONLINE_SESSION_FULL_ERROR" : "That game is gone");
                 pending_join_.reset();
                 list_requested_ = joined_requested_ = false; // the game went: look again, not at once
                 matchmake_at_ = now_ + 3.0;
@@ -2143,6 +2170,8 @@ private:
             items_.new_game(); // ==== online ==== custom items: the new game's manifests come after it
             items_manifest_at_ = -10.0;
             infinite_rounds_ = false; // ==== online 0.3.6 ==== the server says the game's options after GameJoined
+            lobby_code_ = 0; // ==== lobby codes ==== the host hears it after this
+            code_join_ = false;
             round_lock_ = 0;
             chat_enabled_ = false; // the server says ChatEnabled once this player's skater is in the new game's world
             pending_join_.reset();
@@ -2238,7 +2267,7 @@ private:
             joining_wanted_ = true;
             std::cout << "ONLINE a player waits to join the challenge in play\n"; // (a Spot Battle; since 0.3.7 a 1-Up too)
             break;
-        case Kind::LobbyCode: // 0.3.7: the game's six-digit code, told to its host (no Join By Code / code display here yet)
+        case Kind::LobbyCode: // 0.3.7: the game's six-digit code, told to its host (shown under Host Actions alone: a line on screen would give a private game away on a stream)
             lobby_code_ = m.lobby_code;
             std::cout << "ONLINE this game's lobby code: " << m.lobby_code << '\n';
             break;
@@ -2323,7 +2352,7 @@ private:
             if (in_game_) events_.push_back({m.is_private ? "ID_ONLINE_EVENT_PRIVATE_SESSION" : "ID_ONLINE_EVENT_PUBLIC_SESSION", name_of(host_),
                                              name_of(host_) + (m.is_private ? " has made the session private." : " has made the session public.")});
             if (!m.is_private) hints_.push_back("ID_ONLINE_HELPER_MESSAGE_SESSION_PUBLIC");
-            std::cout << "ONLINE the session is " << (m.is_private ? "private (nobody can join)" : "public") << '\n';
+            std::cout << "ONLINE the session is " << (m.is_private ? "private (only its lobby code joins it)" : "public") << '\n';
             break;
         case Kind::GameProposal:
             // A freeskate activity: this game cannot play one, and a proposal waits for every skater in the world, so it
@@ -2709,6 +2738,8 @@ private:
     bool browse_requested_ = false, browse_by_player_ = false;
     std::optional<Listings> listings_;
     std::vector<Listing> sessions_; // the Online Challenge Map's session list
+    std::uint32_t sessions_heard_ = 0;
+    bool code_join_ = false; // ==== lobby codes ==== a Join By Code is on its way
     double sessions_asked_ = -10.0;
     std::optional<Listing> pending_join_;
     double joined_at_ = 0.0;

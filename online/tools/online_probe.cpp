@@ -3,7 +3,7 @@
 // replay frames), and prints what it hears. research/ONLINE.md.
 //
 //   skate3_online_probe [--server host:port] [--name nickname] [--secret <64 hex>] [--version <game version>]
-//                       [--seconds n] [--freeskate <challenge key hex>] [--join <game id>] [--frames] [--chat "line"] [--load]
+//                       [--seconds n] [--freeskate <challenge key hex>] [--join <game id>] [--code <lobby code>] [--frames] [--chat "line"] [--load]
 //
 // --load: answer a challenge's load (GameReset LoadChallenge) with ChallengeLoaded, so a challenge that takes this member in
 // starts with it (a stand-in for a player joining a Spot Battle or 1-Up in play: it sends no facts, so the server takes it out
@@ -62,13 +62,14 @@ NetFrame synthetic_frame(std::uint32_t tick, bool sample) {
 } // namespace
 
 int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0); // a script reads the lobby code while this runs
     std::string server(default_server());
     std::string name = "S3Probe";
     std::string version(game_version());
     Build build = release_build();
     double seconds = 6.0;
     std::optional<std::uint64_t> freeskate;
-    std::optional<std::uint32_t> join;
+    std::optional<std::uint32_t> join, code;
     bool send_frames = false, answer_loads = false;
     std::string chat;
     for (int i = 1; i < argc; ++i) {
@@ -80,6 +81,7 @@ int main(int argc, char** argv) {
         else if (arg == "--seconds") seconds = std::atof(value().c_str());
         else if (arg == "--freeskate") freeskate = std::strtoull(value().c_str(), nullptr, 16);
         else if (arg == "--join") join = std::uint32_t(std::strtoul(value().c_str(), nullptr, 10));
+        else if (arg == "--code") code = std::uint32_t(std::strtoul(value().c_str(), nullptr, 10)); // a lobby code (0.3.7)
         else if (arg == "--frames") send_frames = true;
         else if (arg == "--load") answer_loads = true;
         else if (arg == "--chat") chat = value();
@@ -126,6 +128,8 @@ int main(int argc, char** argv) {
                     play.fallback_key = *freeskate;
                     play.game_version = version;
                     client.send(client_message::play_now_request(play));
+                } else if (code) {
+                    client.send(client_message::join_by_code(*code));
                 } else if (join) {
                     client.send(client_message::join_lobby(*join));
                 }
@@ -147,10 +151,13 @@ int main(int argc, char** argv) {
                 switch (m.kind) {
                 case ServerMessage::Kind::Lobbies:
                     std::printf(": %zu game(s)", m.lobbies.size());
-                    for (const LobbyInfo& lobby : m.lobbies)
+                    for (const LobbyInfo& lobby : m.lobbies) {
                         std::printf("\n  game %u type %u key %016llx players %u/%u phase %u", lobby.game, lobby.challenge_type, static_cast<unsigned long long>(lobby.challenge_key), lobby.players, lobby.max_players,
                                     unsigned(lobby.phase));
+                        for (const std::string& member : lobby.names) std::printf(" %s", member.c_str());
+                    }
                     break;
+                case ServerMessage::Kind::LobbyCode: std::printf(": %u", m.lobby_code); break;
                 case ServerMessage::Kind::PlayNowResult: std::printf(": result %u", m.code); break;
                 case ServerMessage::Kind::GameJoined:
                     in_game = true;

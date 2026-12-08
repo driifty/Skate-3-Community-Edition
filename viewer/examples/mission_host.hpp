@@ -766,7 +766,7 @@ public:
     // challenges of the type) and San Van (Skate 1's Spot Battles). Freeskate Locations ends with New San Van's free skates. The
     // Skate 2 tab is gone (its rows are in those parts); Sessions and Custom Maps stay this port's own tabs.
     // Row ids (ChallengeMapModel::teleport_request): "online:solo", "online:free:<location collection>", "online:quick",
-    // "online:quick:<type>", "online:<challenge>", "online:join:<game>"; ChallengeMapModel::option_request is the details
+    // "online:quick:<type>", "online:<challenge>", "online:join:<game>", "online:code"; ChallengeMapModel::option_request is the details
     // panel's choice (Join Public Game 0 / Create Private Game 1 out of a session; Move to Challenge for the session's host).
     struct OnlineMap{
         bool connected=false,in_session=false,host=false;
@@ -989,6 +989,10 @@ public:
                     row.can_sign_up=false;row.options={"ID_UNRANKED_GAME_TYPE_JOIN"};
                     listing.items.push_back(std::move(row));
                     for(std::size_t k=1;k<lines.size();++k)listing.items.push_back(continuation(lines[k]));
+                }
+                { // ==== lobby codes ==== Join By Code: a friend's game by its lobby code, private or not (PauseMenuHost::open_lobby_code)
+                    Item row;row.mission_id="online:code";row.text=text("Join By Code");row.helper=text("Enter a friend's lobby code: type it, or use the D-pad (up / down: digit, right: next, left: erase)");
+                    row.can_sign_up=false;row.immediate=true;listing.items.insert(listing.items.begin()+1,std::move(row));
                 }
                 if(online.sessions.empty())
                     for(auto& line:wrap_row_text(u"No sessions right now. Start one from the Freeskate or Versus tab."))listing.items.push_back(continuation(std::move(line)));
