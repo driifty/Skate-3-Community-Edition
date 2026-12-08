@@ -399,6 +399,15 @@ private:
                 std::cout << "CAS Skate 1 " << p.slot << " " << model->second.name << ": " << g->model.skin->joint_names.size() - rebound
                           << " joints without a Skate 3 bind (kept their own)\n";
         }
+        // ==== foreign cosmetics ==== (user, 2026-12-08: "option 3 on some hats broken", "its male option 3 black hat") Skate 2's trucker cap
+        // at 45 degrees right (trucker_cap_45right_male: the Style row's Option 3 of all eleven Skate 2 truckers) is skinned to Skate 2's
+        // whole head rig, 53 joints (most points on HeadEnd and Face, the rest on its eye, brow and hair joints), where every other Skate 2
+        // cap hangs on Head alone (foreign_cosmetics_tests SKATE3_HAT_MESHES). On Skate 3's head those joints do not stand where Skate 2's
+        // did, and the cap was pulled up out of shape with the head showing through. A cap is rigid on the head: every point of a Skate 2
+        // hat goes on Head with its whole weight, its bind-pose shape kept (the other Skate 2 caps are already so: no change for them).
+        if (source == assets::CosmeticSource::skate2 && p.slot == "Hat" && g->model.skin)
+            if (const auto moved = assets::hat_rigid_on_head(*g); moved)
+                std::cout << "CAS Skate 2 Hat " << model->second.name << ": " << moved << " points moved onto Head (the cap was skinned to Skate 2's face and hair joints)\n";
         // ==== marquee items ==== every marquee part moved from its character's skeleton onto Skate 3's of the skater's gender
         // (skate3_binds): each point by its joints' bind moves blended by its weights, then bound with Skate 3's joints. The characters'
         // bodies bind within 1 cm of Skate 3's male (foreign_cosmetics_tests SKATE3_MARQUEE_SURVEY), their face rigs 2-5 cm apart (user
