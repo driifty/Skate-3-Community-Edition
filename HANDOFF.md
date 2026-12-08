@@ -1,3 +1,14 @@
+SKATE 2 TRUCKER CAPS: OPTION 3 (45 RIGHT) NO LONGER STRETCHED (2026-12-08, branch `skate2-hat-45right` from CE main e0965371, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "option 3 on some hats broken", "Hair or head pokes through", "its male option 3
+  black hat"). Details: research/CREATE_A_SKATER.md "Skate 2's trucker at Option 3".
+- Cause: Skate 2's trucker_cap_45right_male (Option 3 of all eleven Skate 2 truckers) is skinned to Skate 2's 53-joint head rig
+  (HeadEnd, Face, eye / brow / hair joints); every other Skate 2 cap hangs on Head alone. On Skate 3's head the cap was pulled out of shape.
+- Fix: assets::hat_rigid_on_head (foreign_cosmetics), called for Skate 2 Hat parts in cas_live_skater.hpp: every point on Head.
+- Tools: foreign_cosmetics_tests SKATE3_HAT_STYLES=1 (each hat's Style options in Edit Skater's order) / SKATE3_HAT_MESHES=names.
+- Checks: picture tool before / after on the trucker's five styles (only Option 3 changed); Edit Skater with the user's skater turned
+  round on Skate 3's trucker (fine); foreign_cosmetics synthetic check; ctest -E world_query_candidate 250/250.
+- State: not committed; asking the user to commit and merge into CE main.
+
 CUSTOM FONT MOD (2026-12-08, branch `new-mods` after b388574e, the CE New Mods session; user: "new mod allow the user to swap in any
   font and font size they want, the font should bable to load from any font type eh ttf otf or any other common standards"; answers:
   every text, a fonts folder + drop on the game window, a separate title font, separate HUD and menu sizes).

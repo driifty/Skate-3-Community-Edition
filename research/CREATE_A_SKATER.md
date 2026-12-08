@@ -923,3 +923,21 @@ special packs stay hidden and the rest is available. The skater is assembled in 
   sets makes board_skin_poses draw the trucks as built (no lean, no compression). Riding is unchanged.
 - Checked: Edit Skater with the "My version" profile (Loose trucks): the old build's lower truck leaned to the side, the new build's
   trucks are square to the deck; rendering_tests "A board at rest keeps its trucks as built"; ctest 247/247.
+
+## Skate 2's trucker at Option 3 (HOST, 2026-12-08; user: "option 3 on some hats broken", "its male option 3 black hat")
+
+- The Style row of a hat lists its wear-style group in Edit Skater's part order (the .recipe rows, then the other games'). Skate 2's
+  truckers (eleven pictures, men's) run normal, 45 left, **45 right**, backward, pulled down: Option 3 is `trucker_cap_45right_male`.
+  That one model is skinned to Skate 2's whole head rig, 53 joints (HeadEnd 381 points, Face 108, the rest on its eye, brow and hair
+  joints), where every other Skate 2 cap (and its trucker's other four styles) hangs on Head alone. On Skate 3's head those joints do
+  not stand where Skate 2's did: the cap was pulled up out of shape, the head showing through.
+- Fix (`assets::hat_rigid_on_head`, cas_live_skater.hpp): every point of a Skate 2 Hat part goes onto its Head joint with its whole
+  weight, keeping the bind-pose shape. Only that model changes (log: "572 points moved onto Head").
+- Survey: `SKATE3_HAT_STYLES=1 skate3_foreign_cosmetics_tests <game data> <Skate 2 data>` lists every hat's Style options in Edit
+  Skater's order with the hair cut each asks for; `SKATE3_HAT_MESHES=name,...` dumps those meshes (bounds, joints, heaviest joint per
+  point). Skate 3's own Option 3s (its truckers' normal cap, New Era headphone, fitted caps) and Skate 2's New Era and fitted caps at
+  45 degrees draw fine (pictures, and the user's skater turned round in Edit Skater).
+- Also seen, not changed: the marquee pros' hair cuts have no "hat" cut, so under any hat their hair falls back to the first hair part
+  (GetHairModelByStyle's fallback, as TU3).
+- Checked: the picture tool on the Skate 2 trucker's five styles before / after (Option 3 stretched before, a cap at 45 degrees after;
+  the others identical); foreign_cosmetics "hat_rigid_on_head".

@@ -1199,6 +1199,29 @@ GarmentFit fit_garment(CasPartGeometry& top, std::span<const CasPartGeometry* co
     return fit;
 }
 
+std::size_t hat_rigid_on_head(CasPartGeometry& part) {
+    if (!part.model.skin) return 0;
+    auto& s = *part.model.skin;
+    std::size_t head = s.joint_names.size();
+    for (std::size_t j = 0; j < s.joint_names.size() && head == s.joint_names.size(); ++j) {
+        std::string n = s.joint_names[j];
+        for (auto& c : n) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (n == "HEAD") head = j;
+    }
+    if (head >= s.joint_names.size() || head > 0xFF) return 0;
+    const auto h = static_cast<std::uint8_t>(head);
+    std::size_t moved = 0;
+    for (std::size_t i = 0; i < s.joints.size() && i < s.weights.size(); ++i) {
+        bool elsewhere = false;
+        for (int k = 0; k < 4; ++k) elsewhere = elsewhere || (s.weights[i][k] > 0.f && s.joints[i][k] != h);
+        if (!elsewhere) continue;
+        s.joints[i] = {h, h, h, h};
+        s.weights[i] = {1.f, 0.f, 0.f, 0.f};
+        ++moved;
+    }
+    return moved;
+}
+
 HeadwearFit fit_marquee_headwear(CasPartGeometry& part, const CasPartGeometry& from, const CasPartGeometry& to, float room, float stand_off) {
     HeadwearFit fit;
     // each head's skull: its top 12 cm (above the brows): its crown's height, its middle and its width / depth there

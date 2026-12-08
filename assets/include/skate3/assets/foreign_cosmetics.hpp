@@ -205,6 +205,11 @@ struct HeadwearFit {
 // `stand_off` (> 0): a part standing off the skull more than that (its median over the same points) is shrunk evenly to it, then
 // settled again (Skate 3's caps: median 1.5 cm; the trucker stood 2.3 cm off: "too big").
 HeadwearFit fit_marquee_headwear(CasPartGeometry& part, const CasPartGeometry& from, const CasPartGeometry& to, float room, float stand_off = 0.f);
+// ==== foreign cosmetics ==== (2026-12-08) a hat as one rigid piece on the head: every point skinned to the part's Head joint with its
+// whole weight (its bind-pose shape kept). For Skate 2's trucker at 45 degrees right, skinned to Skate 2's whole head rig (HeadEnd, Face,
+// the eye / brow / hair joints) that Skate 3's head does not match. Returns the points that hung on anything else (0: no Head joint, or
+// none did).
+std::size_t hat_rigid_on_head(CasPartGeometry& part);
 // ==== marquee items ==== Mike's backpack (marquee.big mike_prop__bag_mike) on the skater as worn (user 2026-12-02: its strap stood off
 // her chest; "do the strap too"). Its strap (one loop round the left shoulder, the pieces weighted to a shoulder / clavicle joint) was
 // made round Mike's own top: a median 6.8 cm off Skate 3's male undershirt, the bag 6 cm behind its back (foreign_cosmetics_tests INFO
