@@ -52,8 +52,10 @@ Two styles (mod/styles/hl2.cfg, csgo.cfg in the pack override the built-in numbe
   facing his way. While it has the player, the hidden skater is put where he stands on the ground every 1.5 s once he is 20 m away (the
   people and props round the skater follow). Falling 12 s or 250 m below the start: back to the last ground stood on.
 - Page: Movement (Half-Life 2 / Portal, CS:GO; CS:GO by default), Auto Hop (On), Air Accelerate (Movement's Own, 10, 12, 100, 150,
-  1000), Mouse Sensitivity (0.5 .. 6, 2: Source's 0.022 degrees a count), Stick Sensitivity (1 .. 10, 5: 200 degrees a second at 5, the
-  stick squared), Field of View (70 .. 110, 90: Source's horizontal at 4:3), Speedometer (On: units a second at the bottom), Crosshair (On).
+  1000), Mouse Sensitivity (0.5 .. 15, 2: Source's 0.022 degrees a count; up to 15 since 1.0.1, user: "allow mouse sense up to 15"), Stick Sensitivity (1 .. 10, 5: 200 degrees a second at 5, the
+  stick squared), Field of View (70 .. 110, 90: Source's horizontal at 4:3), Speedometer (On: units a second at the bottom), Crosshair (On), Player Height (40, 50, 60, 75, 100 %; 50 % by default since 1.0.1,
+  user: "feel like i should be about half as tall": the hull, eye and duck sizes of Source's player times it; speeds, jumps and the
+  step up stay; 50 % = eye 0.81 m, 0.91 m tall, 0.41 m wide).
 - Keys: WASD move, mouse look, Space or the mouse wheel jump (a wheel notch = a press: scroll-wheel hopping), Ctrl / C duck, Shift sprint
   (HL2) / walk (CS:GO), Alt walk (HL2). Pad: left stick move, right stick look, A / RB jump, B / right stick click duck, LB sprint / walk.
   Start still pauses; the mouse is let go under a menu.

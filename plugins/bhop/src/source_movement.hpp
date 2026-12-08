@@ -288,6 +288,7 @@ private:
             s.ducked = false;
         }
         if (s.eye < stand_eye) s.eye = std::min(stand_eye, s.eye + (stand_eye - duck_eye) * dt / style_.unduck_time);
+        else s.eye = stand_eye; // (a smaller player: down to the new height at once)
     }
 
     // ---- CheckJumpButton

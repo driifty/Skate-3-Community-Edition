@@ -735,7 +735,8 @@ It works in free roam: a challenge, the Replay Editor, Edit Skater or an online 
 - **Auto Hop** (On): hold jump to hop on every landing. Off: press jump as you land (the mouse wheel works, one notch a jump).
 - **Air Accelerate**: the movement's own (10 / 12), or 10, 12, 100, 150 or 1000 (bhop and surf servers).
 - **Mouse Sensitivity** (Source's numbers: 0.022 degrees a count), **Stick Sensitivity**, **Field of View** (Source's: horizontal at 4:3,
-  70 to 110), **Speedometer** (units a second at the bottom), **Crosshair**.
+  70 to 110), **Speedometer** (units a second at the bottom), **Crosshair**, **Player Height** (40 % to
+  100 % of a Source player's size; 50 % to start: your speed and jumps stay the same).
 
 Keys: W A S D move, the mouse looks, Space or the mouse wheel jumps, Ctrl (or C) ducks, Shift sprints (Half-Life 2) or walks (CS:GO), Alt
 walks (Half-Life 2). Pad: left stick moves, right stick looks, A (or RB) jumps, B (or the right stick) ducks, LB sprints / walks. Start

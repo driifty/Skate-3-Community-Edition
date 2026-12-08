@@ -24,6 +24,9 @@ FIRST PERSON BHOP: A FUN MOD AS A PLUGIN (.SCE WITH ITS OWN CODE), HALF-LIFE 2 /
   hidden with --mod first-person-bhop=on + the CS:GO bot: plugin from gamedata\plugins, first person, 5 location teleports. (The
   playtest exe takes no map / `retail` arguments: passing them ended it at once with 0xC0000409, no log.) In game: Game Settings > Mods >
   First Person Bhop > Enabled (off by default).
+- 1.0.1 (user: "allow mouse sense up to 15", "feel like i should be about half as tall"): Mouse Sensitivity 0.5 .. 15 (the old
+  picks keep their places), new row Player Height 40 / 50 / 60 / 75 / 100 % of Source's player, 50 % by default (eye 0.81 m; speeds,
+  jumps and the step up unchanged). Test folder's launcher has 1.0.1 installed and synced (19:50).
 
 RAM: THE 10 GB WAS THE MAP SHADER'S DRIVER COMPILES AND THE CHALLENGE VAULTS' SCHEMA COPIES (2026-12-08, branch `ram-usage` from CE main
   5dc7969d, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "ram usage is high asf like 10gb if thats needed then explain

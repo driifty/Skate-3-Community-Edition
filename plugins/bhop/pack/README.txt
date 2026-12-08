@@ -13,8 +13,8 @@ Movement
 
 Page (Game Settings > Mods > First Person Bhop)
   Movement, Auto Hop (hold jump to hop on every landing), Air Accelerate (the movement's own, 10, 12, 100, 150, 1000),
-  Mouse Sensitivity (Source's: 0.022 degrees a count), Stick Sensitivity, Field of View (Source's: horizontal at 4:3),
-  Speedometer (units a second), Crosshair.
+  Mouse Sensitivity (0.5 to 15, Source's: 0.022 degrees a count), Stick Sensitivity, Field of View (Source's: horizontal at 4:3),
+  Speedometer (units a second), Crosshair, Player Height (40 to 100 % of a Source player; 50 % to start).
 
 Keys / controller
   W A S D / left stick      move               Space, mouse wheel / A, RB   jump

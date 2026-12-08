@@ -26,14 +26,16 @@ const S3PluginSetting kSettings[] = {
     {"style", "Movement", "Half-Life 2 / Portal\nCS:GO", 1},
     {"auto_hop", "Auto Hop", "Off\nOn", 1},
     {"air_accelerate", "Air Accelerate", "Movement's Own\n10\n12\n100\n150\n1000", 0},
-    {"mouse_sensitivity", "Mouse Sensitivity", "0.5\n1\n1.5\n2\n2.5\n3\n3.5\n4\n5\n6", 3},
+    {"mouse_sensitivity", "Mouse Sensitivity", "0.5\n1\n1.5\n2\n2.5\n3\n3.5\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15", 3}, // (1.0.1: up to 15; the old picks keep their places)
     {"stick_sensitivity", "Stick Sensitivity", "1\n2\n3\n4\n5\n6\n7\n8\n9\n10", 4},
     {"fov", "Field of View", "70\n75\n80\n85\n90\n95\n100\n105\n110", 4},
     {"speedometer", "Speedometer", "Off\nOn", 1},
     {"crosshair", "Crosshair", "Off\nOn", 1},
+    {"height", "Player Height", "40%\n50%\n60%\n75%\n100%", 1}, // (1.0.1, user: "i should be about half as tall")
 };
 constexpr float kAirAccelerate[] = {0.f, 10.f, 12.f, 100.f, 150.f, 1000.f};
-constexpr float kMouseSensitivity[] = {0.5f, 1.f, 1.5f, 2.f, 2.5f, 3.f, 3.5f, 4.f, 5.f, 6.f};
+constexpr float kHeight[] = {0.4f, 0.5f, 0.6f, 0.75f, 1.f}; // of Source's player: the hull, the eye and the ducked ones
+constexpr float kMouseSensitivity[] = {0.5f, 1.f, 1.5f, 2.f, 2.5f, 3.f, 3.5f, 4.f, 5.f, 6.f, 7.f, 8.f, 9.f, 10.f, 11.f, 12.f, 13.f, 14.f, 15.f};
 
 // XInput buttons, virtual keys
 constexpr std::uint16_t kPadA = 0x1000, kPadB = 0x2000, kPadLb = 0x0100, kPadRb = 0x0200, kPadRightThumb = 0x0080;
@@ -78,6 +80,7 @@ public:
         else if (k == "fov") fov_ = 70.f + 5.f * static_cast<float>(std::min<std::uint32_t>(index, 8));
         else if (k == "speedometer") speedometer_ = index != 0;
         else if (k == "crosshair") crosshair_ = index != 0;
+        else if (k == "height") height_ = kHeight[std::min<std::uint32_t>(index, std::size(kHeight) - 1)];
         apply_style();
     }
 
@@ -133,6 +136,7 @@ private:
     // settings
     std::uint32_t style_ = 1;
     bool auto_hop_ = true, speedometer_ = true, crosshair_ = true;
+    float height_ = 0.5f; // Player Height: Source's player at this size (speeds and jumps stay)
     float air_accelerate_ = 0.f, mouse_sensitivity_ = 2.f, stick_sensitivity_ = 5.f, fov_ = 90.f;
     // this frame's input, for the ticks it runs
     bhop::Command held_;
@@ -184,6 +188,9 @@ private:
         bhop::Style s = styles_[which];
         const float aa = test_air_accelerate_ > 0.f ? test_air_accelerate_ : air_accelerate_;
         if (aa > 0.f) s.air_accelerate = aa;
+        // Player Height: the body smaller (or Source's own at 100 %); how fast and how high he goes stays. The step he walks up stays too
+        // (curbs and stairs are the world's size).
+        for (float* f : {&s.hull_radius, &s.hull_height, &s.duck_hull_height, &s.eye_height, &s.duck_eye_height}) *f *= height_;
         mover_.set_style(s);
     }
 
@@ -208,7 +215,8 @@ private:
         }
         say("first person at " + std::to_string(feet.x) + "," + std::to_string(feet.y) + "," + std::to_string(feet.z) + ", movement " +
             mover_.style().name + ", air accelerate " + std::to_string(static_cast<int>(mover_.style().air_accelerate)) +
-            (auto_hop_ ? ", auto hop" : ""));
+            (auto_hop_ ? ", auto hop" : "") + ", height " + std::to_string(static_cast<int>(std::lround(height_ * 100.f))) + "% (eye " +
+            std::to_string(mover_.style().eye_height * kUnit).substr(0, 4) + " m)");
     }
     void release(S3PluginOutput& out) {
         possessing_ = false;
@@ -342,7 +350,7 @@ void frame(void* plugin, const S3PluginFrame* in, S3PluginOutput* out) {
 }
 
 const S3PluginApi kApi = {
-    S3PLUGIN_ABI_VERSION, sizeof(S3PluginApi), "1.0.0", static_cast<std::uint32_t>(std::size(kSettings)), kSettings,
+    S3PLUGIN_ABI_VERSION, sizeof(S3PluginApi), "1.0.1", static_cast<std::uint32_t>(std::size(kSettings)), kSettings,
     create, destroy, set_setting, frame,
 };
 
