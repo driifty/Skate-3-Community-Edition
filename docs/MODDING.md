@@ -21,8 +21,6 @@ carry over.
 | Movable HUD | `movable-hud` | `movable_hud` | Move and size every part of the gameplay HUD: the trick display (trick names, score ring and stance tag, as one block), trick analyser, manual meter, timer, score to beat, leaderboard, 3-2-1 countdown, centre messages, S.K.A.T.E. trick column, Hall of Meat score, online event log and voting, FPS counter, save icon and controller cam. Layouts: Retail (where it starts: the game's own), Minimal, Streamer and three of your own. See [Movable HUD](#movable-hud). |
 | Better Party Play (was Party Play+) | `party-play-plus` | `party_play_plus` | Party Play for 1 to 4 players (1 to start with) with The Legend (your own skater) first in every player's list. The Party Play settings page (after the Challenge Map pick) also has Difficulty (Easy / Normal / Hardcore physics for the whole party, saved), for a 1-Up Round (All Rounds or one of its rounds, as many as the event has), for a Spot Battle Infinite Rounds (no last round; the pause menu's End Challenge ends the battle after the turn in play), Cutscenes (On / Off, saved) and each player's name (A on a player, saved); the mod's own page (Game Settings > Mods > Better Party Play) has the saved ones on one page too. Solo 1-Up plays 1-Up's own rules; no 3-2-1 before a run; LB + D-pad Up resets the round (1-Up: the run again; other events: the event again); one spawn per turn setup; alone, no ready screen between turns. The id and config key are unchanged. With your Skate 1 disc image set (`skate1_data`), Skate 1's local Spot Battles are on Party Play's Challenge Map too (the Spot Battle tab, under San Van), played on Skate 3's Spot Battle rules with Skate 1's spots, turn times and rounds (Drifty). A skips a Party Play cutscene. |
 | Realistic Mod | `realistic-mod` | `realistic_mod` | Off by default. Skater XL-style physics for your own skater with the Flick-It controls kept (one stick does the tricks, never two): gravity, pop height, push strength, top speed, rolling friction, carve, air spin, board weight, landing tolerance, powerslide friction and manual wobble sliders; trick speed, or the speed of your flick setting the trick's speed; Manual Catch; grind magnetism; the auto revert, air auto-align, grind air assist and auto push assists; the follow camera's height, distance and field of view; built-in presets (Realistic, where the mod starts, Skate 3 Default and Krinsher Realistic) and your own saved as preset files; Krinsher's Tunables (the sliders and switches of his realistic mod, the Reflipped table, credited). Demos and TAS runs keep their own settings; online play is always stock. See [Realistic Mod](#realistic-mod). |
-| Regular Board Catch | `regular-board-catch` | `regular_board_catch` | Off by default. In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck, so a board that is merely near does not pull you off your jump. Goofy, held-board mounts and hippy jumps keep the stock catch. From Drifty's `mount-assist` branch (a Lua drop-in there). |
-| Skater Trail | `skater-trail` | `skater_trail` | A glowing neon trail behind your board, like the trail behind a leader you follow. Starts off. Its colour (your HUD colour by default, or one of 16), length (2 to 20 m), thickness and whether it lights the ground are its rows. |
 | Weather | `weather` | `weather` | Snow, rain and thunderstorms, cloudy and sunny days, or Random Weather (another weather every few minutes, snow only now and then). Needs the Graphics Overhaul on: without it its entry in Game Settings > Mods is greyed out (Weather (Needs Graphics Overhaul)) and nothing is drawn. The overhaul can be on with the weather off. See [Weather](#weather). |
 
 With a mod off, the part of the game it touches is as the original.
@@ -44,8 +42,6 @@ hud_colours = on
 custom_logos = on
 clean_replays = on
 party_play_plus = on
-regular_board_catch = off
-skater_trail = off
 media_controls = off
 realistic_mod = off
 weather = on
@@ -65,9 +61,12 @@ The list shows each mod as a card: its icon (the launcher's: a tile with the nam
 does; a mod that is off says Off beside its name. **Y** switches to the icon view (a grid of the icons, the highlighted mod's line
 in a box under them) and back; the game remembers the view (`config.ini` `mods_view = list` or `icons`). The mouse works too:
 point at a mod to highlight it, click to open it, roll the wheel to scroll, click the buttons at the bottom.
+HUD Colours and Movable HUD share one entry, **HUD Options**, whose page opens either one. Clean Replays is not listed: it is
+always there (its `clean_replays` key still switches it).
 
-Every mod is on unless it was switched off, except Media Controls, the Realistic Mod, Regular Board Catch and the Skater Trail,
-which are off until they are switched on.
+Every mod is on unless it was switched off, except Media Controls and the Realistic Mod, which are off until they are switched on.
+Regular Board Catch and the Skater Trail were taken out (2026-12-08): the game removes their `regular_board_catch` / `skater_trail`
+switches from an older `config.ini`.
 
 ## Other: the game's own settings
 

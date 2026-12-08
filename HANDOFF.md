@@ -17,7 +17,17 @@ MODS LIST UI OVERHAUL: CARDS WITH THE LAUNCHER'S ICONS, AN ICON GRID ON Y, THE M
   arrows click. Test actions `wheel=N` (new) and `mouse=x/y/down`. config.ini `mods_view = list | icons` (saved on Y).
 - Checks: ctest mods_builtin (new block: cards, Off, Y grid moves, greyed Weather passed, A / B, icon tiles and a thumb); hidden runs
   1920x1080 + 2560x1440 (pad walk, page + back, HUD Colours Red / Cyan, mouse hover / wheel / click).
-- State: see the commit on `mods-list-ui`; not merged (the CE main session merges on the user's word).
+- Then (user, 2026-12-08: "remove clean replays - remove doesnt need to exist, dont change any code just stop showing it", "merge hud color
+  and movable hud into 1 with a submenu to go between the mod called HUD options", "remove reg board catch all together", "remove skater
+  trail no one uses it", "make the internal of the cards a inner shadow like edit skater has its cards for items ... add noise to any
+  texture you make"): Clean Replays runs but is not listed; HUD Options (one card, its page opens HUD Colours / Movable HUD, ids and keys
+  unchanged); Regular Board Catch and the Skater Trail taken out (mods, HostSkaterTrail, main.cpp trail, finish_air's flag; offboard_air's
+  require_deck_intercept field stays for offboard_air_vs_rust), playtest_config::remove_retired_mod_keys drops their [mods] lines from an
+  older config.ini at start; cards = Edit Skater's recessed item cards (inner shadow, more under the top edge) + the UI grain texture
+  (mod_grain_texture, wrapped, a texel a pixel); icons get grain + an inner shadow. The launcher still shows Clean Replays and the two HUD
+  mods as cards of their own (its list is config.ini [mods]).
+- State: see the commits on `mods-list-ui`; not merged (the CE main session merges on the user's word). Test folder
+  `.TESTING BUILDS\Skate 3 Community Edition - Mods List`.
 
 RAM: THE 10 GB WAS THE MAP SHADER'S DRIVER COMPILES AND THE CHALLENGE VAULTS' SCHEMA COPIES (2026-12-08, branch `ram-usage` from CE main
   5dc7969d, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "ram usage is high asf like 10gb if thats needed then explain

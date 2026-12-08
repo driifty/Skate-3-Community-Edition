@@ -1981,60 +1981,6 @@ public:
     }
 };
 
-// ==== Skater Trail ==== a neon light trail behind your own board, like the follow-the-leader trail behind a leader
-// (assets::host_skater_trail; main.cpp records the board's path and draws it as a neon path: render/ui.hpp NeonPath, its bloom and its
-// light). A mod of its own (the user: "have a seperate mod thing not in the graphic things"); it starts off.
-class SkaterTrail final : public Mod {
-    struct Swatch { const char* name; std::int64_t colour; };
-    static constexpr Swatch kColours[] = {
-        {"HUD Colour", -2},   {"Blue", -1},          {"White", 0xFFFFFF},  {"Red", 0xFF2D2D},     {"Orange", 0xFF8A1F},  {"Gold", 0xFFC425},
-        {"Yellow", 0xFFF03A}, {"Lime", 0xA8FF2E},    {"Green", 0x2EE85A},  {"Mint", 0x4DFFC3},    {"Cyan", 0x2EF2FF},    {"Sky Blue", 0x4AB2FF},
-        {"Indigo", 0x5B3DF5}, {"Purple", 0x9B3DFF},  {"Violet", 0xD24DFF}, {"Magenta", 0xFF2EE6}, {"Pink", 0xFF7AC2},
-    };
-    static constexpr int kColourCount = static_cast<int>(std::size(kColours));
-    static constexpr const char* kSizes[] = {"Thin", "Medium", "Thick"};
-    static constexpr float kRadii[] = {0.02f, 0.035f, 0.055f}; // m
-    int colour_ = 1, size_ = 2; // 1-based
-    double length_ = 6;         // m
-    bool light_ = true;
-
-    void apply() const {
-        assets::HostSkaterTrail t;
-        t.on = true;
-        t.colour = kColours[colour_ - 1].colour;
-        t.length = static_cast<float>(length_);
-        t.radius = kRadii[size_ - 1];
-        t.light = light_;
-        assets::set_host_skater_trail(t);
-    }
-    void save() {
-        storage.set("colour", static_cast<double>(colour_));
-        storage.set("length", length_);
-        storage.set("thickness", static_cast<double>(size_));
-        storage.set("light", light_);
-        storage.save();
-    }
-
-public:
-    void start() override {
-        const auto pick = [](double v, int count, int fallback) { const int i = static_cast<int>(v); return i >= 1 && i <= count && static_cast<double>(i) == v ? i : fallback; };
-        colour_ = pick(storage.number("colour", 1), kColourCount, 1);
-        size_ = pick(storage.number("thickness", 2), 3, 2);
-        length_ = std::clamp(storage.number("length", 6), 2.0, 20.0);
-        light_ = storage.flag("light", true);
-        apply();
-        screens.push_back(screen("trail", "Trail Settings", {
-            selector_row("Trail Colour", [] { std::vector<std::string> out; for (const auto& s : kColours) out.emplace_back(s.name); return out; },
-                         [this] { return colour_; }, [this](int i) { colour_ = i; save(); apply(); }),
-            slider_row("Trail Length", 2, 20, 1, [this] { return length_; }, [this](double n) { length_ = n; save(); apply(); }),
-            selector_row("Trail Thickness", [] { return std::vector<std::string>(std::begin(kSizes), std::end(kSizes)); },
-                         [this] { return size_; }, [this](int i) { size_ = i; save(); apply(); }),
-            toggle_row("Trail Light", [this] { return light_; }, [this](bool on) { light_ = on; save(); apply(); }),
-        }));
-    }
-    void stop() override { assets::set_host_skater_trail({}); }
-};
-
 // ==== Media Controls ==== (user 2026-11-26: "the windows playing protocol that lets you have multimedia keys, have it pull from that
 // and let skate 3s music controls control windows multi media add LB + A to to pause"). The game's music controls drive the media
 // session Windows shows (Spotify, a browser, any app the keyboard's media keys reach): the LB quick menu's Restart Song (D-pad Left)
@@ -2158,15 +2104,6 @@ public:
         }
         screens.push_back(screen("party", "Better Party Play", std::move(rows)));
     }
-    void stop() override {}
-};
-
-// ==== Regular Board Catch ==== (Drifty's mount-assist branch: its Lua drop-in called game.skater.require_regular_board_catch_aim,
-// brought in as a built-in mod 2026-11-25). The game applies it itself (main.cpp finish_air, offboard_air.hpp require_deck_intercept,
-// asking ModManager::is_running): nothing to start or stop here. Off by default.
-class RegularBoardCatch final : public Mod {
-public:
-    void start() override {}
     void stop() override {}
 };
 
@@ -3159,13 +3096,6 @@ const std::vector<Entry>& entries() {
             "Mod). Demos and TAS runs keep their own settings; online play is always stock. "
             "Starts off.",
             make_mod<RealisticMod>, false);
-        add("regular-board-catch", "regular_board_catch", "Regular Board Catch", "1.0.0",
-            "In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck (a board that is merely near does not pull you off your jump). Goofy, held-board mounts and hippy jumps keep the stock catch. Off unless you switch it on.",
-            make_mod<RegularBoardCatch>, false);
-        add("skater-trail", "skater_trail", "Skater Trail", "1.0.0",
-            "A glowing neon trail behind your board, like the trail behind a leader you follow: its colour (your HUD colour by default), "
-            "length and thickness, and whether it lights the ground (Game Settings > Mods > Skater Trail). Starts off.",
-            make_mod<SkaterTrail>, false);
         add("weather", "weather", "Weather", "1.0.0",
             "Snow, rain and thunderstorms (lightning, and thunder that comes later the further the strike), cloudy and sunny days, or "
             "Random Weather: another weather every few minutes, snow only now and then. Snow lies and takes your board's tracks and "
@@ -3184,8 +3114,6 @@ const std::vector<Entry>& entries() {
             {"movable-hud", "Move and size every part of the gameplay HUD, with layouts of your own."},
             {"party-play-plus", "Party Play for 1 to 4 players with your own skater: solo 1-Up, no 3-2-1, round reset."},
             {"realistic-mod", "Skater XL-style physics sliders with the Flick-It controls kept."},
-            {"regular-board-catch", "In regular stance the automatic board catch only takes a jump headed for the deck."},
-            {"skater-trail", "A glowing neon trail behind your board."},
             {"weather", "Snow, rain and thunderstorms, cloudy and sunny days, or Random Weather."},
         };
         for (auto& e : out)
@@ -3305,6 +3233,14 @@ struct ModManager::Impl {
         list.listed = false;
         list.mod_list = true; // ==== mods list ==== drawn by the host: cards / icons (host_settings.hpp)
         std::vector<assets::HostSettingsScreen> screens;
+        // ==== mods list ==== HUD Options: one entry for HUD Colours and Movable HUD, its page a row opening each one's own page
+        assets::HostSettingsScreen hud_options;
+        hud_options.owner = "core:mods";
+        hud_options.id = "hud-options";
+        hud_options.title = "HUD Options";
+        hud_options.listed = false;
+        std::optional<std::size_t> hud_options_at;
+        int hud_options_on = 0;
         for (const auto& m : mods) {
             const std::string id = m.id;
             assets::HostSettingRow entry;
@@ -3326,7 +3262,28 @@ struct ModManager::Impl {
                     entry.card.status = "Needs Graphics Overhaul";
                 }
             }
-            list.rows.push_back(std::move(entry));
+            if (id == "clean-replays") {
+                // ==== mods list ==== (user, 2026-12-08: "remove clean replays - remove doesnt need to exist, dont change any code just stop
+                // showing it") it runs as before (on unless config.ini says off), only not listed
+            } else if (id == "hud-colours" || id == "movable-hud") {
+                // ==== mods list ==== (user, 2026-12-08: "merge hud color and movable hud into 1 with a submenu to go between the mod called
+                // HUD options") one entry, HUD Options, where HUD Colours is in the list; its page has a row for each mod, opening that mod's
+                // own page as before (B from there comes back to HUD Options)
+                assets::HostSettingRow row;
+                row.title = entry.title; // "HUD Colours", "Movable HUD (Off)"
+                row.opens = entry.opens;
+                hud_options.rows.push_back(std::move(row));
+                if (shown_state == "On") ++hud_options_on;
+                if (!hud_options_at) {
+                    hud_options_at = list.rows.size();
+                    assets::HostSettingRow group;
+                    group.title = "HUD Options";
+                    group.opens = "core:mods/" + hud_options.id;
+                    group.card.name = "HUD Options";
+                    group.card.description = "HUD Colours and Movable HUD: recolour the HUD and the menus, move and size every part of the HUD.";
+                    list.rows.push_back(std::move(group));
+                }
+            } else list.rows.push_back(std::move(entry));
             assets::HostSettingsScreen page;
             page.owner = "core:mods";
             page.id = id;
@@ -3373,6 +3330,10 @@ struct ModManager::Impl {
             page.rows.push_back(std::move(by));
             screens.push_back(std::move(page));
             for (auto& sub : subs) screens.push_back(std::move(sub));
+        }
+        if (hud_options_at) {
+            if (hud_options_on == 0) list.rows[*hud_options_at].card.status = "Off"; // both mods off
+            screens.push_back(std::move(hud_options));
         }
         if (!other_rows.empty()) { // the game's own settings: one more entry after the mods, a page of its own rows
             assets::HostSettingRow entry;

@@ -19,5 +19,9 @@ namespace skate3::assets {
 std::string mod_icon_initials(std::string_view name);
 // The entry's icon (its icon_file when that decodes and is at least 16 pixels a side, else the initials tile), named `texture_name`.
 SkateTexture mod_icon_texture(const ModListEntry& entry, std::uint32_t size, std::string texture_name);
+// The UI's grain (the card art's noise; user, 2026-12-08: "add noise to any texture you make so it matches skate 3s uis"): size x size,
+// tileable, each texel a light or a dark speck of its own strength in alpha (white specks faint, dark ones stronger, so on the game's dark
+// panels both show about as much). Drawn over a box with a wrapped sampler.
+SkateTexture mod_grain_texture(std::uint32_t size, std::string texture_name);
 
 } // namespace skate3::assets

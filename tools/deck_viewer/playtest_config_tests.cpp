@@ -254,8 +254,22 @@ int main() {
         config = pc::load(fresh);
         require(config.mods.size() == pc::mod_keys.size(), "default file names every built-in mod");
         for (const auto& [key, on] : config.mods)
-            require(on == (key != "regular_board_catch" && key != "skater_trail" && key != "media_controls" && key != "realistic_mod"),
-                    "default file has every mod on but Regular Board Catch, the Skater Trail, Media Controls and the Realistic Mod (off by default)");
+            require(on == (key != "media_controls" && key != "realistic_mod"),
+                    "default file has every mod on but Media Controls and the Realistic Mod (off by default)");
+        { // ==== mods list ==== the retired mods' switches (and their comments) leave a player's file; the rest stays as it was
+            const auto old_file = dir / "retired.ini";
+            write_bytes(old_file, "max_fps = 60\r\n[mods]\r\n# HUD Colours: recolour.\r\nhud_colours = on\r\n# Regular Board Catch: in regular\r\n"
+                                  "# stance ...\r\nregular_board_catch = off\r\n# Skater Trail: a trail.\r\nskater_trail = on\r\nweather = on\r\n"
+                                  "[dev]\r\ndebug_camera = off\r\n");
+            require(pc::remove_retired_mod_keys(old_file), "the retired [mods] keys are removed");
+            std::ifstream in(old_file, std::ios::binary);
+            const std::string after((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            require(after == "max_fps = 60\r\n[mods]\r\n# HUD Colours: recolour.\r\nhud_colours = on\r\nweather = on\r\n[dev]\r\ndebug_camera = off\r\n",
+                    "only their lines and their comments go (CRLF kept)");
+            in.close();
+            require(!pc::remove_retired_mod_keys(old_file), "a file without them is left alone");
+            require(!pc::remove_retired_mod_keys(fresh), "the default file has none of them");
+        }
         const auto mods = dir / "mods.ini";
         write_bytes(mods, "max_fps = 120\n[mods]\nhud_colours = off  # no recolour\n[dev]\ndebug_camera = on\n");
         config = pc::load(mods);

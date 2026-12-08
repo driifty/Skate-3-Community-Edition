@@ -78,21 +78,19 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 12 && all[0].id == "clean-replays" && all[1].id == "custom-font" && all[2].id == "custom-logos" &&
+            check(all.size() == 10 && all[0].id == "clean-replays" && all[1].id == "custom-font" && all[2].id == "custom-logos" &&
                       all[3].id == "graphics-overhaul" && all[4].id == "hud-colours" && all[5].id == "media-controls" &&
                       all[6].id == "movable-hud" && all[7].id == "party-play-plus" && all[8].id == "realistic-mod" &&
-                      all[9].id == "regular-board-catch" && all[10].id == "skater-trail" && all[11].id == "weather",
-                  "the game has twelve built-in mods");
+                      all[9].id == "weather",
+                  "the game has ten built-in mods (Regular Board Catch and the Skater Trail taken out 2026-12-08)");
             check(all[0].config_key == "clean_replays" && all[1].config_key == "custom_font" && all[2].config_key == "custom_logos" &&
                       all[3].config_key == "graphics_overhaul" && all[4].config_key == "hud_colours" &&
                       all[5].config_key == "media_controls" && all[6].config_key == "movable_hud" && all[7].config_key == "party_play_plus" &&
-                      all[8].config_key == "realistic_mod" && all[9].config_key == "regular_board_catch" &&
-                      all[10].config_key == "skater_trail" && all[11].config_key == "weather",
+                      all[8].config_key == "realistic_mod" && all[9].config_key == "weather",
                   "each has its on / off key for the launcher's config.ini");
             check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && all[4].default_on && !all[5].default_on &&
-                      all[6].default_on && all[7].default_on && !all[8].default_on && !all[9].default_on && !all[10].default_on &&
-                      all[11].default_on,
-                  "every mod starts on but Media Controls, the Realistic Mod, Regular Board Catch and the Skater Trail");
+                      all[6].default_on && all[7].default_on && !all[8].default_on && all[9].default_on,
+                  "every mod starts on but Media Controls and the Realistic Mod");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
                   "--mod takes a mod's id or its config key, any case");
         }
@@ -137,21 +135,21 @@ int main() {
         auto pump = [&] { mm.frame(1. / 60., {}); for (const auto& line : mm.take_log()) std::cout << "    " << line << '\n'; };
         check(info("hud-colours").loaded && info("graphics-overhaul").loaded && info("custom-logos").loaded &&
               info("clean-replays").loaded && hide_show_prompt, "the built-in mods start with nothing saved");
-        // ---- Regular Board Catch (Drifty's mount-assist): off by default, the game asks is_running
-        check(!info("regular-board-catch").enabled && !info("regular-board-catch").loaded && !mm.is_running("regular-board-catch") &&
-                  !info("regular-board-catch").default_on,
-              "Regular Board Catch is off with nothing saved (the stock catch)");
-        mm.set_enabled("regular-board-catch", true);
-        check(mm.is_running("regular-board-catch") && read(priv / "mods.txt").find("on regular-board-catch") != std::string::npos,
+        // ---- a mod that starts off (Media Controls): on is saved as an on line, survives a new start, off leaves nothing
+        check(!info("media-controls").enabled && !info("media-controls").loaded && !mm.is_running("media-controls") &&
+                  !info("media-controls").default_on,
+              "Media Controls is off with nothing saved");
+        mm.set_enabled("media-controls", true);
+        check(mm.is_running("media-controls") && read(priv / "mods.txt").find("on media-controls") != std::string::npos,
               "switched on, it runs and the choice is saved as an on line");
         {
             modding::ModManager again(priv);
             again.load_all();
             (void)again.take_log();
-            check(again.is_running("regular-board-catch"), "a saved on survives a new start");
+            check(again.is_running("media-controls"), "a saved on survives a new start");
         }
-        mm.set_enabled("regular-board-catch", false);
-        check(!mm.is_running("regular-board-catch") && read(priv / "mods.txt").find("regular-board-catch") == std::string::npos,
+        mm.set_enabled("media-controls", false);
+        check(!mm.is_running("media-controls") && read(priv / "mods.txt").find("media-controls") == std::string::npos,
               "switched off again, it stops and mods.txt no longer names it (off is its default)");
         // ---- Realistic Mod: off by default (the request is stock), on = its saved settings asked of the game, off = stock again
         check(!info("realistic-mod").enabled && !info("realistic-mod").loaded && !modding::realistic_request().on &&
@@ -249,21 +247,6 @@ int main() {
         mm.set_enabled("realistic-mod", false);
         check(!mm.is_running("realistic-mod") && !modding::realistic_request().on, "switched off, the game is asked for stock physics again");
         choices.clear(); // the checks below count their own reports
-        check(!info("skater-trail").loaded && !info("skater-trail").enabled && !assets::host_skater_trail().on,
-              "the Skater Trail starts off (a mod that starts off)");
-        mm.set_enabled("skater-trail", true);
-        pump();
-        check(info("skater-trail").loaded && assets::host_skater_trail().on && assets::host_skater_trail().colour == -2 &&
-                  assets::host_skater_trail().length == 6.f && read(priv / "mods.txt").find("on skater-trail") != std::string::npos,
-              "switched on, the Skater Trail draws (HUD colour, 6 m) and local/mods.txt keeps it on");
-        mm.set_enabled("skater-trail", false);
-        pump();
-        check(!assets::host_skater_trail().on && read(priv / "mods.txt").find("skater-trail") == std::string::npos,
-              "switched off again, no trail and nothing about it in local/mods.txt (it starts off)");
-        check(choices.size() == 2 && choices[0] == std::pair<std::string, bool>("skater-trail", true) &&
-                  choices[1] == std::pair<std::string, bool>("skater-trail", false),
-              "both Skater Trail switches are reported for the launcher's config");
-        choices.clear();
         // ---- Media Controls: off by default; it only tells the game what to do (main.cpp connects to Windows, never this check)
         check(!info("media-controls").loaded && !modding::media_controls().on && !modding::windows_media::is_open(),
               "Media Controls starts off, and nothing connects to Windows' media session");
@@ -379,15 +362,28 @@ int main() {
             tick(90);
         };
 
-        // The Mods list: Clean Replays, Custom Logos, Graphics Overhaul, HUD Colours.
-        auto open_mod = [&](int index) {
+        // A mod's page, from the Mods list by its card's name (==== mods list ==== the host's cards; HUD Colours and Movable HUD are the
+        // rows of HUD Options' page).
+        auto open_mod = [&](std::string_view name) {
             for (int k = 0; k < 4 && (options->is_open() || mods->is_open()); ++k) press(assets::FeInput::back);
             tick(60);
             host->open_screen("Mods");
             tick(120);
+            const bool grouped = name == "HUD Colours" || name == "Movable HUD";
+            const std::string_view card = grouped ? std::string_view("HUD Options") : name;
+            const auto view = mods->mod_list();
+            int index = -1;
+            for (std::size_t i = 0; view && i < view->entries.size(); ++i) if (view->entries[i].name == card) index = static_cast<int>(i);
+            if (index < 0) throw std::runtime_error("no " + std::string(card) + " card in the Mods list");
             for (int k = 0; k < index; ++k) press(assets::FeInput::down);
+            if (mods->mod_list()->selected != index) throw std::runtime_error("the cursor did not reach " + std::string(card));
             press(assets::FeInput::select);
             tick(90);
+            if (grouped) { // HUD Options' page: HUD Colours, Movable HUD
+                if (name == "Movable HUD") press(assets::FeInput::down);
+                press(assets::FeInput::select);
+                tick(90);
+            }
         };
         auto count = [&](std::u16string_view w) { int n = 0; for (const auto& t : shown()) if (t == w) ++n; return n; };
         constexpr int kOwnRows = 1; // Enabled (Version is the last row)
@@ -405,8 +401,8 @@ int main() {
         tick(120);
         check(mods->is_open() && !options->is_open(), "Options opens Mods directly via the pause menu");
         print_shown("in Mods");
-        check(has(u"HUD Colours") && has(u"Graphics Overhaul") && has(u"Custom Logos") && has(u"Clean Replays"),
-              "Mods lists the mods by name");
+        check(has(u"HUD Options") && has(u"Graphics Overhaul") && has(u"Custom Logos") && !has(u"Clean Replays") && !has(u"HUD Colours"),
+              "Mods lists the mods by name (HUD Colours and Movable HUD as HUD Options; Clean Replays runs but is not listed)");
 
         press(assets::FeInput::back);
         tick(120);
@@ -503,12 +499,12 @@ int main() {
             tile.icon_file = thumb_file.string();
             const auto picture = assets::mod_icon_texture(tile, 64, "test_icon_picture");
             const auto* mid = &picture.rgba[(32 * 64 + 32) * 4];
-            check(std::abs(mid[0] - 20) <= 2 && std::abs(mid[1] - 200) <= 2 && std::abs(mid[2] - 90) <= 2, "a mod with a picture shows its picture");
+            check(std::abs(mid[0] - 20) <= 6 && std::abs(mid[1] - 200) <= 6 && std::abs(mid[2] - 90) <= 6, "a mod with a picture shows its picture (under the grain)");
             tile.icon_file = (priv / "missing.png").string();
             const auto fallback = assets::mod_icon_texture(tile, 64, "test_icon_missing");
             check(fallback.rgba == icon.rgba, "a picture that is not there: the initials tile");
         }
-        open_mod(4);
+        open_mod("HUD Colours");
         print_shown("in HUD Colours");
         check(has(u"Enabled") && has(u"Version") && has(u"1.0.0") && has(u"HUD Text Colour") && has(u"HUD Glow Strength"),
               "selecting HUD Colours opens its page: Enabled, its settings, Version");
@@ -552,7 +548,7 @@ int main() {
 
         // ==== online name colour boxes ==== (user, 2026-12-07: "open a submenu where it shows the actual screen with a full set of from
         // player 1-8 ... and then allow you to change each one"; "allow a transparent color btw")
-        open_mod(4);
+        open_mod("HUD Colours");
         check(has(u"Online Name Colour Boxes") && !host->name_box_preview_shown(), "HUD Colours has Online Name Colour Boxes (no preview on its page)");
         for (int k = 0; k < kOwnRows + 3; ++k) press(assets::FeInput::down); // past Text, Glow, Strength
         press(assets::FeInput::select);
@@ -587,7 +583,7 @@ int main() {
         mm.set_enabled("hud-colours", true);
         pump();
         check(assets::apt_hud_palette().name_boxes[1] == 0xFFFFFF, "on again: the picks back");
-        open_mod(4);
+        open_mod("HUD Colours");
         for (int k = 0; k < kOwnRows + 3; ++k) press(assets::FeInput::down);
         press(assets::FeInput::select);
         tick(90);
@@ -600,7 +596,7 @@ int main() {
         // Media Controls' page (the fifth mod): Enabled, Now Playing, Game Music, Now Playing Popup.
         mm.set_enabled("media-controls", true);
         pump();
-        open_mod(5);
+        open_mod("Media Controls");
         print_shown("in Media Controls");
         check(has(u"Now Playing") && has(u"Starting") && has(u"Game Music") && has(u"Muted") && has(u"Now Playing Popup") && has(u"Version"),
               "Media Controls' page: what Windows plays (not connected in this check), Game Music Muted, the popup switch");
@@ -631,7 +627,7 @@ int main() {
               "running, the mod offers the settings window its settings and the preset files (Steep, gravity 150 %)");
         // the page (user: "a custom UI popup would be better ... rework it"): the window first, the list pages under Pad Settings
         const auto open_pad_section = [&](int section) {
-            open_mod(8);
+            open_mod("Realistic Mod");
             for (int k = 0; k < kOwnRows + 1; ++k) press(assets::FeInput::down); // Pad Settings
             press(assets::FeInput::select);
             tick(90);
@@ -639,7 +635,7 @@ int main() {
             press(assets::FeInput::select);
             tick(90);
         };
-        open_mod(8);
+        open_mod("Realistic Mod");
         print_shown("in Realistic Mod");
         check(has(u"Open Settings Window") && has(u"Pad Settings") && has(u"F12"), "the Realistic Mod's page: Open Settings Window, Pad Settings, F12");
         press(assets::FeInput::down); // Open Settings Window
@@ -647,7 +643,7 @@ int main() {
         tick(30);
         check(modding::realistic_control().open_requested, "A on Open Settings Window asks the game for the window");
         modding::realistic_control().open_requested = false;
-        open_mod(8);
+        open_mod("Realistic Mod");
         for (int k = 0; k < kOwnRows + 1; ++k) press(assets::FeInput::down); // Pad Settings
         press(assets::FeInput::select);
         tick(90);
@@ -715,7 +711,7 @@ int main() {
               "the Realistic Mod switched off from the check again: stock asked, the window sees it off");
         enum class GraphicsSection { lighting, sky, water, enhancements, tools, presets };
         auto open_graphics_section = [&](GraphicsSection section) {
-            open_mod(3);
+            open_mod("Graphics Overhaul");
             for (int k = 0; k < kOwnRows + static_cast<int>(section); ++k) press(assets::FeInput::down);
             press(assets::FeInput::select);
             tick(90);
@@ -729,7 +725,7 @@ int main() {
             });
         };
 
-        open_mod(3);
+        open_mod("Graphics Overhaul");
         print_shown("in Graphics Overhaul");
         check(has(u"Enabled") && has(u"Lighting & Shadows") && has(u"Sky & Fog") && has(u"Water") && has(u"Enhancements") &&
                   has(u"Editing Tools") && has(u"Presets") && has(u"Version") && has(u"By Skate 3 Community Edition") &&
@@ -784,7 +780,7 @@ int main() {
 
         // ==== weather ==== (research/modding/WEATHER.md) the Weather mod's page: Weather (Clear by default), Weather Intensity, Random
         // Weather (Off) and Random Every (5 Minutes)
-        open_mod(11);
+        open_mod("Weather");
         print_shown("in Weather");
         const auto weather_storage = [&] { return read(priv / "mod-data" / "weather" / "storage.txt"); };
         check(has(u"Enabled") && has(u"Weather") && has(u"Clear") && has(u"Weather Intensity") && has(u"Random Weather") &&
@@ -863,7 +859,7 @@ int main() {
         press(assets::FeInput::right);
         pump();
         check(!render::host_lighting().weather.off && render::host_lighting().weather.kind == rolled, "switched on again: its weather back");
-        open_mod(11);
+        open_mod("Weather");
         press(assets::FeInput::down); // Weather
         for (int k = 0; k < 7 && render::host_lighting().weather.kind != 0; ++k) press(assets::FeInput::right); // back to Clear for the rest
         check(render::host_lighting().weather.kind == 0, "and back to Clear");
@@ -934,7 +930,7 @@ int main() {
                       "long song / artist / album lines stay inside the card (cut with ...)");
                 card(400);
             }
-            open_mod(6);
+            open_mod("Movable HUD");
             print_shown("in Movable HUD");
             check(has(u"Enabled") && has(u"Layout") && has(u"Retail") && has(u"Edit Layout") && has(u"Snap to Edges") && has(u"Reset Layout"),
                   "Movable HUD's page: Layout (Retail), Edit Layout, Snap to Edges, Reset Layout");
@@ -1030,7 +1026,7 @@ int main() {
                       hud_storage().find("custom1\ts:trick_analyser=") != std::string::npos && hud_storage().find("layout\tn:3") != std::string::npos,
                   "A saves the layout to Custom 1 and closes the editor");
             // B cancels: the next edit is not kept
-            open_mod(6);
+            open_mod("Movable HUD");
             for (int k = 0; k < 2; ++k) press(assets::FeInput::down); // Edit Layout
             press(assets::FeInput::select);
             pump();
@@ -1058,7 +1054,7 @@ int main() {
             mm.set_enabled("movable-hud", true);
             pump();
             check(assets::hud_layout()[HudElement::trick_analyser].x > 235.f, "on again: Custom 1 back");
-            open_mod(6);
+            open_mod("Movable HUD");
             press(assets::FeInput::down); // Layout
             for (int k = 0; k < 3; ++k) press(assets::FeInput::right); // round to Retail
             check(has(u"Retail") && assets::hud_layout() == assets::HudLayout{}, "and back to Retail for the rest");
@@ -1107,7 +1103,7 @@ int main() {
             check(assets::hud_text_movie("data/fe/source/screens/hud2/trickdisplay2.apt") && assets::hud_text_movie("source\\Screens\\Challenge\\x.apt") &&
                       !assets::hud_text_movie("data/fe/source/screens/pause/pausemenu.apt"),
                   "HUD movies (any case, either slash) take the HUD size, the rest the menu size");
-            open_mod(1);
+            open_mod("Custom Font");
             print_shown("in Custom Font");
             check(has(u"Body Font") && has(u"Game Font") && has(u"Title Font") && has(u"Same as Body") && has(u"HUD Text Size") &&
                       has(u"Menu Text Size") && count(u"100%") == 2 && has(u"Add a font: drop a .ttf, .otf or .woff file on the game"),
@@ -1202,7 +1198,7 @@ int main() {
                           host->texture_count() == textures + 2,
                       "on again: Arial at 110% on the HUD, in the same two atlases");
                 // back to the game's font for the rest
-                open_mod(1);
+                open_mod("Custom Font");
                 press(assets::FeInput::down); // Body Font
                 for (int k = 0; k < 3 && !request().body.empty(); ++k) press(assets::FeInput::left);
                 for (int k = 0; k < 2; ++k) press(assets::FeInput::down); // HUD Text Size
@@ -1253,14 +1249,14 @@ int main() {
         // ==== performance mode ==== Video Settings > Performance Mode (render/host_sky.hpp): the renderer draws the retail look,
         // the overhaul's own settings stay as they are (they come back when it is off), and its page says it is paused
         render::set_host_performance_mode(true);
-        open_mod(3);
+        open_mod("Graphics Overhaul");
         print_shown("in Graphics Overhaul, Performance Mode on");
         const auto drawn = render::host_lighting(), kept = render::published_host_lighting();
         check(has(u"Paused") && !drawn.water.ocean && !drawn.live_reflections && !drawn.neon_indicators && drawn.fog == 0 &&
                   drawn.street_lamps == 0 && !drawn.dynamic_shadows && kept.water.ocean && kept.water.caustics && kept.street_lamps == 1,
               "Performance Mode: the game's own lighting without dynamic shadows is drawn, the overhaul's settings are kept, and its page reads Paused");
         render::set_host_performance_mode(false);
-        open_mod(3);
+        open_mod("Graphics Overhaul");
         check(!has(u"Paused") && render::host_lighting().water.caustics && render::host_lighting().street_lamps == 1,
               "Performance Mode off: the overhaul's look is back");
 
@@ -1863,7 +1859,7 @@ int main() {
 
         // ---- Enabled: switching a mod off on its page
         choices.clear();
-        open_mod(4);
+        open_mod("HUD Colours");
         const int on_rows = count(u"On");
         press(assets::FeInput::right); // Enabled is the first row
         tick(10);

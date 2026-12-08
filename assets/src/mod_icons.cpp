@@ -136,6 +136,26 @@ std::optional<std::vector<float>> square_picture(const SkateTexture& picture, st
 
 std::filesystem::path utf8_path(const std::string& text) { return std::filesystem::path(std::u8string(text.begin(), text.end())); }
 
+// A texel's grain, -1..1 (two hashed uniforms: most texels near 0), the same every run.
+float grain_at(std::uint32_t x, std::uint32_t y) {
+    const auto hash = [](std::uint32_t a, std::uint32_t b, std::uint32_t seed) {
+        std::uint32_t h = a * 374761393u + b * 668265263u + seed * 2246822519u;
+        h = (h ^ (h >> 13)) * 1274126177u;
+        h ^= h >> 16;
+        return static_cast<float>(h & 0xFFFFu) / 65535.f;
+    };
+    return hash(x, y, 1u) + hash(x, y, 2u) - 1.f;
+}
+// Edit Skater's item cards: the inside darker towards the rounded edge (`inside`: how far in, pixels), most under the top edge.
+float inner_shadow(std::uint32_t x, std::uint32_t y, std::uint32_t size) {
+    const float s = static_cast<float>(size), r = kCornerRadius * s, half = .5f * s;
+    const float px = std::abs(static_cast<float>(x) + .5f - half) - (half - r), py = std::abs(static_cast<float>(y) + .5f - half) - (half - r);
+    const float inside = r - std::hypot(std::max(px, 0.f), std::max(py, 0.f)) - std::min(std::max(px, py), 0.f); // minus the signed distance
+    const float reach = .09f * s * (static_cast<float>(y) < half ? 1.25f : .8f); // deeper under the top
+    const float t = std::clamp(inside / reach, 0.f, 1.f);
+    return 1.f - .38f * (1.f - t * t * (3.f - 2.f * t));
+}
+
 } // namespace
 
 std::string mod_icon_initials(std::string_view name) {
@@ -181,8 +201,27 @@ SkateTexture mod_icon_texture(const ModListEntry& entry, std::uint32_t size, std
                 const float a = cover[i];
                 for (int k = 0; k < 3; ++k) c[static_cast<std::size_t>(k)] += (ink[static_cast<std::size_t>(k)] - c[static_cast<std::size_t>(k)]) * a;
             }
-            for (int k = 0; k < 3; ++k) out.rgba[i * 4 + static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(std::lround(std::clamp(c[static_cast<std::size_t>(k)], 0.f, 255.f)));
+            const float shadow = inner_shadow(x, y, size), speck = 5.f * grain_at(x, y); // the game's recessed cards, and the UI's grain
+            for (int k = 0; k < 3; ++k)
+                out.rgba[i * 4 + static_cast<std::size_t>(k)] =
+                    static_cast<std::uint8_t>(std::lround(std::clamp(c[static_cast<std::size_t>(k)] * shadow + speck, 0.f, 255.f)));
             out.rgba[i * 4 + 3] = static_cast<std::uint8_t>(std::lround(255.f * corner_cover(x, y, size)));
+        }
+    return out;
+}
+
+SkateTexture mod_grain_texture(std::uint32_t size, std::string texture_name) {
+    SkateTexture out;
+    out.name = std::move(texture_name);
+    out.width = out.height = size;
+    out.rgba.assign(static_cast<std::size_t>(size) * size * 4, 0);
+    for (std::uint32_t y = 0; y < size; ++y)
+        for (std::uint32_t x = 0; x < size; ++x) {
+            const float g = grain_at(x + 7919u, y + 104729u); // not the icons' pattern
+            auto* p = &out.rgba[(static_cast<std::size_t>(y) * size + x) * 4];
+            const std::uint8_t v = g >= 0.f ? 255 : 0;
+            p[0] = p[1] = p[2] = v;
+            p[3] = static_cast<std::uint8_t>(std::lround(255.f * (g >= 0.f ? .09f * g : .45f * -g)));
         }
     return out;
 }

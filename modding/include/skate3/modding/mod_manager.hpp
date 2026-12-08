@@ -27,7 +27,7 @@ struct ModInfo {
     std::string summary;
     std::string config_key; // its on / off key in the launcher's config.ini ("graphics_overhaul")
     bool enabled = true;    // the player's choice
-    bool default_on = true; // on until switched off; false: off until switched on (Regular Board Catch, the Skater Trail)
+    bool default_on = true; // on until switched off; false: off until switched on (Media Controls, the Realistic Mod)
     bool loaded = false;    // running now
 };
 // The mods this build has, in menu order (not running: for the launcher's settings and --mod).
@@ -89,7 +89,7 @@ public:
     // Starts every mod that is switched on and registers Game Settings > Mods.
     void load_all();
     const std::vector<ModInfo>& mods() const;
-    // Whether the mod `id` runs now (the game asks this of the mods whose effect it applies itself: Regular Board Catch).
+    // Whether the mod `id` runs now (the game asks this of the mods whose effect it applies itself).
     bool is_running(const std::string& id) const;
     // Switches a mod on (starts it now) or off (stops it now: what it changed goes back to retail) and saves the choice.
     void set_enabled(const std::string& id, bool enabled);

@@ -189,9 +189,9 @@ struct Config {
 };
 
 // ==== mods ==== the [mods] keys: one per mod built into the game (skate3::modding::builtin_mods' config_key).
-inline constexpr std::array<std::string_view, 12> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
-                                                           "party_play_plus", "regular_board_catch", "skater_trail", "media_controls",
-                                                           "realistic_mod", "weather", "movable_hud", "custom_font"};
+inline constexpr std::array<std::string_view, 10> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
+                                                           "party_play_plus", "media_controls", "realistic_mod", "weather",
+                                                           "movable_hud", "custom_font"};
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
 inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min = -20.f, speed_wobble_start_max = 50.f, speed_camera_shake_max = 5.f;
@@ -309,11 +309,6 @@ inline const char* default_text =
     "# Better Party Play: Party Play for 1 to 4 players with your own skater (The Legend); the setup asks the difficulty,\n"
     "# a 1-Up's round and the cutscenes; solo 1-Up, no 3-2-1, LB + D-pad Up resets the round.\n"
     "party_play_plus = on\n"
-    "# Regular Board Catch: in regular stance the automatic board catch only takes a jump already headed for the deck (off by\n"
-    "# default).\n"
-    "regular_board_catch = off\n"
-    "# Skater Trail: a glowing neon trail behind your board (its colour, length and thickness in Game Settings > Mods).\n"
-    "skater_trail = off\n"
     "# Media Controls: the game's music controls play your own music, whatever plays in Windows (Spotify, a browser): LB quick\n"
     "# menu D-pad Left / Right = previous / next track, LB + A = play / pause; the game's soundtrack is muted (off by default).\n"
     "media_controls = off\n"
@@ -779,6 +774,66 @@ inline bool save_setting(const std::filesystem::path& path, std::string_view key
         return false;
     }
     std::cout << "CONFIG " << path.string() << ": " << assignment << " saved\n";
+    return true;
+}
+
+// ==== mods list ==== (user, 2026-12-08: "remove reg board catch all together", "remove skater trail no one uses it") the [mods] switches
+// of mods the game no longer has, with the comment lines right above each, taken out of a player's config.ini (the launcher lists every
+// [mods] switch it finds, so a switch left there would do nothing). The file is not written when it has none of them.
+inline constexpr std::array<std::string_view, 2> retired_mod_keys{"regular_board_catch", "skater_trail"};
+inline bool remove_retired_mod_keys(const std::filesystem::path& path) {
+    std::vector<std::string> lines;
+    {
+        skate3::io::ifstream in(path, std::ios::binary);
+        if (!in) return false;
+        std::string line;
+        while (std::getline(in, line)) lines.push_back(line); // a CRLF file keeps its '\r' on each line
+        if (!in.eof()) return false;
+    }
+    const auto lower = [](std::string s) {
+        for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
+    std::vector<std::string> kept;
+    std::string removed;
+    bool in_mods = false;
+    for (const auto& line : lines) {
+        const std::string active = trim(line.substr(0, line.find_first_of("#;")));
+        if (!active.empty() && active.front() == '[') in_mods = lower(active) == "[mods]";
+        else if (in_mods && !active.empty()) {
+            const auto equals = active.find('=');
+            const std::string key = lower(trim(active.substr(0, equals)));
+            if (equals != std::string::npos && std::find(retired_mod_keys.begin(), retired_mod_keys.end(), std::string_view(key)) != retired_mod_keys.end()) {
+                while (!kept.empty()) { // its own comment lines, right above it
+                    const std::string above = trim(kept.back());
+                    if (above.empty() || (above.front() != '#' && above.front() != ';')) break;
+                    kept.pop_back();
+                }
+                removed += (removed.empty() ? "" : ", ") + key;
+                continue;
+            }
+        }
+        kept.push_back(line);
+    }
+    if (removed.empty()) return false;
+    std::filesystem::path temp = path;
+    temp += ".tmp";
+    {
+        skate3::io::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        for (const auto& line : kept) out << line << '\n';
+        if (!out) {
+            std::cout << "CONFIG " << temp.string() << ": not writable, the retired [mods] keys stay\n";
+            return false;
+        }
+    }
+    std::error_code error;
+    skate3::io::rename(temp, path, error);
+    if (error) {
+        skate3::io::remove(temp, error);
+        std::cout << "CONFIG " << path.string() << ": could not replace the file, the retired [mods] keys stay\n";
+        return false;
+    }
+    std::cout << "CONFIG " << path.string() << ": removed " << removed << " ([mods] switches of mods the game no longer has)\n";
     return true;
 }
 

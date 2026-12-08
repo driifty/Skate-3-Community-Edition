@@ -520,7 +520,7 @@ public:
     void set_park_gizmo(std::vector<render::RibbonVertex>);
     // The constant blocks of the RibbonBatch::spline_block ribbons (FrameParams::ribbon_splines), kept until changed.
     void set_ribbon_splines(std::vector<render::SplineBlock>);
-    // HOST (Neon Indicators, the Skater Trail mod): this frame's glowing tubes along centre lines (render/ui.hpp NeonPath).
+    // HOST (Neon Indicators): this frame's glowing tubes along centre lines (render/ui.hpp NeonPath).
     void set_neon_paths(std::vector<render::NeonPath>);
     // The skate.Park ribbon labels (FrameParams::park_labels: after the gizmo, depth tested and written), kept until changed.
     void set_park_labels(std::vector<render::LabelVertex>);

@@ -3987,10 +3987,13 @@ private:
     // and the highlighted mod's description in an inset box at the bottom. Mods start right under the title band.
     // The entries' icons as UI textures (mod_icons.hpp), made when the Mods list's entries change (a new name or picture), uploaded then.
     void update_mod_icons(DebugViewer& viewer){
-        const auto& reg=assets::host_settings();
-        if(reg.revision==mod_icons_revision_)return;
-        mod_icons_revision_=reg.revision;
         bool added=false;
+        if(!mod_grain_){ // the cards' grain (mod_icons.hpp)
+            mod_grain_=assets::AptTextureBinding{add_texture(assets::mod_grain_texture(kModGrainSize,"ce_ui_grain")),kModGrainSize,kModGrainSize};
+            added=true;}
+        const auto& reg=assets::host_settings();
+        if(reg.revision==mod_icons_revision_){if(added)upload(viewer);return;}
+        mod_icons_revision_=reg.revision;
         for(const auto& screen:reg.screens){
             if(!screen.mod_list)continue;
             for(const auto& row:screen.rows){
@@ -4095,8 +4098,24 @@ private:
             return out;};
         // The highlight frame: a thin lit line round the box with breaks in it (on the top, right, bottom and left sides at fixed places),
         // a soft glow either side of the line fading out (vertex colours), in the glow swatch.
-        const auto highlight_frame=[&](float x0,float y0,float x1,float y1,float radius){
+        // A rounded box's outline split finely (about every 2 units), each point with its outward normal (radial round the corners): the
+        // strips along it (the highlight frame, the cards' inner shadow) follow the box at any size.
+        struct Ring{std::vector<std::array<float,2>> points,normals;};
+        const auto ring=[&](float x0,float y0,float x1,float y1,float radius){
+            Ring r;
             const auto outline=rounded_outline(x0,y0,x1,y1,radius,8);
+            const float cx=.5f*(x0+x1),cy=.5f*(y0+y1);
+            for(std::size_t k=0;k<outline.size();++k){
+                const auto& a=outline[k];const auto& b=outline[(k+1)%outline.size()];
+                const float len=std::hypot(b[0]-a[0],b[1]-a[1]);const int n=std::max(1,static_cast<int>(len/2.f));
+                for(int i=0;i<n;++i){const float t=static_cast<float>(i)/static_cast<float>(n);r.points.push_back({a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t});}}
+            for(const auto& p:r.points){ // outward: away from the box's inner rectangle (radial round the corners)
+                const float ix=std::clamp(p[0],x0+radius,x1-radius),iy=std::clamp(p[1],y0+radius,y1-radius);
+                float nx=p[0]-ix,ny=p[1]-iy;const float l=std::hypot(nx,ny);
+                if(l<1e-3f){nx=p[0]-cx;ny=p[1]-cy;const float l2=std::hypot(nx,ny);nx/=std::max(l2,1e-3f);ny/=std::max(l2,1e-3f);}else{nx/=l;ny/=l;}
+                r.normals.push_back({nx,ny});}
+            return r;};
+        const auto highlight_frame=[&](float x0,float y0,float x1,float y1,float radius){
             const float w=x1-x0,h=y1-y0;
             // the breaks: [from, to] along each side (x on top / bottom, y on the sides), as the user's picture has them
             const auto in_break=[&](float px,float py){
@@ -4107,18 +4126,8 @@ private:
                 if(px<=x0+.5f&&std::abs(py-left_y)<half)return true;
                 if(px>=x1-.5f&&std::abs(py-right_y)<half)return true;
                 return false;};
-            // the outline split finely (2 units) so the breaks fall where they should
-            std::vector<std::array<float,2>> points,normals;
-            const float cx=.5f*(x0+x1),cy=.5f*(y0+y1);
-            for(std::size_t k=0;k<outline.size();++k){
-                const auto& a=outline[k];const auto& b=outline[(k+1)%outline.size()];
-                const float len=std::hypot(b[0]-a[0],b[1]-a[1]);const int n=std::max(1,static_cast<int>(len/2.f));
-                for(int i=0;i<n;++i){const float t=static_cast<float>(i)/static_cast<float>(n);points.push_back({a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t});}}
-            for(const auto& p:points){ // outward: away from the box's inner rectangle (radial round the corners)
-                const float ix=std::clamp(p[0],x0+radius,x1-radius),iy=std::clamp(p[1],y0+radius,y1-radius);
-                float nx=p[0]-ix,ny=p[1]-iy;const float l=std::hypot(nx,ny);
-                if(l<1e-3f){nx=p[0]-cx;ny=p[1]-cy;const float l2=std::hypot(nx,ny);nx/=std::max(l2,1e-3f);ny/=std::max(l2,1e-3f);}else{nx/=l;ny/=l;}
-                normals.push_back({nx,ny});}
+            const auto outline_ring=ring(x0,y0,x1,y1,radius); // finely split, so the breaks fall where they should
+            const auto& points=outline_ring.points;const auto& normals=outline_ring.normals;
             const Rgba line=glow_tint({.44f,.74f,1.f,1.f}),glow=glow_tint({.12f,.55f,1.f,1.f});
             const auto band=[&](float from,float to,float alpha_from,float alpha_to,const Rgba& c,bool broken){ // a strip along the outline between two offsets
                 const auto first=static_cast<std::uint32_t>(pause_vertices.size());
@@ -4136,6 +4145,37 @@ private:
             band(-1.f,-6.f,.22f*g,0.f,glow,false); // and a little inside
             band(-.9f,.9f,1.f,1.f,line,true);       // the line, with its breaks
         };
+        // (user, 2026-12-08: "make the internal of the cards a inner shadow like edit skater has its cards for items, looks alot better and
+        // add noise to any texture you make so it matches skate 3s uis") The grain: the UI's grain texture (mod_icons.hpp mod_grain_texture)
+        // over a rounded box, tiled at one texel a screen pixel (wrapped sampler).
+        const auto grain=[&](float x0,float y0,float x1,float y1,float radius,float alpha){
+            if(!mod_grain_)return;
+            const float tile=static_cast<float>(kModGrainSize)*720.f/static_cast<float>(screen.height);
+            const auto outline=rounded_outline(x0,y0,x1,y1,radius,6);
+            const float cx=.5f*(x0+x1),cy=.5f*(y0+y1);
+            const Rgba c{1.f,1.f,1.f,alpha};
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            const auto put=[&](float px,float py){vertex(px,py,c,mod_grain_->slot,px/tile,py/tile);};
+            for(std::size_t k=0;k<outline.size();++k){const auto& a=outline[k];const auto& b=outline[(k+1)%outline.size()];put(cx,cy);put(a[0],a[1]);put(b[0],b[1]);}
+            const auto n=static_cast<std::uint32_t>(pause_vertices.size())-first;
+            if(n)pause_batches.push_back({first,n,true});};
+        // A card as Edit Skater draws its item cards: a box set into the panel, its inside shading darker towards the edges (most under the
+        // top edge, least over the bottom one), the grain over it.
+        const auto card=[&](float x0,float y0,float x1,float y1,float radius,const Rgba& fill){
+            round_box(x0,y0,x1,y1,radius,fill);
+            const auto r=ring(x0,y0,x1,y1,radius);
+            constexpr float depth=8.f;
+            const auto shade=[](const std::array<float,2>& n){return Rgba{0.f,0.f,0.f,.42f*std::clamp(1.f-.45f*n[1],.55f,1.45f)};};
+            constexpr Rgba clear{0.f,0.f,0.f,0.f};
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            for(std::size_t k=0;k<r.points.size();++k){
+                const std::size_t m=(k+1)%r.points.size();
+                const auto& p=r.points[k];const auto& q=r.points[m];const auto& np=r.normals[k];const auto& nq=r.normals[m];
+                const Rgba sp=shade(np),sq=shade(nq);
+                vertex(p[0],p[1],sp);vertex(q[0],q[1],sq);vertex(q[0]-nq[0]*depth,q[1]-nq[1]*depth,clear);
+                vertex(p[0],p[1],sp);vertex(q[0]-nq[0]*depth,q[1]-nq[1]*depth,clear);vertex(p[0]-np[0]*depth,p[1]-np[1]*depth,clear);}
+            batch(first);
+            grain(x0,y0,x1,y1,radius,1.f);};
         // the retail chevron (mArrowleft's bitmap, pointing right) turned to point up or down; a flat triangle when it did not load
         const auto scroll_arrow=[&](float cx,float cy,bool up){
             constexpr float size=16.f;
@@ -4225,7 +4265,7 @@ private:
                 const auto& e=*shown_entry(i);
                 const bool sel=i==view->selected;
                 const float y0=body_top+pad_y+static_cast<float>(line)*(row_h+row_gap),y1=y0+row_h;
-                round_box(x0,y0,x1,y1,7.f,sel?box_lit:box);
+                card(x0,y0,x1,y1,7.f,sel?box_lit:box);
                 const float ix=x0+9.f,iy=y0+.5f*(row_h-icon_row);
                 icon_quad(e,ix,iy,icon_row,1.f);
                 const float tx=ix+icon_row+14.f,room=x1-12.f-tx;
@@ -4253,7 +4293,7 @@ private:
                 const bool sel=i==view->selected;
                 const float cx0=left+pad_x+static_cast<float>(c)*cell_w,cy0=grid_top+static_cast<float>(line)*(cell_h+cell_gap);
                 const float x0=cx0+4.f,x1=cx0+cell_w-4.f,y1=cy0+cell_h;
-                round_box(x0,cy0,x1,y1,7.f,sel?box_lit:box);
+                card(x0,cy0,x1,y1,7.f,sel?box_lit:box);
                 const float ix=cx0+.5f*(cell_w-icon_size),iy=cy0+6.f;
                 icon_quad(e,ix,iy,icon_size,1.f);
                 const auto name=wrapped(e.name,name_size,x1-x0-10.f,2);
@@ -4267,8 +4307,9 @@ private:
             }
             // the highlighted mod's description: Edit Skater's description box (a lighter inset on a darker band)
             const float dy1=body_bottom-pad_y,dy0=dy1-describe_h;
-            round_box(left+pad_x,dy0,left+panel_w-pad_x,dy1,7.f,{.05f,.06f,.07f,.55f});
+            card(left+pad_x,dy0,left+panel_w-pad_x,dy1,7.f,{.05f,.06f,.07f,.55f});
             round_box(left+pad_x+5.f,dy0+5.f,left+panel_w-pad_x-5.f,dy1-5.f,5.f,{.12f,.137f,.15f,.9f});
+            grain(left+pad_x+5.f,dy0+5.f,left+panel_w-pad_x-5.f,dy1-5.f,5.f,1.f);
             const auto& e=*shown_entry(view->selected);
             constexpr float desc_size=18.f;
             std::string described=e.description;
@@ -5063,6 +5104,8 @@ private:
     bool mods_mouse_down_=false;
     static constexpr std::uint32_t kModIconSize=176;
     std::map<std::string,assets::AptTextureBinding> mod_icon_slots_; // by ModListEntry::icon_key
+    static constexpr std::uint32_t kModGrainSize=128;
+    std::optional<assets::AptTextureBinding> mod_grain_; // the cards' grain (tiled)
     std::uint64_t mod_icons_revision_=~std::uint64_t{0};
     std::optional<assets::AptTextureBinding> other_panel_; // ==== Game Settings > Mods > Other ==== the card's texture (other_panel_art.hpp)
     // ==== retail arrows ==== the retail option rows' arrow bitmaps (mArrowleft / mArrowright) and their glow, for the settings grids
