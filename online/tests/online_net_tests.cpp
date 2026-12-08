@@ -981,6 +981,10 @@ void remote_looks() {
                       "stamp\tOuterTorso\t00000c4c03e38817\t0\t1\t-1\t-1\t1\nmale\t1\n",
               "the profile text keeps the lines a builder reads");
         check(checked_profile_text(kept) == kept, "a checked text checks to itself");
+        // ==== face hair ==== the brow colour and the added styles travel as tints of slots no part has, which every build accepts
+        const std::string face = "select\tArm\t12\t12\ntint\tFaceBrow\t0.5,0.1,0.1\t0.5,0.1,0.1\n"
+                                 "tint\tFaceHair_s2_goatee\t0.1,0.1,0.1\t0.1,0.1,0.1\n";
+        check(checked_profile_text(face) == face, "the face hair lines are kept");
         const Bytes created = encode_skate3_look({Kind::Created, text});
         const auto look = decode_look(created);
         check(look.format == Format::Skate3 && look.skate3.kind == Kind::Created && look.skate3.text == kept, "a created skater's look round trip");
@@ -1007,6 +1011,9 @@ void remote_looks() {
             check(checked_profile_text("select\tArm\t1\t2\ntint\tHair\t0.1,0.1,0.1\t0.2,0.2,0.2\tpart\n", &why).empty() && why == "line 2 (tint)", "a tint's fifth field is only 'whole'; the refusal names the line");
             check(checked_profile_text("select\tArm\t1\t2\nskin\tOuterTorso\tzz\t1\n").empty(), "a skin line's ids are hex");
             check(checked_profile_text("male\t1\n", &why).empty() && why == "no part selected", "no part selected");
+            // ==== griptape ==== its colour and a game graphic go (an older build takes the lines too), the player's own picture stays home
+            const std::string grip = "select\tSkateBoard\t1\t2\ntint\tGripColour\t0.2,0.4,0.6\t0.2,0.4,0.6\ntint\tGripGraphic_00000c4c03e38817\t1,2,0\t0,0,0\n";
+            check(checked_profile_text(grip + "stamp_png\tGripGraphic\t0\t0\t1\t0\t0\t0\tlocal-png:mine.png\tmedia5:1:2\n", &why) == grip && why.empty(), "a griptape's lines");
         }
         check(checked_profile_text(std::string(SKATE3_LOOK_TEXT + 1, 'a')).empty(), "a text over the limit is refused");
         std::string many;

@@ -293,6 +293,34 @@ int main() {
             check(blue[0] > blue[1] + .1f && blue[0] > blue[2] + .1f && yellow == yellow_before, "theme swap: the panel blue 132D4A turns red, yellow stays");
             board->show(false);
 
+            // ==== theme movies ==== the now-playing card (main/chyron; user, 2026-12-08: "make the music player recolor too properly"):
+            // its navy panel and light-blue rim take the glow swatch as the same blue-only swap (the tan EA logo keeps its colour by
+            // the swap's own rule); with the glow at Retail nothing changes
+            {
+                host->show_now_playing(u"#Song", u"#Artist", u"#Album");
+                std::vector<render::UiVertex> cv; std::vector<render::UiBatch> cb;
+                for (int i = 0; i < 90; ++i) { cv.clear(); cb.clear(); host->now_playing_frame_for_test(1. / 60., cv, cb); }
+                std::set<std::uint32_t> card_art;
+                const auto card_with = [&](const assets::AptHudPalette& p, bool trace) {
+                    assets::set_apt_hud_palette(p);
+                    if (trace) assets::set_apt_draw_trace([&](const assets::AptDrawTraceItem& drawn) { if (!drawn.text && drawn.texture != 0xffffffffu) card_art.insert(drawn.texture); });
+                    cv.clear(); cb.clear(); host->now_playing_frame_for_test(0., cv, cb);
+                    assets::set_apt_draw_trace({});
+                    return cv;
+                };
+                const auto card_retail = card_with({}, true);
+                const auto card_red = card_with({0xFFFFFF, 0xFF2D2D, 10}, false);
+                bool themed = !card_art.empty() && card_retail.size() == card_red.size(), retail_kept = true;
+                for (std::size_t i = 0; themed && i < card_retail.size(); ++i) {
+                    if (!card_art.contains(card_retail[i].texture)) continue;
+                    themed = (card_red[i].texture & render::ui_recolour_mask) == theme_flags;
+                    retail_kept &= (card_retail[i].texture & render::ui_recolour_mask) == 0u;
+                }
+                check(themed, "the now-playing card's artwork takes the glow swatch (blue-only swap)");
+                check(retail_kept, "with the glow at Retail the card keeps its retail colours");
+                assets::set_apt_hud_palette({});
+            }
+
             // ==== online name colour boxes ==== (HUD Colours > Online Name Colour Boxes) online, each slot's colour box beside its name:
             // Player 2 (slot 1) green, Player 3 (slot 2) transparent, Player 1 the game's colour; Party Play keeps the game's colours
             assets::HudLeaderboardScreen::Data online;

@@ -482,20 +482,21 @@ void SkaterCloth::apply(const SkaterModel& model, std::span<const std::array<flo
     if (!tuning) return;
     // TU3 runs ROPA once per presented frame, i.e. at the 360's 30 Hz presentation (INFERRED: the Replay Editor records the
     // presentation at 30 fps, the CAS stand clips are 30 fps), with that frame's step. The port presents far more often, and a
-    // position solver run once per drawn frame gets stiffer and faster with the frame rate, so the elapsed time is gathered and
-    // the effects step once per whole 1/30 s with all of it (several presentation frames' worth after a hitch, as one TU3 frame).
+    // position solver run once per drawn frame gets stiffer and faster with the frame rate. HOST (user 2026-12-07: "tie it to
+    // tickrate"): the elapsed time is gathered and the effects step once per game tick (kClothStep, 1/60 s), one step for each
+    // tick passed, so the solve count and each step's size are the same at any frame rate.
     if (!started_) reset = true;
     if (dt > 0.f) pending_ += dt;
-    bool step = false;
-    float step_dt = 0.f;
-    if (!reset && pending_ >= kPresentationStep) {
-        step_dt = std::floor(pending_ / kPresentationStep) * kPresentationStep;
-        pending_ -= step_dt;
-        step = true;
-        if (step_dt >= 0.1f) reset = true; // 0x827825B0: the cloth carries on only while the step stays inside (-0.1, 0.1) s
+    int ticks = 0;
+    if (!reset && pending_ + 1e-5f >= kClothStep) { // (the epsilon: five 1/300 s frames make one tick despite float rounding)
+        ticks = static_cast<int>(std::floor((pending_ + 1e-5f) / kClothStep));
+        pending_ = std::max(0.f, pending_ - static_cast<float>(ticks) * kClothStep);
+        if (ticks > kClothMaxSteps) reset = true; // 0x827825B0: the cloth carries on only while the step stays inside (-0.1, 0.1) s
     }
+    const bool step = ticks > 0 && !reset;
     if (reset) pending_ = 0.f;
-    if (reset || step) ++steps_;
+    if (reset) ++steps_;
+    else steps_ += static_cast<std::uint64_t>(ticks);
     const auto& skin = *model.skin;
     for (auto& b : effects_) {
         const auto& part = model.cloth[b.part];
@@ -526,7 +527,22 @@ void SkaterCloth::apply(const SkaterModel& model, std::span<const std::array<flo
         } else if (step) {
             // speed 0: SkaterPresEntity +0x370 (the position 0x82782DE8 differences) is written only by CACPresEntity::Update
             // 0x82793B70, so a playing skater's flutter curves read x = 0 (RECOVERED; research/CLOTH_HAIR.md).
-            effect.update(step_dt, current, 0.f, 0.f, *tuning, *clock_);
+            // one solve per tick; a frame of several ticks (under 60 fps) gives each its own drivers, blended from the last step's
+            // to this frame's, so a low frame rate follows the same body path as 60 fps (HOST)
+            const bool blend = ticks > 1 && b.at_update.size() == current.size();
+            std::vector<Driver> between;
+            for (int k = 0; k < ticks; ++k) {
+                if (blend && k + 1 < ticks) {
+                    const float w = static_cast<float>(k + 1) / static_cast<float>(ticks);
+                    between.resize(current.size());
+                    for (std::size_t i = 0; i < current.size(); ++i)
+                        for (unsigned r = 0; r < 4; ++r) {
+                            between[i].pos[r] = b.at_update[i].pos[r] + (current[i].pos[r] - b.at_update[i].pos[r]) * w;
+                            between[i].normal[r] = b.at_update[i].normal[r] + (current[i].normal[r] - b.at_update[i].normal[r]) * w;
+                        }
+                    effect.update(kClothStep, between, 0.f, 0.f, *tuning, *clock_);
+                } else effect.update(kClothStep, current, 0.f, 0.f, *tuning, *clock_);
+            }
             b.at_update = current;
         }
         // WriteDestination 0x82818548: every vertex of the part takes its particle's position (TU3 writes it back to model space

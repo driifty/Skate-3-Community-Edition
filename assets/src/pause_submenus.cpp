@@ -337,7 +337,12 @@ void PlayerListScreen::on_prepare() {
     refresh_ = 0.0;
     action_.reset();
 }
-void PlayerListScreen::on_open() { queue_state(rows_.empty() ? 3 : 0); } // InitList; HideList with nobody to list
+void PlayerListScreen::on_open() { // InitList; HideList with nobody to list
+    // HOST (user 2026-12-07: "after kicking someone the player list is still bugged"): an action chosen in the sub-menu closed the
+    // pause menu with the movie still in it; GoToRootMenu first, so the player rows do not draw over Kick / Make Host / Spectate.
+    if (std::exchange(movie_sub_, false)) queue_state(2);
+    queue_state(rows_.empty() ? 3 : 0);
+}
 void PlayerListScreen::update(double seconds) {
     RetailScreen::update(seconds);
     if (!ready() || !players) return;
@@ -347,7 +352,7 @@ void PlayerListScreen::update(double seconds) {
     auto now = players();
     if (now == rows_) return;
     rows_ = std::move(now);
-    if (level_ == 1) { level_ = 0; set_state(2); } // the sub-menu closes (its player may be the one who left)
+    if (level_ == 1 || movie_sub_) { level_ = 0; movie_sub_ = false; set_state(2); } // the sub-menu closes (its player may be the one who left)
     selected_ = 0;
     set_state(rows_.empty() ? 3 : 0);
 }
@@ -355,6 +360,7 @@ bool PlayerListScreen::on_input(FeInput in) { // ReceiveInput 8262C408
     if (in == FeInput::back) {
         if (level_ == 0) return true;
         level_ = 0;
+        movie_sub_ = false;
         play_sound("FE_SOUND_CORE_B_BUTTON");
         set_state(2); // GoToRootMenu
         return false;
@@ -382,6 +388,7 @@ std::optional<AptValue> PlayerListScreen::native(std::string_view object, std::s
                 if (can_spectate && can_spectate(rows_[static_cast<std::size_t>(index)])) actions_.push_back(20); // HOST: Spectate, anyone's
                 if (actions_.empty()) return AptValue{};     // HOST: nothing a guest can do to a player here
                 level_ = 1;
+                movie_sub_ = true;
                 queue_state(1); // GoToSubMenu
             } else if (index >= 0 && static_cast<std::size_t>(index) < actions_.size() && static_cast<std::size_t>(selected_) < rows_.size()) {
                 const auto& p = rows_[static_cast<std::size_t>(selected_)];

@@ -26,6 +26,11 @@ playtest should have a launcher.exe and skate 3.exe all other shi is stored in t
       demos\\, videos\\, cosmetics\\   made by the game / the launcher
 An older folder (config.ini, maps\\, launcher\\, Launcher.bat, pak.bat ... beside the exe) is moved into this layout.
 
+Updates (launcher/backend/updater.py): every folder made here has the launcher's Automatic updates OFF (gamedata\\launcher\\data\\
+settings.json; user, 2026-12-07: "all test builds have that off"); the testers' zip leaves that folder out, so testers get them on.
+With the release signing key on this PC (tools/sign_release.py), the folder is signed: OUT's parent gets sce-release-<build>.sig,
+the file to upload with the two exes when the build goes on GitHub.
+
 The playtest packs converted files (research/DEV_SETUP.md Tier 3, private/ and work/): a clean clone takes them from the
 local checkout it was cloned from (its git remote, e.g. skate 3 cpp) or --source-root. Steps: 1. the game (cmake --preset playtest + build; the online key folder of your game build is reused: --online-key-dir,
 else SKATE3_ONLINE_KEY_DIR, else build/game's), 2. the folder (make_playtest.py), 3. the launcher (launcher/build.bat with
@@ -178,6 +183,36 @@ def place_launcher(built: Path, out: Path) -> None:
     shutil.copy2(built, out / LAUNCHER_EXE)
 
 
+def disable_launcher_updates(out: Path) -> Path:
+    """Test folders never ask GitHub for updates (user, 2026-12-07: "make auto updating disablable and all test builds have that
+    off"): Settings > Launch > Automatic updates off in the folder's launcher settings, the rest of them kept. The testers' zip
+    leaves gamedata\\launcher out (make_playtest.py make_zip), so a tester's launcher starts with updates on."""
+    path = out / "gamedata" / "launcher" / "data" / "settings.json"
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except (OSError, ValueError):
+        settings = {}
+    if not isinstance(settings, dict):
+        settings = {}
+    if not isinstance(settings.get("updates"), dict):
+        settings["updates"] = {}
+    settings["updates"]["check_on_launch"] = False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def sign_test_folder(out: Path) -> None:
+    """The folder's release signature beside it (tools/sign_release.py), when this PC has the signing key."""
+    from sign_release import find_key, sign_folder
+    key = find_key()
+    if key is None:
+        say("  signature: not signed (no release signing key: local\\release-signing\\sce-release-signing-key.txt)")
+        return
+    path, _ = sign_folder(out, key)
+    say(f"  signature: {path} (upload it with the two exes when this build goes on GitHub)")
+
+
 def addon_zip(folder: Path) -> Path:
     """The Blender add-on as an extension package (its files at the zip's root, no caches): Blender's Install from Disk and
     `--command extension install-file` take it. Written to FOLDER/skate3_map_tools.zip."""
@@ -294,6 +329,8 @@ def main() -> int:
     else:
         place_launcher(built, out)
         say(f"  launcher.exe: from {built}")
+    say(f"  launcher: automatic updates off in this test folder ({disable_launcher_updates(out)})")
+    sign_test_folder(out)
     say("== the Blender add-on")
     package = addon_zip(out.parent)
     say(f"  add-on: {package}")

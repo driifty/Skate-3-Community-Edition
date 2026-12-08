@@ -122,11 +122,12 @@ inline std::string number_text(float value) {
 // ==== input delay ==== (user, 2026-12-05: "in the other section in the game allow the user to increase the MS of input delay")
 // config.ini [dev] input_delay_ms: the game reads every controller this many ms late, 0 = none (main.cpp's delay line), up to
 // playtest_config::input_delay_ms_max. The game takes the pad once a game tick (pad_poll_hz 60, as TU3: 1/60 s), so a delay is
-// whole ticks: the delay line rounds it to the nearest read. The steps are whole ticks in ms (17 = 1 tick, 33 = 2, 50 = 3 ... 500
-// = 30), so each one is what it says; a hand-edited value joins the list (and plays as its nearest tick).
+// whole ticks: the delay line rounds it to the nearest read. The row steps 1 ms at a time, 0 to 500 (user 2026-12-07: "go up in 1ms
+// increments as atm it goes up at 17ms sections"; it was whole ticks, 17 / 33 / 50 ...); a hand-edited fraction joins the list.
 inline std::vector<float> input_delays(float current) {
-    return with_value({0.f, 17.f, 33.f, 50.f, 67.f, 83.f, 100.f, 117.f, 133.f, 150.f, 167.f, 183.f, 200.f, 250.f, 300.f, 400.f,
-                       playtest_config::input_delay_ms_max}, current, .05f);
+    std::vector<float> ms;
+    for (int i = 0; i <= static_cast<int>(playtest_config::input_delay_ms_max); ++i) ms.push_back(static_cast<float>(i));
+    return with_value(std::move(ms), current, .05f);
 }
 inline std::string input_delay_label(float ms) { return ms <= 0.f ? "Off" : number_text(ms) + " ms"; }
 

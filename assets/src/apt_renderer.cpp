@@ -902,11 +902,14 @@ namespace {
 // (mPrimary), the replay editor's button chips, bottom bar (mBottomLine 3B4E66) and playhead. Their artwork is the `theme` layer:
 // ui.frag's blue-family swap in the glow colour (no `always`), so neutral and non-blue art (button pictures, the yellow turn marker,
 // player and team colours) keeps its colours. The menus' panels are neutral greys and cream (the Options panel), so they are not here.
+// User, 2026-12-08 (HUD Colours, the music display and "the media overlay"): the now-playing card (main/chyron: its navy panel and
+// light-blue rim stayed blue; the EA logo is tan, and the Media Controls cover is host art drawn before any tint) and the LB quick
+// menu with the Media Controls rows (hud2/hudphonelist: the same navy panel and rim).
 constexpr std::string_view kThemeMovies[] = {
     "hud2/leaderboardhud.apt", "hud2/homscoring.apt", "hud2/dpo.apt", "hud2/hudabd.apt", "hud2/hudthrowmes.apt",
     "hud2/hudonlinevoting.apt", "hud2/hud_online_eventlog2.apt", "hud2/hudcountdown.apt", "challenge/spotfound.apt",
     "challenge/throwdownresults.apt", "partyplay/partyplay_start.apt", "online/friends.apt",
-    "replay2/replay_editor2.apt", "replay2/replay_editor3.apt",
+    "replay2/replay_editor2.apt", "replay2/replay_editor3.apt", "main/chyron.apt", "hud2/hudphonelist.apt",
 };
 bool theme_movie(std::string_view source) {
     for (const auto movie : kThemeMovies)

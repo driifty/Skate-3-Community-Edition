@@ -2,6 +2,7 @@
 #include "skate3/assets/skate_map.hpp"
 #include <array>
 #include <filesystem>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -99,7 +100,13 @@ inline constexpr std::uint32_t native_bank_tint_word = 14, pbr_strip_tint_word =
 std::uint32_t host_tint_word(const std::array<float, 3>& rgb);
 // Words of one material map (a native bank or a PBR strip: 1-row RGBA8, a word per texel) changed in place: the shown skater
 // recoloured without a rebuild (CasLiveSkater::retinted, DebugViewer::patch_character_maps).
-struct MaterialMapPatch { std::string material; std::uint32_t kind{}; std::vector<std::pair<std::uint32_t, std::uint32_t>> words; };
+// ==== griptape ==== `image`: instead, the whole map replaced (the board's diffuse, kind 5, or PBR base colour, kind 12).
+struct MaterialMapPatch {
+    std::string material;
+    std::uint32_t kind{};
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> words;
+    std::shared_ptr<const SkateTexture> image{};
+};
 bool patch_material_map_words(SkateTexture&, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& words); // false: a word outside
 std::vector<MaterialMap> load_material_maps(const std::filesystem::path&);
 // Appends matching maps to the model's textures, marks every material

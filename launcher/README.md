@@ -41,7 +41,25 @@ reads the disc image where it is), and sets the online name, Discord status and 
 With the Discord status on (`config.ini` `discord_status`), the launcher shows "Playing Skate 3 Community Edition" / "In the launcher" (and the
 playtest build with the playtest Discord button) on the player's Discord while the game is closed, and lets the game show its own while it
 runs (`backend/discord_presence.py`: Discord's local pipe, no library; `tests/test_discord_presence.py`). Verification is repeated before every
-launch and cannot be bypassed. Hashing is streamed in chunks. The selected absolute executable path and safely parsed launch arguments are portable settings; the game itself is never downloaded or updated.
+launch and cannot be bypassed. Hashing is streamed in chunks. The selected absolute executable path and safely parsed launch arguments are portable settings.
+
+## Updates
+
+On start the launcher asks the Community Edition's GitHub releases for a newer build (Settings > Launch > Automatic updates; test
+folders have it off) and offers it: Update / Later / Skip this version, with the release notes. Settings > Launch also has Check now
+and, after an update, Roll back to the build before it (`backend/updater.py`, `gui/update_dialog.py`; tests `test_updater.py`,
+`test_update_dialog.py`).
+- A release is two exes, `launcher.exe` and `skate 3.exe` (GitHub shows `skate.3.exe`), and its signature `sce-release-<build>.sig`
+  (or the same text in an HTML comment in its notes), written by `tools/sign_release.py` with the release signing key, which is never in
+  the repository. The launcher carries only the public key (`backend/release_signing.py`, `backend/ed25519.py`: RFC 8032, pure Python)
+  and installs a file only when the signature verifies and the file has the signed SHA-256.
+- Build ids are random, so the folder's exes are matched to a release by SHA-256: a folder on an older release is offered the latest;
+  a build that is no release (a test or dev build) is never prompted at start, only told on Check now.
+- Only `launcher.exe`, `skate 3.exe`, `gamedata\sce-build.json` and `gamedata\launcher\update\` are written (never `config.ini`, the
+  profile, mods, maps or the game files). The replaced exes are kept in `gamedata\launcher\update\previous\` for Roll back. If the
+  launcher ever fails to start after an update, copy `previous\launcher.exe` back by hand.
+- The running launcher.exe is renamed (Windows allows that, not overwriting it), the new one put in place and started with
+  `--after-update <pid>`: it waits for the old one to end, then takes the single-instance lock.
 
 ## CLI
 

@@ -9,7 +9,8 @@ CUSTOM FONT MOD (2026-12-08, branch `new-mods` after b388574e, the CE New Mods s
 - Then (user: "change the images that just text to being based on fonts like the fakie/switch stuff and the x2/x3"): the HUD's
   pictures of words in the body font: trick display x2 / x3 and SWITCH / FAKIE, the 3-2-1-Go! countdown, the leaderboard's SKATE /
   1UP strips (apt_renderer emit picture_word; table in research/modding/CUSTOM_FONT.md). Test aid SKATE3_TEST_MULTIPLIER.
-- State: base 2918b727, picture words the next commit on `new-mods`; not merged.
+- State: 2918b727 + 0db69105 on `new-mods`, MERGED into CE main (ff, on the user's "Merge it now", 2026-12-08; not pushed).
+  Back to retail: Body Font Game Font, Title Font Same as Body, both sizes 100 % (or the mod off).
 
 EVERY SPOT BATTLE RUN GETS ITS 2 S, THE LAST ONE TOO (QOL, 2026-12-07, branch `new-mods` after CE main 94ce3020, the CE New Mods session;
   user: "theres a thing at the end of a online challenge in the comp community its gets called challenge and it makes it so the user
@@ -20,7 +21,156 @@ EVERY SPOT BATTLE RUN GETS ITS 2 S, THE LAST ONE TOO (QOL, 2026-12-07, branch `n
   watches its timer as well. Off: config.ini [dev] last_run_window = off (not in the shipped config).
 - Checks: ctest spot_battle_last_run_window; hidden Party Play and two-game online runs (every run's end 121 ticks in 2.0 s, the
   last included, games in step).
-- State: on `new-mods`, not merged.
+- State: b388574e on `new-mods`, MERGED into CE main with Custom Font (the user: "Both", 2026-12-08; not pushed).
+
+MUSIC DISPLAY: LONG LINES END IN "...", AND THE CARD AND THE MEDIA QUICK MENU TAKE HUD COLOURS (2026-12-08, branch `chyron-ellipsis`
+  from CE main 8a4725fb, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "the music display, can we make the text not extend
+  out the edge instead do the ...", "also make the music player recolor too properly", "the music player i mean the media overlay").
+  Details: research/SOUND_PROGRESS.md (now-playing popup), research/BUGFIX_NOV30.md (theme movies).
+- assets/src/hud_central.cpp: the chyron class's FixUpString / FixUpSmallString (RECOVERED from main/chyron.apt's ActionScript),
+  done by the host: lines cut with "..." until the hidden measuring field fits the line's width.
+- assets/src/apt_renderer.cpp kThemeMovies: + main/chyron (navy panel, light-blue rim) and hud2/hudphonelist (the LB quick menu with
+  the Media Controls rows): blue art takes the glow swatch; album cover, EA logo and button glyphs keep their colours.
+- tools/deck_viewer/main.cpp: test aid `--menu-input nowplaying=TITLE;ARTIST;ALBUM`.
+- Checks: mods_builtin (long lines stay inside the card); hud_colour_check (the card's art takes the glow; retail unchanged); hidden
+  captures with a long title and with HUD Colours (text Yellow / glow Red, the fake SMTC session for the Media Controls popup and rows);
+  ctest -E world_query_candidate 248/248.
+- State: not committed; asking the user to commit and merge into CE main.
+
+LAUNCHER AUTO-UPDATER FROM GITHUB RELEASES, SIGNED (2026-12-08, branch `launcher-updater` from CE main 35adf9f9, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-updater; user, 2026-12-07: "checks for updates on launch and then asks the user to download the new
+  version it should update both the launcher and the skate 3 exe", "make auto updating disablable and all test builds have that off",
+  "keep the last build for rollback", "sign playtest builds", "lets have a new key ... as a txt file so i can send it drifty").
+- launcher/backend/updater.py: releases from api.github.com (drafts / prereleases ignored, newest by publish time), the folder's exes
+  matched to a release by SHA-256 (build ids are random), Update / Later / Skip, download + check, rename-and-swap of the running
+  launcher.exe, relaunch with `--after-update PID` (main.py waits for the pid), previous build kept for Roll back. Details:
+  launcher/README.md "Updates".
+- Signing: launcher/backend/ed25519.py (RFC 8032, pure Python) + release_signing.py (RELEASE_PUBLIC_KEY 58a61a7a...). The private key
+  is the user's text file local\release-signing\sce-release-signing-key.txt (git-ignored, never printed). tools/sign_release.py
+  writes sce-release-<build>.sig beside a folder. tools/make_test_folder.py signs every folder it makes when the key is there, and
+  turns the folder's Automatic updates off (docs/TEST_FOLDER.md step 5).
+- UI: gui/update_dialog.py; Settings > Launch > Launcher: Automatic updates, Updates (Check now + status), Roll back.
+- Checks: launcher pytest 231 passed (test_release_signing 8, test_updater 9, test_update_dialog 3). End to end with the built
+  onefile launcher.exe: a fake GitHub on 127.0.0.1 (settings updates.api_url), signed with the real key, Update clicked through UI
+  Automation: the old launcher quit (exit 0), launcher.exe + skate 3.exe = the signed new ones, stamp build 222222, previous\ kept,
+  config / save / mods unchanged, the new launcher said "updated: build 222222".
+- Found: the launcher ended with 0xC0000005 after QApplication.quit (all work done); the update restart now ends with os._exit(0)
+  after the normal close. The tray's Exit (QApplication.quit) probably has the same exit crash: not looked into.
+- Not done: a real GitHub release with a .sig (the next published playtest is the first); Roll back through the GUI (unit-tested only).
+- Video of the update (local fake GitHub): session notes ce-launcher-update.mp4.
+- State: committed on `launcher-updater` (user: "Commit it"); not merged into CE main.
+
+CLOTH WIGGLE ON THE GAME TICK (2026-12-07, branch `playerlist-fix`, CE main session; user: "wiggle on clothing is frame rate dependent,
+  tie it to tickrate").
+- ROPA stepped once per 1/30 s (kPresentationStep, TU3's 30 Hz presentation INFERRED) with a late frame's whole time in one step; drawn
+  frames between steps carried the particles rigidly with the body, so the look changed with the frame rate. Now assets/ropa.hpp
+  kClothStep = 1/60 s: SkaterCloth::apply gathers the time and runs one Effect::update(1/60) per tick passed (more than
+  kClothMaxSteps 6 = a reset, the 0.1 s rule as before). research/CLOTH_HAIR.md says so.
+- RUN: ropa_tests: 300 fps takes 120 steps in 2 s; 1.5 s of travel at 30 / 60 / 300 fps takes the same steps and ends with the same
+  cloth (91 / 91 / 91 steps; 300 fps ends identical to 60 fps, 30 fps within 0.07 cm, each tick of a frame stepping with drivers
+  blended from the last step's to the frame's); build + ctest -E world_query_candidate.
+- State: committed on `playerlist-fix`.
+
+PLAYER LIST: NO OVERLAP AFTER KICK / MAKE HOST / SPECTATE (2026-12-07, branch `playerlist-fix` from CE main bf8b24fd, CE main session in
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "after kicking someone the player list is still bugged", a picture of the
+  list with the player names drawn over Kick / Make Host / Spectate).
+- Cause: an action picked in the list's sub-menu closes the pause menu with the friends movie still in its sub-menu (GoToSubMenu sent,
+  no GoToRootMenu); the next open sent only InitList, so the root rows drew over the sub-menu's.
+- Fix: assets PlayerListScreen::movie_sub_ (set with GoToSubMenu, cleared with GoToRootMenu); on_open sends GoToRootMenu first when it
+  is set; the refresh after a join / leave also checks it.
+- RUN: local keyed 0.3.7 server, two hidden clients: Player List > Test B > Kick > No, then the list again: before, "Test B" over "Kick"
+  with Make Host / Spectate showing; after, the one row "Test B" (scratchpad playerlist\before|after\5_reopened.png).
+- State: committed on `playerlist-fix`.
+
+MOVABLE HUD: THE MUSIC DISPLAY MOVES TOO (2026-12-07, branch `movable-music` from CE main bf8b24fd, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "erm you missed the music display for movability"). Details:
+  research/modding/MOVABLE_HUD.md.
+- assets/hud_layout: a 16th element, Music Display (`music_display`): the now-playing card (main/chyron, a new song or a Media
+  Controls track), matched by its movie path like the other retail HUD movies; box 82, 523, 382 x 128 (its resting card drawn
+  headless), on the left edge. Saved layouts without it keep it at its retail place.
+- pause_menu_host.hpp: test hook `now_playing_frame_for_test` (one frame of the card alone).
+- Checks: mods_builtin (the card is what the editor sees, moved 150 right / 300 up it is drawn there at its size, it still hides
+  on its own); ctest -E world_query_candidate 247/247.
+- State: not committed; asking the user to commit and merge into CE main.
+
+THE HELD BOARD'S TRUCKS NO LONGER LEAN IN EDIT SKATER (2026-12-07, branch `cas-truck-tilt` from CE main 050d7bc9, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "truck falls to the side in edit skater it shouldnt"). Details:
+  research/CREATE_A_SKATER.md "The held board's trucks".
+- The skater sets draw the held board from a physics snapshot taken at the set's load; trucks were leaned by its unsettled wheels.
+  board_skin_poses at_rest + DebugViewer::set_board_at_rest(true) in the sets: the trucks as built. Riding is unchanged.
+- Checks: before / after Edit Skater captures (Loose trucks); rendering_tests; ctest -E world_query_candidate 247/247.
+- State: committed on `cas-truck-tilt` (89e4f176) and merged into CE main on the user's "Commit to main" (not pushed).
+
+ONLINE 1-UP: THE SCORE BAR SHOWS THE SCORE TO BEAT AT EACH RUN (2026-12-07, branch `online-sync` from CE main 0dd338f0, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "its not changing the score to beat thing on the hud after switching rounds", "person A
+  hits 30,252 ... player b ... it should say 0/30,252 at the start"). Details: research/ONLINE.md "The 1-Up's score to beat".
+- CAUSE: the online HUD holds the bar's second number (B, the round's best) while the bar is up (the user's 2026-11-17 Session Spot
+  rule) and let it catch up only when the bar hid. A 1-Up keeps the bar up for the whole round (setup_run shows it again at every run
+  with DPOSetParams(0, best); end_round hides it), so every run after the round's first kept "0 / 0 pts".
+- FIX: ChallengeHud::Dpo::show_serial counts HUD2.Show(group, 15, true) (challenge_natives.cpp); main.cpp's hold lasts one showing.
+  A Session Spot's run still holds its best; Party Play never held B.
+- Checks: ctest online_one_up_turn now also needs every run to show the bar again with B = vars.RoundBestScore ("to beat 0 5000
+  5000" each round, 3 players); ctest -E world_query_candidate 247/247. Hidden two-game 1-Ups on the local 0.3.7 server: no line scored (the kickflip aid lands none at 1up_univ_02's
+  start, with no controller or a virtual pad; 1up_univ_01 is not played online), so the bar read "0 / 0 pts" all game:
+  the in-game bar with a real score to beat is NOT seen yet.
+- State: committed on `online-sync` (29979f26) and MERGED into CE main on the user's word ("Merge it", 2026-12-07, after CE main
+  050d7bc9 was merged into the branch). Not pushed.
+
+RENDERED CLIPS LOAD THE WORLD'S DETAIL AROUND THE CAMERA (2026-12-07, branch `render-lod-camera` from CE main 0dd338f0, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user, with a clip: "rendering a clip doesnt do the lods based on the camera position in
+  renders instead of player positiopn"). Details: research/DEMO_FILES.md "A render's world detail follows its camera".
+- tools/deck_viewer/main.cpp: the render process's editor camera (Render Video's take, the Advanced Editor's camera keys) is the stream
+  focus with the skater's hips (set_replay_stream_focus, as the Replay Editor does), so the detailed cells and textures load where
+  the camera is, not only around the skater.
+- Checks: a take 350 m from the skater rendered with the old and the new build (old: low-detail foreground; new: full detail);
+  ctest -E world_query_candidate 247/247.
+- State: committed on `render-lod-camera` (b64105bd) and merged into CE main on the user's "Commit to main" (not pushed).
+
+ONLINE KICK WORKS AGAIN: THE PLAYER LIST'S KICK CONFIRMATION IS NO / YES (2026-12-07, branch `kick-fix` from CE main, CE main session in
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "kicking people dont work bro").
+- Cause: the host's Kick (Player List, after TU3's confirmation ID_MESSENGER_KICK_CONFIRM) opened a park popup with Yes / No opening on No
+  (option 1, the last row). The popup's highlight never moved off No (up did nothing, by menu input or the pad), so A always answered
+  No and Session::kick was never called. The server's kick was fine (local 0.3.7 server: KICK_PLAYER removes the player, Kicked to
+  him, his address barred from the game).
+- Fix: main.cpp shows No / Yes opening on No (the form of Quit Session / End / Leave Challenge's confirmations, whose down-to-Yes
+  works); Yes (option 1) kicks. Why a last-row default does not move was not traced (assets ChoicePopup / sk8popup's picker).
+- RUN: local keyed 0.3.7 server, two hidden clients, a test hook picking Kick on the other player, pad Down then A: the popup shows
+  Yes highlighted, "ONLINE the host kicks Test B", the server "host kicked Test B", Test B "You were kicked from the game". The hooks
+  (SKATE3_ONLINE_TEST_KICK / _KICK_MENU, padbtn=UP / DOWN) stay on branch kick-check, not merged.
+- State: committed on `kick-fix`.
+
+A CONTROLLER LOST ON A BAD CONNECTION COMES BACK WITHOUT A REPLUG (2026-12-07, branch `controller-reconnect` from CE main 47e7c77c,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "some users are reporting that sometimes if a controller has a partially
+  bad connection the controller gets lost and the player has to unplug and then replug the controller to fix the issue"; not
+  reproducible on the user's PC). Details: research/RPCS3_PAD_HANDLERS.md section 6.
+- src/input/pad_manager.cpp: a DS4 / DualSense seen streaming that goes silent 2.5 s (a read the half-dropped link left waiting, which
+  never ended nor failed: the pad kept its frozen last state) is closed and opened again at the next 2 s scan; a pad found again at
+  its old device path keeps its number and place; config mode: a player set to "XInput Pad #N" takes a free connected XInput pad when
+  #N is gone (it came back under another number) and goes back to #N when it returns. PAD lines for XInput connect / disconnect.
+- Checks: pad_input_tests (reconnect_tests), ctest -E world_query_candidate 247/247; a hidden game run reads its pad as before. Not checked with a real pad (none on this PC).
+- State: committed on `controller-reconnect` (01b596cc) and merged into CE main on the user's "Commit to main" (not pushed).
+
+DO NOT MERGE `classic-peds` (c2dea8c8 + this hold, Skate 1 / 2 peds and traffic), NOT EVEN ON "MERGE ALL" (user, 2026-12-07:
+  "mark that as a none merge even if merge all is said until thats resolved"): Skate 1's peds draw in flat red / blue. It is
+  merged only once that is fixed and the user names the branch.
+
+SWAP SKATER HOVER CRASH (DEVICE LOST) FIXED (2026-12-07, branch `swap-hover-crash` from CE main 94ce3020, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "hovering over a saved skater in swap skater after saving another crashes the
+  game", build 641405: "Vulkan: vkQueueSubmit(upload) failed (VkResult -4)"; the user suspected the join-freeze change). Details:
+  research/PERFORMANCE.md 4.6.
+- Cause: DebugViewer::load_character_swap joined the render thread, and it runs on the pickers' worker threads (the Swap Skater /
+  Free Play / Call Skater preview read, Party Play's, an online player's look). The worker took the draw in flight from the host;
+  the host's next frame then ran (and queued its draw) while the render thread still drew, RenderWorker then reported idle with
+  that draw still to run, and replace_character's upload ran beside a draw: device lost. Old since the render thread (786d1120,
+  2026-11-19), not the join-freeze change; it needs a host faster than the draw (uncapped / vsync on / a visible window).
+- Fix (viewer/src/debug_viewer.cpp): no join in load_character_swap; join_render ignores a call off the thread that launches the
+  draws (logs RENDER_THREAD ... ignored); the worker stays busy while a job is queued. HOST diagnostic SKATE3_RENDER_THREAD_DELAY_MS.
+- Checks: reproduced on the old code (the worker took the in-flight draw on every hover; uncapped + 20 ms draws: vkWaitForFences
+  VkResult -4, exit 1); fixed: two stress runs of 24 hovers clean (no stolen join, no overlap), save-then-hover runs clean;
+  ctest -E world_query_candidate 247/247; a DownTown run clean.
+- State: committed on `swap-hover-crash` (ee377f46) and merged into CE main 8565b62d on the user's "Commit to main" (not pushed).
+  `classic-peds` (Skate 1 / 2 peds) is saved on its
+  own branch, c2dea8c8, not merged.
 
 ONLINE NAME COLOUR BOXES (2026-12-07, branch `new-mods` after CE main 308f7fde, the CE New Mods session; user: "online name color box
   changer", then from the photo "only the colour box" + "only on my screen", "allow a transparent color btw", "when clicking it in the menu
@@ -245,6 +395,36 @@ CIGARETTE SMOKE: HALF SIZE, A SMOKE ROW IN EDIT SKATER (2026-12-06, branch `smok
 - Checks: ctest -E world_query_candidate 244/244 (cas_dlc_tests: a setup's Smoke Off); hidden runs: card with the default, none with
   smoke 0. Not run: the Edit Clothing row in a hidden Edit Skater session.
 - State: committed on `smoke-option` and merged into CE main on the user's "merge into main" (not pushed).
+
+GRIPTAPE COLOUR AND GRAPHIC IN EDIT SKATER (2026-12-07, branch `claude/griptape-picker-577354` from c6727c75, worktree
+  .claude/worktrees/griptape-picker-577354, merged into main 2026-12-07 on the user's word; user: "a colour picker exclusively for the griptape and also a graphics picker",
+  then "i just want the same stuff from the clothing graphics dropper including drop in pngs").
+- Merchandise > Skateboards > Griptape: colour presets (the first is the deck's own grip), Hue / Saturation / Brightness, Colour Code, Add
+  Graphic (the clothes' Brand / Team / Custom Logos lists, then Graphic Adjust), Remove Graphic. How it works: research/CREATE_A_SKATER.md
+  "Griptape colour and graphic". New files: assets griptape.hpp / griptape.cpp / tests/griptape_tests.cpp.
+- Custom Logos is now asked for each time Graphic Categories opens (it was only read when Edit Skater opened); this holds for clothes too.
+- Checked: ctest 245 / 245 (Release, without world_query_candidate). Hidden game pictures: colour, a brand and a team logo, a dropped PNG,
+  move / size / turn / reset, remove, Skate 3 / 2 / 1 / marquee decks, a blue deck's underside unchanged, saved and shown in University after a
+  restart. A deck map is painted in 1.5 ms.
+- Blue and purple grips drew teal / plum: map.frag's neutral-tape blue limit (matte_grip) read the stock board's texture (m.x), not the deck map
+  drawn. It now reads the bank's diffuse map (`tape`). Checked with facial hair merged in: ctest 245 / 245 and pictures; after them only the
+  limit's margin went from 0.02 to 0.06, to keep the stock grip's grey.
+- Not checked: online with two games, a pack deck (PBR or not), a real controller, skater setups, replays.
+
+EYEBROW COLOUR PICKER AND 24 MORE FACIAL HAIR STYLES (2026-12-07, branch `facial-hair` from CE main c6727c75, merged into main 2026-12-07 on the user's word; user:
+  "make it so eyebrows have there own colour picker for and make more extensive facial hair types port the ones from skate 1 and 2 and
+  also add goatees"). How it works: research/CREATE_A_SKATER.md "Eyebrow colour and more facial hair".
+- Brow menu: hair presets + Colour sliders for the brows alone (colour slot 22; nothing picked = retail). Facial Hair row: after the
+  game's eight, 7 new goatees, a chin strap, two chops, Skate 2's seven and Skate 1's seven (slot 23 holds the style id).
+- Code: assets/face_hair.hpp/.cpp (new), create_skater.cpp "==== face hair ====", cas_part_material.cpp (the face program's i_decal), cas_live_skater.hpp.
+- Limits: the Skate 3 body only; styles for men; beards follow the hair colour.
+- Checked: skate3_foreign_cosmetics_tests in sheet mode (build/game Release, both old games from their ISOs): all 24 styles on a light
+  and a dark man, a brow colour on men and women, looked at as pictures.
+- In the game (hidden Edit Skater runs, build/game Release): brow colours on a dark man, a light and a dark woman; Anchor Goatee and Skate 1
+  Soul Patch on a dark man; the brows and the beard are back after save + restart; the Brow menu's nine rows fit.
+- ctest -E world_query_candidate 243/243 (build/game Release; the face hair case in online_net_tests had raw line breaks, fixed).
+- Not checked: online with two games (no online release key on this PC).
+- Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Eyebrows`, build 120701 (this tree; no launcher.exe; config and save copied from the user's).
 
 ONLINE RELEASE 0.3.7 ON ITEM-STREAMING (2026-12-06, branch `item-streaming`, CE main session; user: "in item-streaming make the
   version number 3.7 too").

@@ -713,7 +713,7 @@ the Props row (create_skater.cpp option 123). Test: `skate3_foreign_cosmetics_te
   Later the same day (user: "the smoke is too much need to be half as big also can we make it so the smoke being on a option in edit
   skater"): the card is 10 x 25 cm (half), and Edit Clothing of the Props cigarette (X on it in the Props list; `cac::is_smoking_prop`:
   Equipment model 534d024e704b62be) ends with a **Smoke** row (On / Off; left / right switch it, A confirms Edit Clothing like its other rows and leaves it as it is;
-  option 125). The choice is
+  option 130; it was 125 until Drifty's hair colour took 125). The choice is
   `cac::Record::smoke` (default On): record.txt has `smoke 0` only when it is off; the host text a Swap Skater setup carries keeps the
   line (host_overlay_text / apply_host_overlay), the profile save has no field for it. main.cpp draws the card only while
   `PauseMenuHost::cas_session().record.smoke`. Checked: cas_dlc_tests (a setup's Smoke Off swaps in and stays in record.txt, one
@@ -865,8 +865,61 @@ the Props row (create_skater.cpp option 123). Test: `skate3_foreign_cosmetics_te
   times the chart's. The player's own pictures among them also get the colour fix the zone's own picture gets (word 13 path): their
   colours over one another (map kind 17 -> bank word 19), laid over the lit result at its brightness.
 
+## Eyebrow colour and more facial hair (HOST, 2026-12-07; user: "make it so eyebrows have there own colour picker for and make more extensive facial hair types port the ones from skate 1 and 2 and also add goatees")
+
+How the games do it (RECOVERED from the three cas_db files and their textures): there is no beard or brow part. Each head (Rostral)
+material is one 512 x 512 diffuse map per skin tone x FacialHairStyle x colour x EyebrowStyle x colour. All three games have the same eight
+facial hair words (clean shaven, stubble, soul patch, stache, handle bar, goatee, full beard, billy goat) with different drawings.
+
+- **Getting the hair** (assets/src/face_hair.cpp): a black bearded light head against the clean shaven one gives the hair's coverage.
+  Skate 2's face layout is Skate 3's; Skate 1's is brought over by a thin plate spline through 19 face landmarks (PROVISIONAL, by eye).
+  Everything is read from the player's own games at run time; nothing is converted or shipped.
+- **Styles**: 10 new ones cut from Skate 3's own beard with outlines (7 goatees, a chin strap, two chops), 7 from Skate 2, 7 from Skate 1.
+  A game's seven are listed only when that game is set up. Men on the Skate 3 body only; worn on the clean shaven head.
+- **Brows**: with a colour picked, the painted brows are taken out (men: Skate 3's browless heads; women have none, so the six styles are
+  compared and each column filled from the skin around it) and the same brow style is drawn again in the colour.
+- **Drawing**: through i_decal of TU3's face program cac_face_defaultPS (RECOVERED, listing 12 / 20 / 22 / 23: mix(diffuse^2 x skin colour,
+  decal.rgb, decal.a x i_params.z), on the diffuse UVs), which nothing else binds on a face. It comes after the skin colour, so a colour does not change with the skin. Brightness of a colour: kShine (PROVISIONAL).
+- **Menu**: Brow gets the hair presets (option 125) and the Colour sliders. With nothing picked the brows are retail's, following the hair
+  colour. The sliders commit every 12 ticks there (each step rebuilds the head). Beards follow the hair colour.
+- **Record**: colour slot 22 = the brow colour, 23 = the style's id; saved, undone and kept in saved setups as the other host colours are.
+- **Profile text / online**: `tint FaceBrow` and `tint FaceHair_<style id>` lines. Tints of slots no part has pass every build's
+  checked_profile_text, so an older build shows the skater without them (INFERRED from that code, not seen with two games).
+- Check: skate3_foreign_cosmetics_tests (`SKATE3_FACE_HAIR_SHEET=<out.pam>` draws every style on a light and a dark head).
+
+## Griptape colour and graphic (HOST, 2026-12-07; user: "a colour picker exclusively for the griptape and also a graphics picker", then "i just want the same stuff from the clothing graphics dropper including drop in pngs")
+
+Edit Skater > Merchandise > Skateboards > Griptape (menu 38, options 126..129): the colour row, the Colour sliders and code (116..119), Add
+Graphic, Remove Graphic. The skater is turned round and the camera moved .48 m sideways (`CasSession::camera_pan`): the board is held with
+its underside to the front.
+
+- **Where it is drawn** (assets/src/griptape.cpp): every skater rides Skate 3's deck mesh with the picked deck's map on it, so one set of
+  texels (`deck_grip_texels`, from that mesh's faces) is the grip of every deck. The deck's diffuse map (kind 5; a PBR pack deck's base
+  colour, kind 12) is enlarged to at least 1024 a side and painted on the CPU: colour with a small grain, the picture over it, the eight
+  bolt heads over both. The map's alpha (gloss) is kept. The rim's up-facing bevel reads the ply strips (u > .905) and is left out.
+- **A deck with its own colour** (the whole-item tint, bank word 14): baked into the painted map, the word left off. A grip with a colour of
+  its own does not take the deck's. No grip look: nothing of this runs and the board is as before.
+- **Graphics**: the clothes' own lists (Graphic Categories > Brand / Team / Custom Logos, with file drop, X Delete and Y Unlimited), known to be
+  for the grip by menu 38 in the menu stack. Then menu 39, Graphic Adjust with the clothes' controls. Videos are refused. The size is free.
+- **Record**: colour slot 24 = "#RRGGBB" (empty: the deck's own grip), 25 = `<material id or local-png:file>|turn|size|along|across`.
+- **Live changes**: while a grip look is on, every change streams the painted map in place (`MaterialMapPatch::image`); the first one and the last one
+  gone rebuild the board.
+- **Profile text / online**: `tint GripColour`, `tint GripGraphic_<material id>` (placement in its numbers); these pass every build's
+  checked_profile_text. The player's own picture is a `stamp_png` line, which is never sent: others see the grip without it.
+- Check: skate3_griptape_tests (`SKATE3_GRIP_SHEET=<out.pam>`: plain and painted deck maps).
+
 ## Port
 
 `assets/include/skate3/assets/create_skater.hpp`, `assets/src/create_skater.cpp`: PartDb, AttribDb, Record, CasSession and
 CreateSkaterScreen (the FE state). HOST policy: every progression unlock is unlocked (there is no career save), so promo /
 special packs stay hidden and the rest is available. The skater is assembled in place ("The skater from its parts" above).
+
+## The held board's trucks (HOST, 2026-12-07; user: "truck falls to the side in edit skater it shouldnt")
+
+- The skater sets (Edit Skater, Swap Skater, the Free Play / Call Skater pickers) draw the board in the hand from the board's
+  physics bodies as they were when the set loaded (main.cpp `scene_board_rest`), turned onto the hand. board_skin_poses leans each
+  truck by its axle (the two wheel bodies) against the deck; wheels that had not settled level leaned a truck for the whole visit,
+  most with Loose trucks (the rig's lean gain). A held board has no ground to lean on: `DebugViewer::set_board_at_rest(true)` in the
+  sets makes board_skin_poses draw the trucks as built (no lean, no compression). Riding is unchanged.
+- Checked: Edit Skater with the "My version" profile (Loose trucks): the old build's lower truck leaned to the side, the new build's
+  trucks are square to the deck; rendering_tests "A board at rest keeps its trucks as built"; ctest 247/247.

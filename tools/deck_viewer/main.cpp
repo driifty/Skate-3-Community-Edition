@@ -7524,6 +7524,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== online ==== an online challenge round (online_challenge.hpp), made when the server starts one
         std::unique_ptr<online_challenge::Host> online_host;std::int32_t online_last_score_tick=-1;
         double online_dpo_a=-1,online_dpo_b=-1;std::string online_dpo_text_a,online_dpo_text_b;bool online_hom_bail=false; // the round's DPO values and texts, this bail seen (as Party Play's)
+        int online_dpo_show_serial=-1; // the script's showing of the bar whose best (B) is held (Dpo::show_serial)
         int online_central_serial=0,online_letters_serial=0;std::array<int,4> online_abd_serials{};double online_central_hide=0.0; /* hud_clock seconds */int online_countdown_shown=-1;std::uint64_t online_countdown_hide=0;
         party_play::Tick online_idle_tick;double online_idle_seconds=0.;bool online_ticked=false;
         std::future<PickerRead> party_read;                                        // a pro's model read for an in-place swap
@@ -16058,6 +16059,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== demo render ==== each presented frame's image goes into the video while the demo's ticks run. The viewer draws a
         // frame at the top of the loop from what the pass before set up: render_take says whether that frame belongs to the demo.
         std::unique_ptr<replay::video::Writer> render_video;bool render_take=false,render_failed=false,render_finish=false;
+        // ==== demo render ==== (2026-12-07, user: "rendering a clip doesnt do the lods based on the camera position in renders instead of
+        // player positiopn") the editor's camera that drew this frame of a render and the recorded skater's hips: the world's detail (the
+        // Pres cells, the proxy world, Skate 1's tiles) and its textures stream around both, as in the Replay Editor (editor_host.hpp), not
+        // around the skater alone, so a camera away from him renders the full world. Handed over where the frame resets that focus.
+        std::optional<std::array<Vec3,2>> render_stream_focus;
         std::uint64_t render_frames=0;const std::uint64_t render_expected=demo_render&&demo_file&&g_render_edit?[&]()->std::uint64_t{ // ==== replay studio ==== the edit's speed
                 try{return static_cast<std::uint64_t>(std::llround(replay::studio::play_length(replay::studio::project_from_json(replay::studio::json::parse(*g_render_edit)))*render_fps));}
                 catch(const std::exception&){return 0;}}():demo_render&&demo_file?static_cast<std::uint64_t>(std::llround(static_cast<double>(
@@ -19226,6 +19232,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" pad button "<<name<<" held "<<test_pad_frames<<" frames\n";}
                             else std::cout<<"MENU_INPUT padbtn: no button "<<name<<'\n';}
                         else if(action=="quit")replay_test_quit=true; // ==== replay editor ==== end a hidden automated run
+                        else if(action.starts_with("nowplaying=")){ // test aid (HOST): nowplaying=TITLE;ARTIST;ALBUM raises the now-playing card (as a new song does)
+                            std::array<std::u16string,3> f{};std::size_t k=0;
+                            for(const char c:action.substr(11)){if(c==';'){if(k<2)++k;continue;}f[k]+=static_cast<char16_t>(static_cast<unsigned char>(c));}
+                            menu->show_now_playing(u"#"+f[0],u"#"+f[1],u"#"+f[2]);}
                         else if(action.starts_with("shot=")){ // test aid (HOST): a PNG of this frame, <SKATE3_ONLINE_SHOTS>/<name>.png (the online looks' tests)
                             char* e=nullptr;std::size_t n=0;
                             if(_dupenv_s(&e,&n,"SKATE3_ONLINE_SHOTS")==0&&e&&*e)viewer.request_screenshot(std::filesystem::path(e)/(action.substr(5)+".png"));
@@ -21417,6 +21427,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // 1 / (fov radians * 2 / pi): the host lens with the same scale is 2 atan(fov / 90)
                     const float native_fov=fov.empty()?35.f:std::stof(fov);
                     want={p[2]+7.f,p[1],-(p[0]+3.5f),t[2]+7.f,t[1],-(t[0]+3.5f),2.f*std::atan(native_fov/90.f)*180.f/3.14159265f};
+                    if(const float dx=want[3]-want[0],dz=want[5]-want[2],n=std::hypot(dx,dz);cas.camera_pan!=0.f&&n>1e-4f) // ==== griptape ==== (HOST) sideways, onto the board
+                        for(const std::size_t k:{std::size_t{0},std::size_t{3}}){want[k]-=dz/n*cas.camera_pan;want[k+2]+=dx/n*cas.camera_pan;}
                 }
                 if(cas.loaded&&cas_shadow_camera!=cas.camera_key){ // its shadows: Hash_241CC15BA939C1BA "rendering:<key>:<name>", through the parents
                     cas_shadow_camera=cas.camera_key;std::string name="cascade_shadowmap";
@@ -21485,6 +21497,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_SKATER_DRIVES)
             if(scene_picker&&update_cas_pose){
                 viewer.set_board_steering({0.f,0.f});viewer.set_board_wobble(0.f,0.f);
+                // (user, 2026-12-07: "truck falls to the side in edit skater it shouldnt") the held board is the physics bodies of the
+                // set's load (scene_board_rest), whose wheels may not have settled level: drawn with its trucks as built
+                viewer.set_board_at_rest(true);
                 if(!scene_root_frozen||std::exchange(scene_reground,false)){
                     // HOST set placement: ground the frame-zero skin once. A CAS
                     // presentation must not inherit falling/rolling simulation roots.
@@ -22548,8 +22563,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 std::string online_text=menu->localize_utf8("ID_MESSENGER_KICK_CONFIRM");
                                 if(const auto online_at=online_text.find("{0:s}");online_at!=std::string::npos)online_text.replace(online_at,5,online_menu_state->kick_name);
                                 std::replace(online_text.begin(),online_text.end(),'^',' ');
-                                menu->show_park_popup("#"+online_text,{"ID_COMMON_YES","ID_COMMON_NO"},1,[online_ms,online_fe](int online_choice){
-                                    online_ms->open=false;if(online_fe->active())online_fe->toggle();if(online_choice==0)online_ms->kick=true;},"ID_COMMON_WARNING_TITLE");
+                                // No / Yes opening on No, as the other confirmations (Quit Session, End / Leave Challenge). It was Yes / No opening
+                                // on No (option 1, the last row): the popup's highlight never left No, so A always answered No and the kick never
+                                // went out (user 2026-12-06: "kicking people dont work").
+                                menu->show_park_popup("#"+online_text,{"ID_COMMON_NO","ID_COMMON_YES"},0,[online_ms,online_fe](int online_choice){
+                                    online_ms->open=false;if(online_fe->active())online_fe->toggle();if(online_choice==1)online_ms->kick=true;},"ID_COMMON_WARNING_TITLE");
                             }
                         }
                         // the Player List screen's choice on a player: the host's Kick (after its confirmation) and Make Host
@@ -22804,7 +22822,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(online_host)online_host->set_users(online.round_users()); // ==== online 0.3.6 ==== the carry names players by user id
                         const bool online_started=online_host&&online_host->loaded()&&online_host->loaded_challenge()==online_round->challenge&&online_host->begin(online_round->names,online_round->local,online_round->seed);
                         if(!online_started){std::cout<<"ONLINE_CHALLENGE cannot start "<<online_round->challenge<<": "<<(online_host?online_host->error:std::string("not loaded"))<<'\n';online_host.reset();online.leave_challenge();}
-                        online_last_score_tick=-1;online_central_serial=0;online_letters_serial=0;online_abd_serials={};online_dpo_a=online_dpo_b=-1;online_dpo_text_a.clear();online_dpo_text_b.clear();online_hom_bail=false;online_central_hide=0;online_countdown_shown=-1;online_countdown_hide=0;online_idle_seconds=0.;online_idle_tick={};
+                        online_last_score_tick=-1;online_central_serial=0;online_letters_serial=0;online_abd_serials={};online_dpo_a=online_dpo_b=-1;online_dpo_show_serial=-1;online_dpo_text_a.clear();online_dpo_text_b.clear();online_hom_bail=false;online_central_hide=0;online_countdown_shown=-1;online_countdown_hide=0;online_idle_seconds=0.;online_idle_tick={};
                     }
                     // ==== online ==== The local player's vote on another player's run (a Skate 2 graph's Spot Battle / Hall of Meat with three
                     // or more players: Online.StartVoting), on the game's voting HUD (hud2/hudonlinevoting, OnlineVotingHUD): it is up for
@@ -23055,7 +23073,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     // HOST (the user, 2026-11-17: "the score display is like updating based in the best score while im in a
                                     // run it should update ... after a run"): the round's best (B) stays what it was when the bar came up
                                     // for this run and catches up once the run is over (the bar hidden); the run's own score (A) counts on.
-                                    const bool online_dpo_hold=online_dpo->showing()&&online_dpo_b>=0;
+                                    // A run's bar is each HUD2.Show(group, 15, true) (Dpo::show_serial): a 1-Up keeps the bar up for the
+                                    // whole round and shows it again at each run's setup_run with DPOSetParams(0, score to beat), so the
+                                    // score to beat catches up there (the user, 2026-12-07: "its not changing the score to beat thing on
+                                    // the hud after switching rounds"); a Session Spot's run still holds its best.
+                                    const bool online_dpo_hold=online_dpo->showing()&&online_dpo_b>=0&&online_dpo_data.show_serial==online_dpo_show_serial;
+                                    online_dpo_show_serial=online_dpo_data.show_serial;
                                     if(online_dpo_data.b!=online_dpo_b&&!online_dpo_hold){online_dpo_b=online_dpo_data.b;
                                         // the plain number: {0:points} / {0:d} read it as atoi and group it themselves ("39,970", as the
                                         // retail capture shows); a grouped "15,902" read as 15 (the user's "15,902 / 15")
@@ -23221,7 +23244,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // no camera or shake keys: the edit shows the game camera, which is the demo's own here (as the normal editor's
                         // render without a take), not the recorded one: a re-run that drifts from the recording keeps its skater in view
                         const bool keyed=!edit_render->project.camera.empty()||!edit_render->project.shake.empty();
-                        if(keyed)viewer.set_gameplay_camera(edit_camera);
+                        if(keyed){viewer.set_gameplay_camera(edit_camera);render_stream_focus=std::array<Vec3,2>{edit_camera.position,hips};}
                         static bool said=false;if(!said){said=true;std::cout<<"DEMO render: the Advanced Editor's "<<(keyed?"camera":"look (the game's camera: no camera keys)")<<" from "<<t<<" s of the clip\n";}}
                 }else if(demo_render&&g_render_take&&demo_file&&frame_camera){ // ==== demo render ==== the Replay Editor's cameras (its take) over the clip
                     const std::uint64_t first=demo_file->header.clip?demo_file->header.clip->first:0;
@@ -23241,6 +23264,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         auto take_camera=replay::editor_camera(pose,pose.eye,take,editor_screen?editor_screen->shake_takes:no_shakes);
                         replay::apply_lens_fisheye(viewer,take_camera,pose.lens); // HOST: under 24 mm a fisheye (as the editor shows it)
                         viewer.set_gameplay_camera(take_camera);
+                        render_stream_focus=std::array<Vec3,2>{take_camera.position,hips};
                         static bool said=false;if(!said){said=true;std::cout<<"DEMO render: the editor's camera from "<<p<<" of the clip (type "<<static_cast<int>(replay::camera_type(take.camera.intervals[static_cast<std::size_t>(take.camera.at(p))].selectors))<<")\n";}}
                 }
                 if(park_editor::hand&&park_editor::hand->active())viewer.set_character_joint_poses({}); // the editor: the skater is unspawned
@@ -23941,7 +23965,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
             }
             viewer.set_neon_paths(std::exchange(neon_paths,{})); // ==== neon paths ==== this frame's (the follow trails' and the Skater Trail's)
-            viewer.set_replay_stream_focus(std::nullopt);
+            viewer.set_replay_stream_focus(std::exchange(render_stream_focus,std::nullopt)); // ==== demo render ==== the editor's camera of a render (else none)
             if(menu&&menu->replay_active()){ // ==== replay editor ==== the editor's pad, then the take at the playhead replaces this frame's presentation
                 const bool test=replay_test_frames>0;if(test)--replay_test_frames;
                 if(lw_system)menu->replay_editor().extras=[&](skate3::viewer::DebugViewer& v,const replay::Sample& s,const FreeFlyCamera& c){ // ==== living world ==== the population at the playhead

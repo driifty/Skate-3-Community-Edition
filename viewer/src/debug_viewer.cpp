@@ -46,6 +46,7 @@
 #include <psapi.h>
 #include <share.h>
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <condition_variable>
 #include <mutex>
@@ -1008,7 +1009,9 @@ struct DebugViewer::Impl {
                 bool r = false;
                 std::exception_ptr e;
                 try { r = j(); } catch (...) { e = std::current_exception(); }
-                { const std::lock_guard lock(m); result = r; error = e; busy = false; }
+                // (a job submitted while this one ran keeps the worker busy: wait() must not return while it draws. It was set
+                // false here, so after one draw launched without a join the host's joins stopped waiting: 2026-12-07)
+                { const std::lock_guard lock(m); result = r; error = e; busy = static_cast<bool>(job); }
                 finished.notify_all();
             }
         }
@@ -1043,7 +1046,18 @@ struct DebugViewer::Impl {
     // One draw in flight at a time, process-wide (viewers can share a renderer: the loading screen's, then the game's): joining
     // waits for it whichever viewer launched it. Only the host thread launches and joins.
     static Impl*& in_flight() { static Impl* owner = nullptr; return owner; }
+    // The thread that launches the draws (the host's). A join from any other thread is ignored: it took the draw in flight from
+    // the host, whose next frame then went on (posed vertices, the draw's inputs, the next draw queued) while the render thread
+    // still drew, and every later join stopped waiting: the Swap Skater hover's device lost (2026-12-07, user: "hovering over a
+    // saved skater in swap skater after saving another crashes the game"; the picker's read called load_character_swap, which
+    // joined, on its worker since 2026-11-19).
+    static std::atomic<std::thread::id>& host_thread() { static std::atomic<std::thread::id> id{}; return id; }
     static void join_render() {
+        if (const auto host = host_thread().load(); host != std::thread::id{} && host != std::this_thread::get_id()) {
+            static std::atomic<int> told{0};
+            if (told++ < 3) std::cout << "RENDER_THREAD a join from another thread is ignored (only the host thread joins its draws)\n";
+            return;
+        }
         Impl* owner = std::exchange(in_flight(), nullptr);
         if (!owner) return;
         owner->draw_in_flight = false;
@@ -1081,7 +1095,14 @@ struct DebugViewer::Impl {
         draw_params.board_vertex_changes = draw_board_changes;
         draw_in_flight = true;
         in_flight() = this;
-        render_worker->submit([this] { return renderer->draw_frame(draw_params, nullptr); });
+        host_thread() = std::this_thread::get_id();
+        // HOST diagnostic SKATE3_RENDER_THREAD_DELAY_MS=N: each draw waits N ms first (a slow GPU frame: widens any host / render
+        // thread overlap, the check of the Swap Skater device lost)
+        static const int delay_ms = [] { char* v = nullptr; std::size_t n = 0; int ms = 0; if (_dupenv_s(&v, &n, "SKATE3_RENDER_THREAD_DELAY_MS") == 0 && v) ms = std::atoi(v); std::free(v); return std::clamp(ms, 0, 200); }();
+        render_worker->submit([this] {
+            if (delay_ms) std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+            return renderer->draw_frame(draw_params, nullptr);
+        });
     }
     void wait_collision_readers() { if (collision_readers.empty()) return; for (auto& w : collision_readers) w(); collision_readers.clear(); }
     // posed_board ranges [first, count) written since the renderer last took them (FrameParams::board_vertex_changes); all of it
@@ -1092,6 +1113,7 @@ struct DebugViewer::Impl {
     float character_hand_curl{};
     std::array<float,2> board_steering{};
     float board_wobble_tilt=0.f,board_wobble_squish=0.f;
+    bool board_at_rest=false; // set_board_at_rest: the trucks as built (a held board)
     std::size_t board_vertex_count = 0;
     std::optional<RetailShadowData> retail_shadows;
     DebugDraw debug;
@@ -1850,6 +1872,16 @@ struct DebugViewer::Impl {
             };
             keep(m.native_params, 4);
             if (m.host_pbr) keep(m.params, 11);
+            if (m.name == "Retail_SkateBoard") { // ==== griptape ==== the map the grip is painted on (its place only: an image patch replaces it)
+                std::uint32_t local = m.host_pbr ? m.albedo : 0u;
+                if (!m.host_pbr && m.native_params && m.native_params <= merged.textures.size()) {
+                    const auto& bank = merged.textures[m.native_params - 1].rgba;
+                    const auto word = [&](std::size_t i) { std::uint32_t v = 0; for (std::size_t b = 0; b < 4; ++b) v |= std::uint32_t(bank[i * 4 + b]) << (8 * b); return v; };
+                    if (bank.size() >= 28 && word(0)) local = m.native_params - word(6) + word(0); // as map.frag's s3_native_texture
+                }
+                if (local && local <= merged.textures.size())
+                    character_maps[{m.name, m.host_pbr ? 12u : 5u}] = {static_cast<std::uint32_t>(live_map->textures.size()) + local, {}};
+            }
         }
         // The extra actors (swap_with_extra_actors) after the new character, as the load appends them: each bundle's materials and
         // textures, then every instance's slice (hidden until posed again).
@@ -2012,6 +2044,32 @@ struct DebugViewer::Impl {
         };
         for (const auto& p : patches) {
             auto& kept = character_maps.at({p.material, p.kind});
+            if (p.image) { // ==== griptape ==== the whole map, with its mips (a box filter)
+                for (auto& m : live_character_maps) if (m.material == p.material && m.kind == p.kind) m.texture = *p.image;
+                auto gpu = std::make_shared<assets::GpuTexture>();
+                gpu->format = assets::GpuTextureFormat::b8g8r8a8;
+                gpu->width = p.image->width;
+                gpu->height = p.image->height;
+                gpu->data = p.image->rgba;
+                for (std::size_t i = 0; i + 3 < gpu->data.size(); i += 4) std::swap(gpu->data[i], gpu->data[i + 2]);
+                gpu->levels.push_back({gpu->width, gpu->height, 0, gpu->data.size()});
+                for (auto from = gpu->levels.back(); from.width > 1 || from.height > 1; from = gpu->levels.back()) {
+                    const std::uint32_t w = std::max(1u, from.width / 2), h = std::max(1u, from.height / 2);
+                    const std::size_t offset = (gpu->data.size() + 15) & ~std::size_t(15), bytes = std::size_t(w) * h * 4;
+                    gpu->data.resize(offset + bytes);
+                    const auto* src = gpu->data.data() + from.offset;
+                    auto* dst = gpu->data.data() + offset;
+                    for (std::uint32_t y = 0; y < h; ++y)
+                        for (std::uint32_t x = 0; x < w; ++x) {
+                            const std::size_t x0 = x * 2, x1 = std::min(x * 2 + 1, from.width - 1), y0 = std::size_t(y * 2) * from.width, y1 = std::size_t(std::min(y * 2 + 1, from.height - 1)) * from.width;
+                            for (std::size_t c = 0; c < 4; ++c)
+                                *dst++ = static_cast<std::uint8_t>((src[(y0 + x0) * 4 + c] + src[(y0 + x1) * 4 + c] + src[(y1 + x0) * 4 + c] + src[(y1 + x1) * 4 + c] + 2) / 4);
+                        }
+                    gpu->levels.push_back({w, h, offset, bytes});
+                }
+                renderer->stream_map_texture(kept.id, std::move(gpu));
+                continue;
+            }
             assets::patch_material_map_words(kept.texture, p.words);
             patch_kept(p);
             // a one-row RGBA8 map as B8G8R8A8 (the stream path's 8-bit format): R and B trade bytes, sampled values the same
@@ -3908,7 +3966,7 @@ struct DebugViewer::Impl {
                     }
                     poses = board_skin_poses(*rigid_board->board_rig, poses, options.board_truck_frames,
                                             options.board_truck_rest_height, board_steering,
-                                            board_wobble_tilt, board_wobble_squish);
+                                            board_wobble_tilt, board_wobble_squish, board_at_rest);
                 }
                 else for(std::size_t i=0;i<7;++i) poses[i]=multiply(poses[i],options.board_inverse_rest[i]);
                 // ==== cheat codes ==== hoverboards (mcfly): TU3's pose pass 0x8278E270 sets the local scale of Truck_Front and
@@ -4498,6 +4556,7 @@ void DebugViewer::set_gameplay_camera_previous(const render::FreeFlyCamera& came
 void DebugViewer::set_follow_speed(float speed) { impl_->follow_speed = std::max(0.f, speed); }
 void DebugViewer::set_board_steering(std::array<float,2> radians) { impl_->board_steering=radians; }
 void DebugViewer::set_board_wobble(float tilt,float squish) { impl_->board_wobble_tilt=tilt;impl_->board_wobble_squish=squish; }
+void DebugViewer::set_board_at_rest(bool at_rest) { impl_->board_at_rest=at_rest; }
 std::vector<std::string> DebugViewer::character_joint_names() const { return impl_->character ? impl_->character->skin->joint_names : std::vector<std::string>{}; }
 std::vector<std::int32_t> DebugViewer::character_joint_parents() const { return impl_->character ? impl_->character->skin->joint_parents : std::vector<std::int32_t>{}; }
 std::vector<Mat4> DebugViewer::character_joint_inverse_bind() const {
@@ -4673,7 +4732,9 @@ bool DebugViewer::patch_character_maps(std::span<const assets::MaterialMapPatch>
 }
 DebugViewer::CharacterSwap DebugViewer::load_character_swap(const std::filesystem::path& character, const std::optional<std::filesystem::path>& board,
                                                             const std::optional<std::filesystem::path>& material_maps,
-                                                            const std::optional<std::filesystem::path>& native_maps) const { impl_->join_render();
+                                                            const std::optional<std::filesystem::path>& native_maps) const {
+    // ==== render thread ==== no join: this runs on the pickers' worker threads (Free Play / Swap Skater / Call Skater, Party Play)
+    // and reads files alone (load_bundles: any thread); joining from there broke the host's draw order (join_render)
     const auto& o = impl_->options;
     auto b = load_bundles(board, character, material_maps, native_maps, o.world_textures && !model_textures_rgba(), o.game_big_dir);
     if (!b.character) throw std::runtime_error("no character read from " + character.string());

@@ -12,6 +12,7 @@
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/cas_sources.hpp"
 #include "skate3/assets/create_skater.hpp"
+#include "skate3/assets/face_hair.hpp"
 #include "skate3/assets/foreign_cosmetics.hpp"
 #include "skate3/assets/skate1_world.hpp"
 #include "skate3/assets/skate2_world.hpp"
@@ -697,6 +698,94 @@ std::set<std::string> upper_joints(const CasPartGeometry& g) {
             out.insert(name);
         }
     return out;
+}
+
+// ==== face hair ==== (face_hair.hpp) every style whose game is set up on a light and a dark clean shaven man, and a brow colour on a man and
+// a woman. SKATE3_FACE_HAIR_SHEET=<out.pam>: the maps as the skin program shows them (display values), one column per style
+void face_hair(const CasSources& sources) {
+    const auto& db = *sources.db;
+    const auto read = [&](std::uint64_t id) {
+        const auto bytes = sources.read(cas_texture_path(id));
+        return bytes ? decode_cas_texture(*bytes, "face") : SkateTexture{};
+    };
+    struct Head { std::uint64_t model = 0, material = 0; };
+    const auto find = [&](bool male, bool dark) {
+        Head out;
+        std::uint64_t best = ~0ull;
+        for (const auto& [id, m] : db.models) {
+            if (m.slot != "Rostral" || foreign_model_source(id) != CosmeticSource::skate3 || m.name != (male ? "head_mesh" : "female_thin_head")) continue;
+            for (const auto& loop : m.material_loops)
+                for (const auto material : loop) {
+                    const auto at = db.materials.find(material);
+                    if (at == db.materials.end() || material >= best) continue;
+                    const auto& a = at->second;
+                    if (male && (a.attribute("FacialHairStyle") != "clean shaven" || a.attribute("EyebrowStyle").empty())) continue;
+                    if (a.attribute("SkinTone") != (dark ? "dark" : "light")) continue;
+                    best = material;
+                    out = {id, material};
+                }
+        }
+        return out;
+    };
+    std::vector<SkateTexture> tiles;
+    FaceHairBuilder builder;
+    const auto build = [&](const Head& head, const FaceHairLook& look) {
+        std::vector<std::pair<std::string, SkateTexture>> maps;
+        for (const auto& [channel, id] : db.materials.at(head.material).textures) maps.emplace_back(channel, read(id));
+        const auto decal = builder.apply(db, head.model, head.material, look, read, maps);
+        const auto d = std::find_if(maps.begin(), maps.end(), [](const auto& m) { return m.first == "diffuse"; });
+        std::size_t covered = 0;
+        if (decal && d != maps.end()) {
+            SkateTexture tile = d->second;
+            for (std::size_t i = 0; i + 3 < std::min(tile.rgba.size(), decal->rgba.size()); i += 4) {
+                const float a = decal->rgba[i + 3] / 255.f;
+                covered += a > .1f;
+                for (std::size_t c = 0; c < 3; ++c) {
+                    const float skin = tile.rgba[i + c] / 255.f, hair = decal->rgba[i + c] / 255.f;
+                    tile.rgba[i + c] = static_cast<std::uint8_t>(255.f * std::sqrt(std::clamp(skin * skin * (1.f - a) + hair * a, 0.f, 1.f)) + .5f);
+                }
+                tile.rgba[i + 3] = 255;
+            }
+            tiles.push_back(std::move(tile));
+        }
+        return covered;
+    };
+    const std::array<float, 3> brown{.25f, .13f, .07f}, red{.8f, .05f, .05f};
+    const auto set_up = [&](CosmeticSource source) {
+        return std::any_of(db.models.begin(), db.models.end(), [&](const auto& m) { return m.second.slot == "Rostral" && foreign_model_source(m.first) == source; });
+    };
+    for (const bool dark : {false, true}) {
+        const auto head = find(true, dark);
+        check(head.material != 0, std::string("a clean shaven ") + (dark ? "dark" : "light") + " man's head");
+        if (!head.material) continue;
+        std::printf("INFO   face hair on %s\n", db.materials.at(head.material).shader.c_str());
+        for (const auto& s : face_hair_styles()) {
+            if ((s.art == FaceHairArt::skate2 && !set_up(CosmeticSource::skate2)) || (s.art == FaceHairArt::skate1 && !set_up(CosmeticSource::skate1))) continue;
+            FaceHairLook look;
+            look.style = s.id;
+            look.style_colour = brown;
+            const auto covered = build(head, look);
+            check(covered > 150 && covered < 120000, std::string("face hair ") + s.id + (dark ? " (dark)" : " (light)") + " covers " + std::to_string(covered) + " texels");
+        }
+    }
+    for (const bool male : {true, false})
+        for (const bool dark : {false, true}) {
+            const auto head = find(male, dark);
+            check(head.material != 0, std::string(dark ? "a dark " : "a light ") + (male ? "man" : "woman"));
+            if (!head.material) continue;
+            FaceHairLook look;
+            look.brow = red;
+            const auto covered = build(head, look);
+            check(covered > 150 && covered < 20000, std::string("a brow colour on a ") + (dark ? "dark " : "light ") + (male ? "man" : "woman") + " covers " + std::to_string(covered) + " texels");
+        }
+    char* e = nullptr;
+    std::size_t n = 0;
+    if (_dupenv_s(&e, &n, "SKATE3_FACE_HAIR_SHEET") == 0 && e && !tiles.empty()) {
+        std::ofstream out(e, std::ios::binary);
+        out << "P7\nWIDTH " << tiles[0].width << "\nHEIGHT " << tiles[0].height * tiles.size() << "\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n";
+        for (const auto& t : tiles) out.write(reinterpret_cast<const char*>(t.rgba.data()), static_cast<std::streamsize>(t.rgba.size()));
+    }
+    std::free(e);
 }
 
 void with_data(const fs::path& game, const fs::path& skate2, const fs::path& skate1) {
@@ -1917,6 +2006,7 @@ void with_data(const fs::path& game, const fs::path& skate2, const fs::path& ska
             }
         }
     }
+    face_hair(*sources);
     if (sources->foreign.empty()) std::printf("SKIP: neither Skate 2 nor Skate 1 is set up (SKATE2_DATA / SKATE1_DATA)\n");
 }
 
@@ -2122,6 +2212,17 @@ int main(int argc, char** argv) {
         const bool dump = _dupenv_s(&e, &n, "SKATE3_DUMP_MATERIAL") == 0 && e && *e;
         std::free(e);
         if (dump && argc > 1) { dump_material(argv[1]); return 0; }
+    }
+    if (argc > 1) { // ==== face hair ==== the picture alone
+        char* e = nullptr;
+        std::size_t n = 0;
+        const bool sheet = _dupenv_s(&e, &n, "SKATE3_FACE_HAIR_SHEET") == 0 && e && *e;
+        std::free(e);
+        if (sheet) {
+            ForeignCasPaths paths;
+            face_hair(*open_cas_sources(fs::path(argv[1]) / "content" / "createacharacter.big", {}, &paths));
+            return failures ? 1 : 0;
+        }
     }
     synthetic();
     const fs::path game = argc > 1 ? fs::path(argv[1]) : fs::path();

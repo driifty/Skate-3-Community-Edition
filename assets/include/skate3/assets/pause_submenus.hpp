@@ -122,6 +122,9 @@ private:
     std::vector<Player> rows_;
     std::vector<int> actions_;
     int level_ = 0, selected_ = 0;
+    // HOST: the movie shows the sub-menu (GoToSubMenu sent, no GoToRootMenu since). An action (Kick, Make Host, Spectate) closes the
+    // pause menu from the sub-menu, so the next open sends GoToRootMenu before InitList (else both lists draw over each other).
+    bool movie_sub_ = false;
     double refresh_ = 0.0;
     std::optional<Action> action_;
 };
