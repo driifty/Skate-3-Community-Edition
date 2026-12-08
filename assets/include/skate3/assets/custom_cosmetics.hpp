@@ -42,6 +42,7 @@
 // The ids are stable (FNV-1a of pack id + item) and marked (top 16 bits 0xCE5C material, 0xCE5D texture), so a saved skater
 // wearing one finds it again; without the pack the slot takes its default part (CasSession::ensure_loaded).
 #include "skate3/assets/skate_map.hpp"
+#include "skate3/assets/full_character.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -102,6 +103,7 @@ struct CustomCosmeticPack {
     std::string id, name, version, author;
     std::filesystem::path root;
     std::vector<CustomCosmeticItem> items;
+    std::vector<FullCharacterEntry> characters; // ==== full characters ==== its "character": true entries (full_character.hpp)
 };
 // One info.json (root: its folder). Throws std::runtime_error naming the problem (not JSON, not a cosmetics_texture pack, no
 // items, a missing image ...). A bad entry fails the whole pack, so a pack never half loads.

@@ -9,6 +9,28 @@ SKATE 2 TRUCKER CAPS: OPTION 3 (45 RIGHT) NO LONGER STRETCHED (2026-12-08, branc
   round on Skate 3's trucker (fine); foreign_cosmetics synthetic check; ctest -E world_query_candidate 250/250.
 - State: not committed; asking the user to commit and merge into CE main.
 
+FULL CHARACTERS: A WHOLE SKATER FROM A GLB, ITS OWN SKELETON, BODY MODS > CHARACTERS, STREAMED ONLINE (2026-12-08, branch
+  `full-characters` from CE main 29228afb, worktree ..\.CLAUDE WORKSPACES\skate3-ce-custom-cosmetics; user: "add support for full
+  character swaps ... pick full characters that load from a glb file including allowing the person to change the skeleton, add the
+  skeleton into the blender cosmentic plugin"; "for stream, limit it to a set amount of verts if its too many just load default skater,
+  and allow a toggle in other that turns off custom mesh rendering"). Details: research/FULL_CHARACTERS.md.
+- assets: full_character.hpp/.cpp (registry, build_full_character, retarget_full_character_poses), custom_cosmetics.cpp ("character"
+  entries, read_full_character_glb, thumbnails, build stamp), SkaterModel::Skin rest / driven (bundle chunk S3RST01), create_skater.cpp
+  (Body Mods > Characters, menu 40, option 131; Record::character; rows hidden under a character say so).
+- viewer: DebugViewer set_character_joint_poses / _named / set_extra_actor_poses retarget; replace_character carries the rest set.
+- host: CasLiveSkater builds the character (reference = the default skater of its gender; the board's maps from the record);
+  online_items.hpp make_character_items / assemble_character (S3CI v1 items, no server change; 50,000 points, 20 parts);
+  main.cpp glue, Mods > Other > Custom Meshes (config.ini online_custom_meshes), test aid --character-online-test ID.
+- launcher: cosmetics.py accepts character entries. Blender kit: character.py, Full Character panel (New / Check / Fix / Export).
+- Checks: ctest -E world_query_candidate 249/249 (full_character new); launcher test_cosmetics 55; kit tests_headless 0 failed in Blender
+  4.2 and 5.2; --character-online-test on both test characters (9 items, 2.2 MB, rebuilt identical); hidden runs: a 1.2x male with a
+  tail rides University feet on the board; Edit Skater's Characters grid (None + two), a pick rebuilding the set's skater, deck intact.
+- build_cosmetic_kit.ps1 now builds data/skaters.blend with the OLDEST Blender from 4.2 (a 5.2-saved file did not open in 4.2); the
+  rebuilt kit zip is in build-distlender plugins.
+- Not done / known: two games trading a character through a 0.3.7 server (offline round trip only); a resized character's Edit Skater
+  hand misses the held board (the board stays at the game's hand); Custom Meshes applies to looks received after it is switched.
+- State: committed on `full-characters` (user: "Commit and merge"); merged into CE main by the CE main session.
+
 CUSTOM FONT MOD (2026-12-08, branch `new-mods` after b388574e, the CE New Mods session; user: "new mod allow the user to swap in any
   font and font size they want, the font should bable to load from any font type eh ttf otf or any other common standards"; answers:
   every text, a fonts folder + drop on the game window, a separate title font, separate HUD and menu sizes).

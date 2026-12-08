@@ -9,6 +9,7 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/skate_map.hpp"
 #include "skate3/assets/skater_model.hpp"
+#include "skate3/assets/full_character.hpp" // ==== full characters ==== the retarget of a skeleton of its own
 #include "skate3/assets/ropa.hpp" // ==== cloth / hair ==== TU3 ROPA (research/CLOTH_HAIR.md)
 #include "skate3/render/animation_time.hpp"
 #include "skate3/render/collision_mesh.hpp"
@@ -1819,6 +1820,24 @@ struct DebugViewer::Impl {
             const auto source = static_cast<std::size_t>(std::find(skin.joint_names.begin(), skin.joint_names.end(), table[j]) - skin.joint_names.begin());
             const auto parent = skin.joint_parents[source];
             parents[j] = parent < 0 ? -1 : slot[static_cast<std::size_t>(parent)];
+        }
+        // ==== full characters ==== a skeleton of its own (full_character.hpp): its rest positions, its driven set and its own hierarchy
+        // onto the live table; a live joint it lacks (no vertex of it rides one) stays driven at its bind
+        if (!skin.rest.empty() && skin.rest.size() == skin.joint_names.size() && skin.driven.size() == skin.joint_names.size()) {
+            std::vector<std::array<float, 3>> rest(table.size(), std::array<float, 3>{0, 0, 0});
+            std::vector<std::uint8_t> driven(table.size(), 1);
+            for (std::size_t k = 0; k < table.size() && k < inverse.size(); ++k) {
+                const auto& ib = inverse[k]; // its bind position: the inverse bind's inverse (rigid)
+                for (int a = 0; a < 3; ++a) rest[k][std::size_t(a)] = -(ib[std::size_t(a) * 4] * ib[12] + ib[std::size_t(a) * 4 + 1] * ib[13] + ib[std::size_t(a) * 4 + 2] * ib[14]);
+            }
+            for (std::size_t j = 0; j < skin.joint_names.size(); ++j) {
+                rest[slot[j]] = skin.rest[j];
+                driven[slot[j]] = skin.driven[j];
+                const auto parent = skin.joint_parents[j];
+                parents[slot[j]] = parent < 0 ? -1 : slot[static_cast<std::size_t>(parent)];
+            }
+            skin.rest = std::move(rest);
+            skin.driven = std::move(driven);
         }
         for (auto& joints : skin.joints)
             for (auto& j : joints) j = slot[j];
@@ -4570,6 +4589,8 @@ void DebugViewer::set_character_joint_poses(std::vector<Mat4> poses) {
         for (std::size_t j = posed; j < c->skin->joint_names.size(); ++j)
             poses.push_back(ride_on_posed_ancestor(c->skin->joint_parents, j, poses, posed));
     }
+    // ==== full characters ==== a skeleton of its own: the game's pose put on its own bones (full_character.hpp)
+    if (const auto& c = impl_->character; c && c->skin && !c->skin->rest.empty()) assets::retarget_full_character_poses(*c->skin, poses);
     impl_->character_poses = std::move(poses);
 }
 void DebugViewer::set_character_joint_poses_named(const std::vector<Mat4>& poses, const std::vector<std::string>& names) {
@@ -4617,6 +4638,7 @@ void DebugViewer::set_character_joint_poses_named(const std::vector<Mat4>& poses
             if (have[k] && k != j && upper(live[k]) == base) { out[j] = out[k]; placed = true; break; }
         if (!placed && hips < live.size()) out[j] = out[hips];
     }
+    if (!c->skin->rest.empty()) assets::retarget_full_character_poses(*c->skin, out); // ==== full characters ====
     impl_->character_poses = std::move(out);
 }
 void DebugViewer::set_character_hand_curl(float radians) { impl_->character_hand_curl = radians; }
@@ -4718,6 +4740,8 @@ std::array<float, 6> DebugViewer::extra_actor_bind_bounds(std::size_t i) const {
 void DebugViewer::set_extra_actor_poses(std::size_t i, std::vector<Mat4> poses) {
     auto& actor = impl_->extra_actors.at(i);
     if (poses.empty() && actor.poses.empty()) return; // still hidden: its slice already holds the collapsed vertices
+    // ==== full characters ==== another player's character: the game's pose put on its own bones (full_character.hpp)
+    if (actor.model && actor.model->skin && !actor.model->skin->rest.empty()) assets::retarget_full_character_poses(*actor.model->skin, poses);
     actor.poses = std::move(poses);
     actor.dirty = true;
 }

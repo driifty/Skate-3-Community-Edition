@@ -1983,6 +1983,7 @@ static std::filesystem::path cas_bank_data(const std::optional<std::filesystem::
         data=raw.empty()?std::filesystem::path{}:raw.parent_path().parent_path();}
     return data;
 }
+static std::optional<std::string> default_recipe_text(const std::optional<std::filesystem::path>& game_big_dir,bool female); // (below)
 static bool open_cas_live(const std::optional<std::filesystem::path>& game_big_dir){
     auto& cas_live=cas_live_skater();
     static bool tried=false;
@@ -1997,6 +1998,8 @@ static bool open_cas_live(const std::optional<std::filesystem::path>& game_big_d
     if(data.empty())std::cout<<"CAS_PARTS no db.big + shaders_final.big (the game's data/big folder)\n";
     else if(cac.empty())std::cout<<"CAS_PARTS no createacharacter.big (copy it from the game's data/content folder into game_data/content)\n";
     else cas_live.open(cac,data,"private");
+    // ==== full characters ==== (full_character.hpp) the skeleton a character stands on: the game's default skater of its gender
+    cas_live.default_profile=[game_big_dir](bool female){return default_recipe_text(game_big_dir,female);};
     return cas_live.ready();
 }
 // ==== demo files ==== (user 2026-12-06: Load Demo of a Party Play run drew the skater as pink shards) The joint table a demo's
@@ -2356,11 +2359,26 @@ struct OnlineItemsState {
     std::map<std::uint64_t,online_items::Exchange::Local> made;    // this game's own containers, by key
     std::vector<std::uint64_t> wear;bool wear_dirty=false;         // the keys this game's look wears
     std::future<std::vector<online_items::Exchange::Local>> make_job;
-    struct Applied{std::shared_ptr<const assets::CasDb> db;std::vector<std::uint64_t> keys;std::vector<online_items::items::Hash> failed;};
+    struct Applied{std::shared_ptr<const assets::CasDb> db;std::vector<std::uint64_t> keys;std::vector<online_items::items::Hash> failed;
+        std::vector<std::pair<std::uint64_t,std::uint64_t>> meshes;}; // ==== full characters ==== the applied items with a mesh (key, a wear style's base model)
     std::vector<online_items::Exchange::Ready> pending;
     std::future<Applied> apply_job;
     bool set_up=false;
+    // ==== full characters ==== (online_items.hpp) this game's character as items (made on a worker, once a character), and the
+    // characters other players wear: their items by hash (built into their puppets once every one of them is here)
+    std::uint64_t character=0;bool character_dirty=false;
+    std::uint64_t character_made_for=0;std::vector<online_items::Exchange::Local> character_made;
+    std::future<std::pair<std::uint64_t,std::vector<online_items::Exchange::Local>>> character_job;
+    std::map<online_items::items::Hash,std::shared_ptr<const online_items::items::Item>> character_items;
+    // ==== full characters ==== Mods > Other > Custom Meshes off: the received items with a mesh of their own, by key (a wear style's: its
+    // base model; an item's: 0), drawn as their game's version
+    std::map<std::uint64_t,std::uint64_t> received_meshes;
 };
+// ==== full characters ==== (user 2026-12-08: "allow a toggle in other that turns off custom mesh rendering") Game Settings > Mods > Other >
+// Custom Meshes: off, other players' characters are the default skater (their items are not even asked for) and their pack items with a
+// mesh of their own are drawn as the game's version they are made on. config.ini online_custom_meshes (on by default).
+extern playtest_config::Config g_session_config; // (below)
+static bool online_custom_meshes(){return g_session_config.online_custom_meshes.value_or(true);}
 static OnlineItemsState& online_items_state(){static OnlineItemsState s;return s;}
 // This game's look wears these pack items (the created skater's profile text): their containers are made, then announced.
 static void online_items_wear(const std::string& text){
@@ -2368,6 +2386,63 @@ static void online_items_wear(const std::string& text){
     auto keys=online_items::worn_pack_keys(text);
     if(keys!=s.wear){s.wear=std::move(keys);s.wear_dirty=true;}
     if(!s.wear.empty())std::cout<<"ONLINE custom items: this game's skater wears "<<s.wear.size()<<" pack item(s)\n";
+    // ==== full characters ==== the character it is (its items are made once, on a worker: online_items_frame)
+    if(const auto ch=online_items::worn_character(text);ch!=s.character){s.character=ch;s.character_dirty=true;}
+}
+// ==== full characters ==== the items a player announced for the character their look names, once every one of them is here: the
+// skeleton, then the parts in order (empty: not all here, none announced, or Custom Meshes off)
+static std::vector<std::shared_ptr<const online_items::items::Item>> online_character_items(online_play::Session& online,std::uint64_t user,std::uint64_t character){
+    auto& s=online_items_state();
+    std::vector<std::shared_ptr<const online_items::items::Item>> out;
+    if(!character||!online_custom_meshes())return out;
+    const auto* refs=online.items().worn_by(user);
+    if(!refs)return out;
+    std::shared_ptr<const online_items::items::Item> skeleton;std::vector<std::shared_ptr<const online_items::items::Item>> parts;
+    for(const auto& r:*refs){
+        if(r.key!=character&&!online_items::is_character_part_key(r.key))continue;
+        const auto it=s.character_items.find(r.hash);
+        if(it==s.character_items.end())return {}; // still on its way (or refused)
+        if(r.key==character)skeleton=it->second;else parts.push_back(it->second);
+    }
+    if(!skeleton||parts.empty())return out;
+    std::sort(parts.begin(),parts.end(),[](const auto& a,const auto& b){return a->base_under_material<b->base_under_material;});
+    out.push_back(skeleton);out.insert(out.end(),parts.begin(),parts.end());
+    return out;
+}
+// ==== full characters ==== Custom Meshes off: the received pack items with a mesh of their own drawn as the game's version (a wear style
+// as its base model, an item as its model's first retail variant, one moved to another list left off), as a missing item is
+static std::string online_without_meshes(const std::string& text,const assets::CasDb& db){
+    const auto& meshes=online_items_state().received_meshes;
+    if(meshes.empty())return text;
+    std::string out;std::size_t at=0;int changed=0;
+    while(at<text.size()){
+        const auto end=std::min(text.find('\n',at),text.size());
+        std::string line=text.substr(at,end-at);at=end+1;
+        if(line.rfind("select\t",0)==0){
+            std::vector<std::string> f;std::size_t p=0;
+            for(;;){const auto q=line.find('\t',p);f.push_back(line.substr(p,q==std::string::npos?std::string::npos:q-p));if(q==std::string::npos)break;p=q+1;}
+            if(f.size()>=4){
+                std::uint64_t model=std::strtoull(f[2].c_str(),nullptr,16),material=std::strtoull(f[3].c_str(),nullptr,16);
+                const auto style=meshes.find(model),item=meshes.find(material);
+                if(style!=meshes.end()||item!=meshes.end()){
+                    if(style!=meshes.end()&&style->second)model=style->second; // the wear style's base model (its variant is that model's)
+                    if(item!=meshes.end()){ // the model's first retail variant, else the item is left off
+                        material=0;
+                        if(const auto m=db.models.find(model);m!=db.models.end()&&m->second.slot==f[1])
+                            for(const auto& l:m->second.lods)if(l.index==0&&!l.instances.empty()){
+                                for(const auto& [v,name]:l.instances[0])if(!assets::is_custom_cosmetic_material(v)&&db.materials.contains(v)){material=v;break;}
+                                break;}
+                        if(!material){++changed;continue;}
+                    }
+                    line=f[0]+"\t"+f[1]+"\t"+online_items::hex16(model)+"\t"+online_items::hex16(material);for(std::size_t k=4;k<f.size();++k)line+="\t"+f[k];
+                    ++changed;
+                }
+            }
+        }
+        out+=line;out+='\n';
+    }
+    if(changed)std::cout<<"ONLINE look: Custom Meshes off: "<<changed<<" item(s) with a mesh of their own drawn as the game's version\n";
+    return out;
 }
 // The received items a look wears that this game has now (its key changes as they come, so its skater is built again).
 static std::string online_items_suffix(const std::string& text){
@@ -2386,15 +2461,42 @@ static void online_items_frame(online_play::Session& online){
         exchange.set_known([](std::uint64_t key){ // what this game has: its own packs' items and the ones received (no part data: ask for none)
             auto& st=online_items_state();
             const auto db=st.db?st.db:(cas_live_skater().ready()?cas_live_skater().db():nullptr);
+            // ==== full characters ==== a character's items are always asked for (a pack of the same id may differ), none with Custom Meshes off
+            if(assets::is_full_character(key)||online_items::is_character_part_key(key))return !db||!online_custom_meshes();
             return !db||db->materials.contains(key)||db->models.contains(key);});
+    }
+    // ==== full characters ==== this game's character as items: made on a worker, once a character, then announced with the rest
+    const auto set_local=[&]{
+        std::vector<online_items::Exchange::Local> local;
+        for(const auto key:s.wear)if(const auto it=s.made.find(key);it!=s.made.end())local.push_back(it->second);
+        if(s.character&&s.character_made_for==s.character)local.insert(local.end(),s.character_made.begin(),s.character_made.end());
+        exchange.set_local(std::move(local));};
+    if(s.character_job.valid()&&s.character_job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+        auto [id,made]=s.character_job.get();
+        s.character_made_for=id;s.character_made=std::move(made);
+        set_local();
+    }
+    if(s.character_dirty&&!s.character_job.valid()){
+        s.character_dirty=false;
+        if(!s.character||s.character==s.character_made_for)set_local();
+        else s.character_job=std::async(std::launch::async,[id=s.character]{
+            std::vector<online_items::Exchange::Local> out;std::string why;
+            const auto began=std::chrono::steady_clock::now();
+            if(auto items=online_items::make_character_items(id,why)){
+                for(auto& [key,bytes]:*items){
+                    online_items::Exchange::Local l;l.key=key;l.hash=online_play::net::sha256(bytes);
+                    l.bytes=std::make_shared<const online_play::net::Bytes>(std::move(bytes));out.push_back(std::move(l));}
+                std::size_t total=0;for(const auto& l:out)total+=l.bytes->size();
+                std::cout<<"ONLINE character 0x"<<online_items::hex16(id)<<": ready to share ("<<out.size()<<" items, "<<total<<" bytes, "
+                         <<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms)\n";
+            }else std::cout<<"ONLINE character 0x"<<online_items::hex16(id)<<": not shared ("<<why<<")\n";
+            return std::pair{id,std::move(out)};});
     }
     // this game's own: made on a worker, once each
     if(s.make_job.valid()&&s.make_job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
         auto made=s.make_job.get();
         for(const auto& l:made)s.made[l.key]=l;
-        std::vector<online_items::Exchange::Local> local;
-        for(const auto key:s.wear)if(const auto it=s.made.find(key);it!=s.made.end())local.push_back(it->second);
-        exchange.set_local(std::move(local));
+        set_local(); // (with the character's items, ==== full characters ====)
     }
     if(s.wear_dirty&&!s.make_job.valid()){
         s.wear_dirty=false;
@@ -2420,11 +2522,22 @@ static void online_items_frame(online_play::Session& online){
             return out;});
     }
     // the other players': applied on a worker to a copy of the database, then their skaters built again
-    for(auto& r:exchange.take_ready())s.pending.push_back(std::move(r));
+    for(auto& r:exchange.take_ready()){
+        // ==== full characters ==== a character's items are kept as they came (online_character_items builds its puppet from them)
+        if(r.item.slot=="CharacterSkeleton"||r.item.slot=="CharacterPart"){
+            const bool fits=(r.item.slot=="CharacterSkeleton")==(r.key==r.item.model)&&(r.item.slot=="CharacterSkeleton"||online_items::is_character_part_key(r.key));
+            if(!fits){std::cout<<"ONLINE character item "<<online_items::hash_text(r.hash).substr(0,8)<<": not the item it was worn as: not used\n";exchange.mark_failed(r.hash);continue;}
+            s.character_items[r.hash]=std::make_shared<const online_items::items::Item>(std::move(r.item));
+            for(const auto user:exchange.wearers(r.key))online.refresh_look(user);
+            continue;
+        }
+        s.pending.push_back(std::move(r));
+    }
     if(s.apply_job.valid()&&s.apply_job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
         auto applied=s.apply_job.get();
         if(applied.db)s.db=applied.db;
         for(const auto& h:applied.failed)exchange.mark_failed(h);
+        for(const auto& [key,base]:applied.meshes)s.received_meshes[key]=base; // ==== full characters ==== (Custom Meshes off)
         for(const auto key:applied.keys){
             s.received.insert(key);
             for(const auto user:exchange.wearers(key))online.refresh_look(user);
@@ -2445,6 +2558,7 @@ static void online_items_frame(online_play::Session& online){
             for(const auto& line:log)std::cout<<"ONLINE custom item: "<<line<<'\n';
             for(const auto* r:from){
                 if(online_items::key_is_item(r->key,r->item)){out.keys.push_back(r->key);
+                    if(!r->item.meshes.empty())out.meshes.emplace_back(r->key,r->item.has(online_items::items::Item::WearStyle)?r->item.model:0); // ==== full characters ====
                     std::cout<<"ONLINE custom item "<<online_items::hash_text(r->hash).substr(0,8)<<": "<<r->item.pack<<" \""<<r->item.key<<"\" is 0x"<<online_items::hex16(r->key)<<" here\n";}
                 else{std::cout<<"ONLINE custom item "<<online_items::hash_text(r->hash).substr(0,8)<<": not the item it was worn as (0x"<<online_items::hex16(r->key)<<"): not used\n";out.failed.push_back(r->hash);}
             }
@@ -3316,6 +3430,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // pad_triggers: TU3's key codes, presses and releases) and the GodHand (park_editor::read_input: D-pad elevate / zoom, LT the
         // advanced modifier) read; names a b x y lb rb lt rt up down left right back start lclick rclick, "pad=none" releases
         struct{WORD buttons=0;BYTE lt=0,rt=0;int frames=0;} menu_test_pad;
+        std::vector<std::pair<std::uint64_t,std::filesystem::path>> menu_shots; // --shot-every (==== full characters ==== test aid)
         std::filesystem::path mission_leader_model="private/npcs/leaders/giovanni_reda.s3skater";std::vector<std::pair<std::uint64_t,std::filesystem::path>> mission_shots;std::optional<std::filesystem::path> mission_complete_shot;std::optional<float> mission_follow_diag; // --mission-follow-diag LAG: every 2 s put the player LAG seconds behind the FTL leader on its line (HOST test stand-in for a human follower)
         bool mission_bundle_explicit=false; // ==== career story ==== --mission-bundle given: read that converted bundle, not the retail archives
         // ==== career story ==== test hook --career-complete all | id[,id...]: these challenges are completed (Killed It) in the retail
@@ -3825,6 +3940,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 const auto from=std::stoull(argv[++i]),to=std::stoull(argv[++i]),step=std::max<std::uint64_t>(1,std::stoull(argv[++i]));const std::filesystem::path dir=argv[++i];
                 skate3::io::create_directories(dir);std::size_t k=0;
                 for(auto frame=from;frame<=to;frame+=step){char name[32];std::snprintf(name,sizeof name,"f%05zu.png",k++);mission_shots.emplace_back(frame,dir/name);}}
+            else if(arg=="--shot-every"&&i+4<argc){ // ==== full characters ==== test aid FROM TO STEP DIR: dir/fNNNN.png every STEP presented frames while a
+                // menu is open (Edit Skater's set, where --record has no ticks to follow; --mission-shot-every fires in challenges only)
+                const auto from=std::stoull(argv[++i]),to=std::stoull(argv[++i]),step=std::max<std::uint64_t>(1,std::stoull(argv[++i]));const std::filesystem::path dir=argv[++i];
+                skate3::io::create_directories(dir);std::size_t k=0;
+                for(auto frame=from;frame<=to;frame+=step){char name[32];std::snprintf(name,sizeof name,"f%05zu.png",k++);menu_shots.emplace_back(frame,dir/name);}}
             else if(arg=="--mission-complete-shot") mission_complete_shot=argv[++i]; // ==== missions ==== PNG 1 s after the challenge-complete message
             else if(arg=="--mission-follow-diag") mission_follow_diag=std::stof(argv[++i]); // ==== missions ==== HOST diagnostic: stand in for a following player
             else if(arg=="--profile-dir") native_profile_dir=argv[++i];
@@ -6126,6 +6246,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             other_rows.push_back(os::toggle_row("Online Speed",[&]{return online_speed;},[&](bool on){
                 online_speed=on;g_session_config.online_speed=on;std::cout<<"OTHER online speed "<<other_on_off(on)<<'\n';
                 other_keep("online_speed",other_on_off(on),"Online speed (on / off): the game runs 2.5% faster, like an online game (the Skate 2 port's Online Speed).");}));
+            // ==== full characters ==== (user 2026-12-08: "allow a toggle in other that turns off custom mesh rendering") other players' own meshes
+            other_rows.push_back(os::toggle_row("Custom Meshes",[&]{return online_custom_meshes();},[&](bool on){
+                g_session_config.online_custom_meshes=on;std::cout<<"OTHER custom meshes "<<other_on_off(on)<<" (other players' characters and mesh items)\n";
+                other_keep("online_custom_meshes",other_on_off(on),"Custom meshes online (on / off): off, other players' full characters show as the default skater and their custom items with a mesh of their own as the game's own.");}));
             other_rows.push_back(os::toggle_row("1.0 Bounce Pop",[&]{return v10_bounce_pop;},[&](bool on){
                 if(demo_play_path)return; // a played demo's set-up is its header's (as F5)
                 v10_bounce_pop=on;g_session_config.v10_bounce_pop=on;std::cout<<"V10_BOUNCE_POP "<<(on?"on (1.0 KnownAir dismount)":"off (TU3)")<<" (Mods > Other)\n";
@@ -19190,6 +19314,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     }
                 }
                 if(menu_test_pad.frames>0&&--menu_test_pad.frames==0)std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" pad released\n";
+                for(const auto& [frame,path]:menu_shots)if(viewer.presented_frames()==frame)viewer.request_screenshot(path); // (--shot-every)
                 if(!menu_inputs.empty()){ // ==== pause submenus ==== --menu-input test script ("|" ends this scene's part: a CAS reload runs the rest)
                     std::istringstream commands(menu_inputs.substr(0,menu_inputs.find('|')));std::string token;
                     while(std::getline(commands,token,',')){
@@ -22113,6 +22238,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::string online_key=online_looks::key_of(online_look,*online_bytes);
                             if(online_look.format==online_play::net::DecodedLook::Format::Skate3&&online_look.skate3.kind==online_play::net::Skate3Look::Kind::Created)
                                 online_key+=online_items_suffix(online_look.skate3.text); // ==== online ==== the received items it wears
+                            // ==== full characters ==== the character the look names: built from its items once all are here (the key changes
+                            // as they come), the default skater until then, past the stream limit, or with Custom Meshes off
+                            std::uint64_t online_character_id=0;std::vector<std::shared_ptr<const online_items::items::Item>> online_character;
+                            if(online_look.format==online_play::net::DecodedLook::Format::Skate3&&online_look.skate3.kind==online_play::net::Skate3Look::Kind::Created){
+                                online_character_id=online_items::worn_character(online_look.skate3.text);
+                                if(online_character_id){
+                                    online_character=online_character_items(online,view.user_id,online_character_id);
+                                    online_key+=online_character.empty()?std::string("#character-default"):"#character+"+std::to_string(reinterpret_cast<std::uintptr_t>(online_character.front().get()));
+                                }
+                                if(!online_custom_meshes())online_key+="#meshes-off";
+                            }
                             using OnlineFormat=online_play::net::DecodedLook::Format;using OnlineKind=online_play::net::Skate3Look::Kind;
                             std::cout<<"ONLINE look of "<<view.name<<": "<<(online_look.format==OnlineFormat::Skate3?online_look.skate3.kind==OnlineKind::Marquee?"pro "+online_look.skate3.text:online_look.skate3.kind==OnlineKind::Created?std::string("created skater"):std::string("stock skater")
                                 :online_look.format==OnlineFormat::Skate2?"Skate 2 "+online_look.skate2.category+" "+online_look.skate2.schema+" ("+std::to_string(online_look.skate2.components.size())+" parts)":online_look.format==OnlineFormat::Empty?std::string("none sent"):"refused: "+online_look.error)<<'\n';
@@ -22131,7 +22267,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             const auto online_s2=online_look.format==OnlineFormat::Skate2?online_skate2_characters():nullptr;
                             std::optional<online_play::net::Skate2Look> online_s2_look;
                             if(online_s2)online_s2_look=std::move(online_look.skate2);
-                            online_look_board.start(std::async(std::launch::async,[online_puppet=view.puppet,online_user=view.user_id,online_serial=view.look_serial,online_key,online_text=online_created&&cas_live_skater().ready()?online_drawable_text(online_look.skate3.text):std::string(),
+                            std::string online_text_now=online_created&&cas_live_skater().ready()?online_drawable_text(online_look.skate3.text):std::string();
+                            if(!online_text_now.empty()&&!online_custom_meshes()) // ==== full characters ==== Custom Meshes off: the game's version of mesh items
+                                if(const auto db=online_items_state().db?online_items_state().db:cas_live_skater().db())online_text_now=online_without_meshes(online_text_now,*db);
+                            online_look_board.start(std::async(std::launch::async,[online_puppet=view.puppet,online_user=view.user_id,online_serial=view.look_serial,online_key,online_text=std::move(online_text_now),
+                                    online_character_id,online_character=std::move(online_character),
                                     online_pro,online_s2,online_s2_look=std::move(online_s2_look),online_items_db=online_items_state().db,big=options.game_big_dir,online_banks,material=shared_material_maps,native=shared_native_maps,anim=anim_assets,v=&viewer]{
                                 online_looks::Built out;out.puppet=online_puppet;out.user=online_user;out.serial=online_serial;out.key=online_key;
                                 const auto began=std::chrono::steady_clock::now();
@@ -22140,7 +22280,19 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                     auto loaded=v->load_character_swap(model,std::nullopt,maps.first,maps.second);
                                     out.model=std::move(loaded.character);out.maps=std::move(loaded.maps);};
                                 try{
-                                    if(!online_text.empty()){auto built=cas_live_skater().build_for_puppet(viewer::host::CasLiveSkater::parse(online_text),online_items_db);
+                                    if(!online_text.empty()&&online_character_id){ // ==== full characters ==== its items, else the default skater (below)
+                                        if(online_character.empty())out.what="the default skater (their character is not here: still coming, over the "+
+                                            std::to_string(online_items::character_stream_vertices)+"-vertex limit, or Custom Meshes off)";
+                                        else{
+                                            std::vector<const online_items::items::Item*> parts;
+                                            for(std::size_t k=1;k<online_character.size();++k)parts.push_back(online_character[k].get());
+                                            const auto& skeleton=*online_character.front();
+                                            const auto glb=online_items::assemble_character(skeleton,parts);
+                                            const auto reference=cas_live_skater().full_character_skeleton(skeleton.location=="female");
+                                            auto built=assets::build_full_character(glb,*reference,skeleton.name);
+                                            out.model=std::move(built.model);out.maps=std::move(built.maps);out.shown=online_key;out.what="character \""+skeleton.name+"\"";}
+                                    }
+                                    else if(!online_text.empty()){auto built=cas_live_skater().build_for_puppet(viewer::host::CasLiveSkater::parse(online_text),online_items_db);
                                         out.model=std::move(built.model);out.maps=std::move(built.maps);out.shown=online_key;out.what="created skater";}
                                     else if(online_s2_look){
                                         const auto* banks=online_banks?online_banks:marquee_worker_banks(big);
@@ -24367,6 +24519,34 @@ static int deck_viewer_main(int argc,char** argv){
         skate3::io::ofstream out(argv[3],std::ios::binary|std::ios::trunc);out<<*text;
         std::cout<<"DEFAULT_SKATER "<<gender<<" -> "<<argv[3]<<'\n';
         return out?0:1;
+    }
+    // ==== full characters ==== test aid --character-online-test ID [GAME_BIG_DIR]: this game's character ID (its packs: local/cosmetics)
+    // as the items it sends online, each read back as a receiver reads it (decode_item), the character assembled from them and built on
+    // the reference skater; the counts printed beside this game's own build. Exit 0 built, 2 not sent (why), 1 failed.
+    if((argc==3||argc==4)&&std::string_view(argv[1])=="--character-online-test"){
+        std::optional<std::filesystem::path> big;if(argc==4)big=std::filesystem::path(argv[3]);
+        if(big){assets::set_cas_createacharacter(assets::find_createacharacter_big(*big));assets::set_cas_game_data(*big);}
+        if(!open_cas_live(big)){std::cerr<<"CHARACTER_ONLINE no Create-A-Skater data\n";return 1;}
+        const auto id=assets::parse_full_character(argv[2]);
+        const auto c=id?assets::full_character(*id):std::nullopt;
+        if(!c){std::cerr<<"CHARACTER_ONLINE no character "<<argv[2]<<" in this game's packs\n";return 1;}
+        try{
+            std::string why;
+            auto made=online_items::make_character_items(*id,why);
+            if(!made){std::cout<<"CHARACTER_ONLINE not sent: "<<why<<'\n';return 2;}
+            std::vector<online_items::items::Item> got;std::size_t bytes=0;
+            for(const auto& [key,b]:*made){bytes+=b.size();got.push_back(online_items::items::decode_item(b));
+                std::cout<<"CHARACTER_ONLINE item 0x"<<online_items::hex16(key)<<" "<<got.back().slot<<" "<<b.size()<<" bytes\n";}
+            std::vector<const online_items::items::Item*> parts;for(std::size_t k=1;k<got.size();++k)parts.push_back(&got[k]);
+            const auto glb=online_items::assemble_character(got.front(),parts);
+            const auto skeleton=cas_live_skater().full_character_skeleton(got.front().location=="female");
+            const auto received=assets::build_full_character(glb,*skeleton,got.front().name);
+            const auto own=assets::build_full_character(assets::read_full_character_glb(c->mesh),*skeleton,c->name);
+            std::cout<<"CHARACTER_ONLINE "<<made->size()<<" items, "<<bytes<<" bytes; received "<<received.model.vertices.size()<<" vertices, "
+                     <<received.model.indices.size()/3<<" triangles, "<<received.driven<<" game bones ("<<received.moved<<" moved), "<<received.extra
+                     <<" added; this game's own "<<own.model.vertices.size()<<" vertices, "<<own.model.indices.size()/3<<" triangles, "<<own.driven<<" game bones, "<<own.extra<<" added\n";
+            return 0;
+        }catch(const std::exception& e){std::cout<<"CHARACTER_ONLINE failed: "<<e.what()<<'\n';return 1;}
     }
     if((argc==4||argc==5)&&std::string_view(argv[1])=="--build-skater"){
         std::optional<std::filesystem::path> big;if(argc==5)big=std::filesystem::path(argv[4]);

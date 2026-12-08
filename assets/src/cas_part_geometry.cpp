@@ -610,6 +610,16 @@ void save_skater_model(const SkaterModel& model, const std::filesystem::path& pa
     for (std::size_t j = 0; j < skin.joint_names.size(); ++j) string(skin.joint_names[j]), scalar(skin.joint_parents[j]);
     for (const auto& m : skin.inverse_bind) bytes(m.data(), sizeof m);
     for (std::size_t i = 0; i < model.vertices.size(); ++i) bytes(skin.joints[i].data(), 4), bytes(skin.weights[i].data(), 16);
+    // ==== full characters ==== (full_character.hpp) the skeleton of its own, after the skin (load_skater_model reads it when present)
+    if (!skin.rest.empty()) {
+        if (skin.rest.size() != skin.joint_names.size() || skin.driven.size() != skin.joint_names.size())
+            throw std::runtime_error("S3SKTR06: the rest set does not cover every joint");
+        bytes("S3RST01", 8); // (its terminating zero is the eighth byte)
+        for (std::size_t j = 0; j < skin.rest.size(); ++j) {
+            scalar(static_cast<std::uint8_t>(skin.driven[j] ? 1 : 0));
+            for (const float c : skin.rest[j]) scalar(c);
+        }
+    }
     // Written beside the target and renamed over it, so a reader never sees half a skater.
     auto temporary = path;
     temporary += ".partial";

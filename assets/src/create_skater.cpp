@@ -570,6 +570,7 @@ bool Record::load(const std::filesystem::path& file, const PartDb& db) {
     stamps.clear();
     tattoos.clear();
     smoke = true; // ==== cigarette smoke ==== a record without the line smokes
+    character.clear(); // ==== full characters ====
     std::string line;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -598,6 +599,7 @@ bool Record::load(const std::filesystem::path& file, const PartDb& db) {
             if (z < placements.size()) for (std::size_t k = 0; k < 4; ++k) placements[z][k] = static_cast<float>(num(2 + k));
         } else if (c[0] == "topless") topless = num(1) != 0.0;
         else if (c[0] == "smoke") smoke = num(1) != 0.0; // ==== cigarette smoke ==== (HOST)
+        else if (c[0] == "character" && c.size() >= 2 && full_character_hex(c[1])) character = c[1]; // ==== full characters ==== (HOST)
         else if (c[0] == "body" && c.size() >= 2) body = c[1];
         else if (c[0] == "tattoo" && c.size() >= 9 && (num(1) == 1.0 || num(1) == 2.0)) // ==== tattoos ==== (HOST) zone, location, placement, material, path
             tattoos.push_back({static_cast<int>(num(1)), static_cast<int>(num(2)), {static_cast<float>(num(3)), static_cast<float>(num(4)), static_cast<float>(num(5)), static_cast<float>(num(6))}, c[8], c[7]});
@@ -624,6 +626,7 @@ void Record::save(const std::filesystem::path& file, const PartDb& db) const {
         out << "placement\t" << z << '\t' << placements[z][0] << '\t' << placements[z][1] << '\t' << placements[z][2] << '\t' << placements[z][3] << '\n';
     out << "topless\t" << (topless ? 1 : 0) << '\n';
     if (!smoke) out << "smoke\t0\n"; // ==== cigarette smoke ==== (HOST) only when switched off: the default needs no line
+    if (!character.empty()) out << "character\t" << character << '\n'; // ==== full characters ==== (HOST)
     out << "body\t" << body << '\n';
     for (const auto& t : tattoos) // ==== tattoos ==== (HOST)
         out << "tattoo\t" << t.zone << '\t' << t.location << '\t' << t.placement[0] << '\t' << t.placement[1] << '\t' << t.placement[2] << '\t'
@@ -804,6 +807,10 @@ constexpr OptionDef kOptions[] = {
     // ==== cigarette smoke ==== (HOST, user 2026-12-06: "make it so the smoke being on a option in edit skater") Edit Clothing of the
     // Props cigarette: its smoke on or off (Record::smoke)
     {"#Smoke", "#Smoke rising from the cigarette's lit end", -1, f_none, "selector", 0, 0, 0}, // 130 HOST (125 before Drifty's hair colour / griptape rows took 125..129)
+    // ==== full characters ==== (HOST, user 2026-12-08: "a new complete section in body mods, where you can pick full characters that load
+    // from a glb file") Body Mods' first row while a pack brings characters (or one is worn): the Characters grid (full_character.hpp)
+    {"#Characters", "#Be a whole other character from a cosmetics pack: its own model and skeleton (your board stays)", 40, f_none, "option", 0,
+     0xAD454A0ECD0E2EDFull, 0xAD454A0ECD0E2EDFull}, // 131 HOST
 };
 constexpr int kOptionCount = static_cast<int>(std::size(kOptions));
 struct MenuDef { const char* name; const char* title; int layout, shop, a_text, b_type; std::vector<int> options; };
@@ -852,13 +859,15 @@ const std::array<MenuDef, CasSession::FeState::menu_count> kMenus{{
     {"CustomLogoThumbnails", "#Custom Logos", 6, 1, 1, 2, {}},
     {"Griptape", "#Griptape", 3, 1, 2, 2, {127, 116, 117, 118, 119, 128, 129}}, // ==== griptape ==== (HOST)
     {"GripGraphicAdjust", "ID_CAC_GRAPHIC_ADJUST", 4, 1, 2, 3, {}},
+    {"CharacterThumbnails", "#Characters", 6, 2, 1, 2, {}}, // ==== full characters ==== (HOST) the Custom Logos grid's layout, in Body Mods
 }};
 enum MenuId : int {
     m_shops, m_slappys, m_accessories, m_skateboards, m_tattoo_upper, m_tattoo_lower, m_tattoo_categories, m_tattoo_upper_adjust,
     m_tattoo_lower_adjust, m_piercings, m_part_thumbs, m_tattoo_thumbs, m_graphic_categories, m_brand_graphics, m_team_graphics,
     m_main, m_style, m_body_mods, m_skin, m_body_shape, m_hair, m_facial_hair, m_face_mod, m_eyes, m_brow, m_nose, m_jaw, m_mouth,
     m_chin, m_presets, m_wear_styles, m_filters, m_brand_filters, m_shirt_location, m_shirt_adjust, m_board_adjust, m_hat_adjust,
-    m_custom_logos, m_griptape, m_grip_adjust};
+    m_custom_logos, m_griptape, m_grip_adjust, m_characters};
+constexpr int kCharactersOption = 131; // ==== full characters ==== (HOST) Body Mods > Characters
 constexpr std::uint64_t kStanding = 0xAD454A0ECD0E2EDFull; // cac_camera / cac_body "standing"
 constexpr std::uint64_t kTopsCamera = 0x1CDBC33D837B77BFull; // the cac_camera of the T-Shirts .. Sweaters lists (kOptions 5..9)
 constexpr int kFaceHair = -1000; // ==== face hair ==== (HOST) kFaceHair - i: style i of face_hair_styles() in the Facial Hair row's list
@@ -1729,7 +1738,8 @@ std::string host_overlay_text(const PartDb& parts, const std::string& record_txt
         if (!line.empty() && line.back() == '\r') line.pop_back();
         const auto c = split(line, '\t');
         bool keep = (c.size() >= 3 && c[0] == "colour") || (c.size() >= 9 && c[0] == "tattoo") ||
-                    (c.size() == 4 && c[0] == "stamp" && (c[1] == "3" || c[1] == "4")) || (c.size() >= 2 && c[0] == "smoke");
+                    (c.size() == 4 && c[0] == "stamp" && (c[1] == "3" || c[1] == "4")) || (c.size() >= 2 && c[0] == "smoke") ||
+                    (c.size() >= 2 && c[0] == "character"); // ==== full characters ====
         if (c.size() >= 4 && (c[0] == "part" || c[0] == "extra")) {
             const auto* p = parts.find(c[2], c[3]);
             keep = p && multi_slot(p->slot);
@@ -1773,6 +1783,7 @@ void apply_host_overlay(Record& record, const PartDb& parts, const AttribDb& att
             continue;
         }
         if (c.size() >= 2 && c[0] == "smoke") { record.smoke = std::atoi(c[1].c_str()) != 0; continue; } // ==== cigarette smoke ====
+        if (c.size() >= 2 && c[0] == "character") { if (full_character_hex(c[1])) record.character = c[1]; continue; } // ==== full characters ====
         if (c.size() < 3 || c[0] != "colour") continue;
         const int z = std::atoi(c[1].c_str());
         if (z < 0 || z >= colour_slot_count) continue;
@@ -2458,6 +2469,8 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
             out << '\n';
         }
     }
+    // ==== full characters ==== (HOST) the picked character: CasLiveSkater builds the skater from its glb (the board from the parts above)
+    if (!r.character.empty()) out << "character\t" << r.character << '\n';
     out << "male\t" << (r.male ? 1 : 0) << "\ncorrected\n"; // tools/cas/cas_build.py builds these parts as they are
     return out.str();
 }
@@ -3284,6 +3297,8 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
     case m_body_mods:
         banner_ = 1;
         options = {56, 57, 59, 58, 75, 61};
+        // ==== full characters ==== (HOST) Characters first, while a pack brings one (or the skater is one)
+        if (!s_.record.character.empty() || !full_characters().empty()) options.insert(options.begin(), kCharactersOption);
         if (s_.record.male) options.push_back(60); // facial hair: males only
         options.insert(options.end(), {19, 20});
         // ==== props ==== (HOST, user 2026-12-04) the game's Piercings menu after the tattoos, when a pack brings piercings (Skate 3
@@ -3432,6 +3447,17 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         options = kMenus[menu].options;
         if (!local_cas_graphics_enabled()) std::erase(options, 115);
         break;
+    case m_characters: { // ==== full characters ==== (HOST) None, then every pack's characters (the grid opens on the one worn: select)
+        auto& list = s_.fe.characters;
+        list.assign(1, 0);
+        for (const auto& c : full_characters()) list.push_back(c.id);
+        const auto worn = parse_full_character(s_.record.character);
+        if (worn && std::find(list.begin(), list.end(), *worn) == list.end()) list.push_back(*worn); // (its pack gone: still listed)
+        auto& row = menus_[m_characters];
+        row.current = std::clamp(row.current, 0, static_cast<int>(list.size()) - 1);
+        row.window = std::clamp(row.window, 0, row.current);
+        break;
+    }
     case m_custom_logos: {
         s_.fe.local_graphics = local_cas_graphics();
         auto& row = menus_[m_custom_logos];
@@ -3513,6 +3539,17 @@ std::string CreateSkaterScreen::item_text(int index) const { // GetItemText 0x82
 }
 std::string CreateSkaterScreen::description(int index) const { // GetDescriptionText 0x825FF160
     const int menu = top();
+    if (menu == m_characters) { // ==== full characters ==== (HOST) the character's name and pack
+        const auto& list = s_.fe.characters;
+        if (index < 0 || static_cast<std::size_t>(index) >= list.size()) return "#";
+        if (!list[static_cast<std::size_t>(index)]) return "#None: your own skater, as you dressed them";
+        const auto c = full_character(list[static_cast<std::size_t>(index)]);
+        return c ? "#" + c->name + " (" + c->pack_name + ")" : "#A character whose pack is not installed";
+    }
+    // ==== full characters ==== (HOST) the rows a character hides, while one is worn
+    if (!s_.record.character.empty() && ((menu == m_slappys && option_at(menu, index) != 3) || menu == m_accessories ||
+                                         (menu == m_body_mods && option_at(menu, index) != kCharactersOption)))
+        return "#Hidden under your character: pick None in Body Mods > Characters to change it";
     if (menu == m_part_thumbs) {
         const int p = index >= 0 && static_cast<std::size_t>(index) < parts_.size() ? parts_[static_cast<std::size_t>(index)] : -1;
         if (p == kRemove) return picking_undershirt() ? "#Plain white undershirt" : "ID_CAC_REMOVE_PART"; // ==== undershirt ==== (HOST)
@@ -3679,11 +3716,17 @@ std::string CreateSkaterScreen::option_type(int index) const { // GetOptionType 
         const int p = index >= 0 && static_cast<std::size_t>(index) < parts_.size() ? parts_[static_cast<std::size_t>(index)] : -1;
         return p == kRemove ? "none" : part_status(p);
     }
-    if (stamp_menu(menu)) return "none";
+    if (stamp_menu(menu) || menu == m_characters) return "none"; // ==== full characters ==== (HOST) a grid of pictures
     const int o = option_at(menu, index);
     return o >= 0 ? kOptions[o].type : "";
 }
 std::string CreateSkaterScreen::thumbnail(int index) const { // GetThumbnailFileName 0x825FF7D0 / GetThumbnailPath 0x82604958
+    if (top() == m_characters) { // ==== full characters ==== (HOST) None's remove picture, a character's own (the pack's "thumbnail")
+        const auto& list = s_.fe.characters;
+        if (index < 0 || static_cast<std::size_t>(index) >= list.size()) return "no_image";
+        if (!list[static_cast<std::size_t>(index)]) return "fe\\cas\\general\\remove";
+        return "fe\\cas\\" + std::string(custom_cosmetic_thumbnail_prefix) + hex16_id(list[static_cast<std::size_t>(index)]);
+    }
     if (top() == m_custom_logos) {
         if (const auto* reference = local_graphic_at(index)) return "fe/cas/" + *reference;
         return "no_image";
@@ -4313,6 +4356,16 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
     menus_[static_cast<std::size_t>(menu)].current = index;
     commit_hsv(); // ==== hex colours ==== a slider's colour not yet in the record
     if (o == 119) { open_hex_entry(menu_colour_slot(menu)); return; } // ==== hex colours ==== A on the code row: type one
+    // ==== full characters ==== (HOST) a character is the whole look: Merchandise's clothes and accessories and Body Mods' rows have
+    // nothing to change on it (its board does: Skateboards stays open). They say so instead of opening (the menu has no greyed row).
+    if (!s_.record.character.empty() && o >= 0 && o != kCharactersOption &&
+        ((menu == m_slappys && o != 3) || menu == m_accessories || menu == m_body_mods)) {
+        const auto c = full_character(parse_full_character(s_.record.character).value_or(0));
+        show_popup(Popup{"#Characters", "#Your skater is " + (c ? c->name : std::string("a character")) +
+                                            ", which is the whole look. Pick None in Body Mods > Characters to change this.",
+                         {"ID_COMMON_OK"}, {}});
+        return;
+    }
     // ==== cigarette smoke ==== (HOST) A on the Smoke row confirms Edit Clothing like its other rows (the wear-styles case below), leaving
     // Smoke as it is; left / right switch it. (It used to switch Smoke on A, so A never left the menu: user 2026-12-06, "clicking on
     // cigereete to change the style doesnt allow you to confirm it, so it just softlocked you in that menu".)
@@ -4436,6 +4489,14 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
         }
         if (menu == m_body_mods || menu == m_main) { s_.undo = s_.record; s_.morph_undo = s_.record.morphs; } // the undo point
         push(kOptions[o].sub);
+        if (kOptions[o].sub == m_characters) { // ==== full characters ==== (HOST) the grid opens on the character worn (None when none)
+            const auto worn = parse_full_character(s_.record.character);
+            auto& row = menus_[m_characters];
+            row.current = row.window = 0;
+            for (std::size_t i = 0; i < s_.fe.characters.size(); ++i)
+                if (worn && s_.fe.characters[i] == *worn) row.current = static_cast<int>(i);
+            set_screen_state(m_characters);
+        }
         // ==== take a top / pants off ==== (HOST) these lists open on the item that is worn, not on the remove entry before it (whose
         // preview would take it off at once)
         if (kOptions[o].sub == m_part_thumbs && parts_.size() > 1 && parts_[0] == kRemove)
@@ -4575,6 +4636,24 @@ void CreateSkaterScreen::leave_griptape() {
 }
 void CreateSkaterScreen::select_thumbnail(int index) { // CAC_OnThumbnailSelect 0x825FD9F0
     if (top() == m_tattoo_thumbs) { select_tattoo(index); return; } // ==== tattoos ==== (HOST) several at once
+    if (top() == m_characters) { // ==== full characters ==== (HOST) A wears the character (None: the record's own look again), then back
+        const auto& list = s_.fe.characters;
+        if (index < 0 || static_cast<std::size_t>(index) >= list.size()) return;
+        const auto id = list[static_cast<std::size_t>(index)];
+        if (id && !full_character(id)) { // listed only because it is worn
+            show_popup(Popup{"#Characters", "#This character's pack is not installed", {"ID_COMMON_OK"}, {}});
+            return;
+        }
+        const std::string next = id ? hex16_id(id) : std::string();
+        if (next != s_.record.character) {
+            s_.record.character = next;
+            s_.preview = -1;
+            changed();
+        }
+        menus_[m_characters].current = index;
+        pop_to(m_body_mods);
+        return;
+    }
     if (stamp_menu(top())) { // a stamp: ApplyStamp (the character reloads), then the op-completion handler sub_825FAAF0
         const int menu = top();
         const int p = menu != m_custom_logos && index >= 0 && static_cast<std::size_t>(index) < stamps_.size()
@@ -5057,6 +5136,7 @@ std::optional<AptValue> CreateSkaterScreen::native(std::string_view object, std:
     if (method == "CAC_GetNumItems") {
         if (menu == m_part_thumbs) return AptValue::of(static_cast<int>(parts_.size()));
         if (menu == m_custom_logos) return AptValue::of(static_cast<int>(std::max<std::size_t>(1, s_.fe.local_graphics.size())));
+        if (menu == m_characters) return AptValue::of(static_cast<int>(s_.fe.characters.size())); // ==== full characters ==== (HOST)
         if (stamp_menu(menu)) return AptValue::of(static_cast<int>(stamps_.size())); // 0x825A73D8: the 400-byte stamp list
         if (menu == m_brand_filters) return AptValue::of(static_cast<int>(s_.brands.size()));
         return AptValue::of(static_cast<int>(rec.options.size()));

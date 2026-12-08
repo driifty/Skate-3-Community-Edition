@@ -63,6 +63,11 @@ struct SkaterModel {
         std::vector<std::array<float, 16>> inverse_bind; // model -> joint bind space; V6
         std::vector<std::array<std::uint8_t, 4>> joints; // per vertex
         std::vector<std::array<float, 4>> weights;       // per vertex, normalized
+        // ==== full characters ==== (full_character.hpp) a skin on a skeleton of its own: each joint's rest position (model space) and
+        // whether the game's animation turns it (1) or it rides its parent (0). Empty for every other skater. Bundles: an "S3RST01"
+        // chunk after the skin (save_skater_model / load_skater_model).
+        std::vector<std::array<float, 3>> rest;
+        std::vector<std::uint8_t> driven;
     };
     std::optional<Skin> skin; // S3SKTR04
     // ==== cloth / hair ==== (skate3/assets/ropa.hpp, research/CLOTH_HAIR.md) a part TU3 simulates with ROPA (a `*_ropa` material):
