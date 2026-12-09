@@ -19,6 +19,7 @@
 #include "skate3/online/release.hpp"
 #include "skate3/io/long_path.hpp"
 #include "skate1_free_skate.hpp" // ==== Skate 1 free skates ==== location_available
+#include "custom_free_skate.hpp" // ==== custom map free skates ==== each_location's custom maps
 #include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== location_available
 #include "online_hud_record.hpp"
 #include "online_items.hpp" // ==== online ==== custom items between players
@@ -520,6 +521,7 @@ struct District {
     std::string_view map_stem; // the world's map (lower case)
     std::array<std::string_view, 22> locations; // the first is where a new game is made
     bool own_key = false; // the Skate 2 port has no such place: its games are Community Edition only (free_skate_key)
+    std::string_view key_suffix{}; // ==== custom map free skates ==== the map's gameplay hash ("/map=..."), part of an own key
 };
 
 inline constexpr std::array<District, 6> districts{{
@@ -557,7 +559,25 @@ inline bool location_available(const District& district, std::string_view name) 
 // own where that port has no such place. The server offers a player only the keys its build listed (Content), so neither Skate 2
 // port players nor older Community Edition builds are offered those games.
 inline std::uint64_t free_skate_key(const District& district, std::string_view name, std::uint64_t (*hash)(std::string_view)) {
-    return district.own_key ? hash("skate3-native/" + std::string(name)) : hash(name);
+    return district.own_key ? hash("skate3-native/" + std::string(name) + std::string(district.key_suffix)) : hash(name);
+}
+// ==== custom map free skates ==== (custom_free_skate.hpp) each custom map's whole-map free skate as a district of one location, its
+// views into custom_free_skate_list(); both replaced together by set_custom_free_skates (nothing keeps a District past a call).
+inline std::vector<District>& custom_free_districts() {
+    static std::vector<District> list;
+    return list;
+}
+inline void set_custom_free_skates(std::vector<CustomFreeSkate> places) {
+    custom_free_districts().clear();
+    custom_free_skate_list() = std::move(places);
+    for (const auto& place : custom_free_skate_list()) {
+        District district{};
+        district.map_stem = place.stem;
+        district.locations[0] = place.name;
+        district.own_key = true;
+        district.key_suffix = place.key_suffix;
+        custom_free_districts().push_back(district);
+    }
 }
 // visit(district, name) for every free skate location this install has.
 template <class Visit>
@@ -565,11 +585,13 @@ void each_location(Visit&& visit) {
     for (const District& district : districts)
         for (const std::string_view name : district.locations)
             if (location_available(district, name)) visit(district, name);
+    for (const District& district : custom_free_districts()) visit(district, district.locations[0]); // ==== custom map free skates ====
 }
 // A location's title where TU3's strings have none, or one that is only drawn right in its own font (Skate School's logo letter).
 inline std::string free_skate_title(std::string_view name) {
     if (name == "freeskate_sksc_hub") return "Skate School";
     if (const auto* place = skate1_free_skate(name)) return place->title;
+    if (const auto* place = custom_free_skate(name)) return place->title; // ==== custom map free skates ==== the map's title
     return {};
 }
 // The world (db.big WorldStream) of a map this port knows online; empty for a custom map.
@@ -897,6 +919,18 @@ public:
     // `scene`: the character-creator set (Edit Skater, the Free Play picker, the Trick Guide's stage), which is not a
     // place of the game. The map, its locations and the game the session is in stay as they are: nothing is sent from
     // the set (update() says Busy), and the district the player comes back to is the one the game is on.
+    // ==== custom map free skates ==== the free skate places of the map this game is on again: main.cpp reads the custom maps (and so
+    // their free skates, set_custom_free_skates) after configure.
+    void refresh_locations() {
+        if (in_scene_ || !hash_) return;
+        location_keys_.clear();
+        location_names_.clear();
+        each_location([&](const District& district, std::string_view name) {
+            if (district.map_stem != location_stem_) return;
+            location_keys_.push_back(free_skate_key(district, name, hash_));
+            location_names_.emplace_back(name);
+        });
+    }
     void configure(const Settings& config, std::string_view map_stem, Hash64 hash, bool scene = false) {
         // ==== EA Nation sign-in ==== an online row the player picked in a --no-online run went online for this run (sign_in):
         // it stays on across map loads.
@@ -932,6 +966,7 @@ public:
                 }
             }
         }
+        if (!scene) location_stem_ = stem;
         if (map_ != stem) {
             map_ = stem;
             // The game is kept when it is (or is moving to) a place of the new map: the session moved here, or the
@@ -2691,6 +2726,7 @@ private:
     Settings settings_;
     Hash64 hash_ = nullptr;
     std::string map_;
+    std::string location_stem_; // ==== custom map free skates ==== the map whose places location_keys_ holds (refresh_locations)
     std::vector<std::uint64_t> location_keys_;
     std::vector<std::string> location_names_;
     std::optional<std::pair<std::string, std::uint8_t>> arrival_;

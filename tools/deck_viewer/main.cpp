@@ -4212,11 +4212,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // A map saved in Blender after its last export is exported again first (custom_map_last_markers): its boxes are listed
             // with their titles as saved, and its key with the map as it will load.
             {std::size_t online_custom=0;
+                std::vector<online_play::CustomFreeSkate> online_custom_free; // ==== custom map free skates ==== a map, the whole of it
                 for(const auto& online_blend:viewer::find_custom_maps(viewer::custom_maps_folder()))if(const auto online_file=viewer::custom_map_last_markers(online_blend,custom_map_list_settings(blender_path))){
                     std::string online_stem=online_blend.stem().string();for(char& online_ch:online_stem)online_ch=static_cast<char>(std::tolower(static_cast<unsigned char>(online_ch)));
                     // a box's own rules (its turn time, a Session Spot's scoring) are part of its key: only the same rules meet
                     const auto online_boxes=party_play::custom_online(*online_file,viewer::custom_map_name(online_blend));
                     const std::string online_map="/map="+viewer::custom_map_gameplay_hash(online_blend).substr(0,16);
+                    online_custom_free.push_back({std::string(online_play::custom_free_prefix)+online_stem,online_file->title.empty()?viewer::custom_map_name(online_blend):online_file->title,online_stem,online_map});
                     for(const auto& [online_list_index,online_row]:party_play::custom_locations(*online_file,viewer::custom_map_name(online_blend),online_blend)){
                         const int online_type=party_play::custom_party_list_type(online_list_index);
                         const auto online_net=online_play::challenge_net_type(online_type);
@@ -4227,7 +4229,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         online_c.custom=true;online_c.game_type=online_type;online_c.session_spot=online_box!=online_boxes.end()&&online_box->second.session_spot;
                         online_c.map_title=online_file->title.empty()?viewer::custom_map_name(online_blend):online_file->title;
                         online_list.push_back(std::move(online_c));++online_custom;}}
-                if(online_custom)std::cout<<"ONLINE "<<online_custom<<" custom map challenges (Community Edition players with the same map)\n";}
+                if(online_custom)std::cout<<"ONLINE "<<online_custom<<" custom map challenges (Community Edition players with the same map)\n";
+                if(!online_custom_free.empty())std::cout<<"ONLINE "<<online_custom_free.size()<<" custom map free skate(s), the whole map each\n";
+                online_play::set_custom_free_skates(std::move(online_custom_free));
+                online_play::Session::instance().refresh_locations();} // (configure read this map's places before the custom maps were known)
             // ==== Skate 1 Spot Battles ==== San Van (user 2026-12-04: "skate 2 /1 challenges moved to there respective san van and new
             // san van parts"): Skate 1's own Spot Battles, the ones Party Play runs (skate1_party_play.hpp: its spot, volumes, rounds and
             // turn time on the retail Spot Battle graph), as games of this port's own key (challenge_wire_key's "skate3-native/" +
@@ -20665,7 +20670,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(mission_host&&anywhere_start_at&&viewer.presented_frames()==*anywhere_start_at&&!mission_host->start_anywhere(anywhere_test))
                     std::cout<<"ANYWHERE_PHOTO test: "<<anywhere_test<<" not startable (locked or not an Anywhere photo)"<<'\n';
                 if(mission_host){const WORD pb=found_slot>=0?pad_state.Gamepad.wButtons:0;mission_host->set_bumpers((pb&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0,(pb&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0);}
-                if(menu->mission_map_model().teleport_request.starts_with("online:")){ // ==== online ==== a row of the Online Challenge Map: the session plays it
+                if(mission_host&&menu->mission_map_model().teleport_request=="online:filter"){ // ==== game filter ==== the Game row: the next
+                    // game's places (mission_host.hpp online_game_filter); the map stays up, on the same tab, list and row
+                    auto& online_fm=menu->mission_map_model();
+                    online_fm.teleport_request.clear();online_fm.signup_request=false;online_fm.option_request=0;
+                    auto* online_fs=menu->mission_map_screen();
+                    const int online_ftab=online_fm.super_category;const bool online_fsub=online_fm.sub_listing;
+                    const int online_ftop=online_fs?online_fs->top_selected():online_fm.selected,online_frow=online_fsub?online_fm.selected:-1;
+                    mission_host->next_online_game_filter();
+                    if(menu->pause_frontend().map_opening)menu->pause_frontend().map_opening(true);
+                    if(online_ftab>=0&&static_cast<std::size_t>(online_ftab)<online_fm.listings.size()){
+                        auto& online_fl=online_fm.listings[static_cast<std::size_t>(online_ftab)];
+                        if(online_ftop>=0&&static_cast<std::size_t>(online_ftop)<online_fl.items.size())online_fl.selected=online_ftop;
+                        online_fm.super_category=online_ftab;online_fm.items=online_fl.items;online_fm.selected=online_fl.selected;
+                        online_fm.open_child=online_fsub?online_fl.selected:-1;online_fm.open_child_selected=online_frow;}
+                    if(online_fs)online_fs->relist();
+                    std::cout<<"ONLINE map game filter: "<<viewer::host::MissionHost::kOnlineGames[static_cast<std::size_t>(std::clamp(mission_host->online_game_filter,0,4))]
+                             <<" (tab "<<online_ftab<<(online_fsub?", inside row "+std::to_string(online_ftop):std::string())<<")\n";
+                }
+                else if(menu->mission_map_model().teleport_request.starts_with("online:")){ // ==== online ==== a row of the Online Challenge Map: the session plays it
                     online_menu_state->picked=std::exchange(menu->mission_map_model().teleport_request,{}).substr(7);
                     online_menu_state->option=std::exchange(menu->mission_map_model().option_request,0);
                     if(const auto online_at=online_menu_state->picked->rfind('@');online_at!=std::string::npos){ // SKATE3_TEST_TELEPORT "online:<row>@<option>"
@@ -21978,6 +22001,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(online_c.session_spot)online_data.session_spots.push_back(online_c.name);}
                         online_play::each_location([&](const online_play::District& online_d,std::string_view online_l){
                             if(online_l.starts_with(online_play::skate1_free_prefix))online_data.skate1_free.push_back({std::string(online_l),online_play::free_skate_title(online_l)}); // ==== Skate 1 free skates ==== a Freeskate Locations row of their own
+                            else if(online_l.starts_with(online_play::custom_free_prefix))online_data.custom_free.push_back({std::string(online_l),online_play::free_skate_title(online_l)}); // ==== custom map free skates ====
                             else online_data.free_skate.push_back({std::string(online_l),online_play::world_of(online_d.map_stem)});});
                         // ==== skate 2 world ==== New San Van: San Vanelona's free skate locations and Skate 2's own challenges this build
                         // plays online (skate2_online_places.hpp; titles from Skate 2's own string tables, the localizer's last fallback)
@@ -21995,6 +22019,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::string online_place=online_g.title_id.empty()?std::string():online_g.title_id.starts_with('#')?online_g.title_id.substr(1):menu->localize_utf8(online_g.title_id);
                             if(online_place.empty()||(online_place==online_g.title_id&&!online_g.title_id.starts_with('#'))){ // a free skate location: freeskate_<district>_<area>
                                 online_place=online_g.name;if(const auto online_cut=online_place.rfind('_');online_cut!=std::string::npos&&online_place.starts_with("freeskate_"))online_place=online_place.substr(online_cut+1);
+                                if(const auto online_ft=online_play::free_skate_title(online_g.name);!online_ft.empty())online_place=online_ft; // Skate School, San Van's, a custom map's
                                 if(!online_place.empty())online_place[0]=static_cast<char>(std::toupper(static_cast<unsigned char>(online_place[0])));}
                             const std::string online_kind=online_t>=0?menu->localize_utf8(online_data.types[static_cast<std::size_t>(online_t)].label):menu->localize_utf8("ID_FREESKATEOPTION_START");
                             const bool online_skate1_map=online_g.map=="sanvanelonaskate1"; // ==== Skate 1 Spot Battles ==== SanVanelonaSkate1 in lower case
@@ -22243,6 +22268,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             for(std::size_t online_n=0;online_n<online_play::net::MAX_PLAYERS;++online_n){const auto online_m=online_play::skate1_free_spawn(viewer.collision(),online_s1->transform,online_n);
                                 std::cout<<(online_n?" | ":"ONLINE San Van slots, metres from the locator: ")<<online_m[12]-online_s1->transform[12]<<' '<<online_m[13]-online_s1->transform[13]<<' '<<online_m[14]-online_s1->transform[14];}
                             std::cout<<'\n';}
+                        else if(online_play::custom_free_skate(online_arrival->first)){ // ==== custom map free skates ==== the map's default spawn
+                            // marker, the other slots on free ground around it (skate1_free_spawn's rule); no marker: where the map put the skater
+                            if(const auto* online_sp=custom_map?custom_map->file.default_spawn():nullptr)
+                                online_place=online_play::skate1_free_spawn(viewer.collision(),viewer::host::custom_challenges::placement(online_sp->origin,online_sp->heading()),online_arrival->second);}
                         else if(!online_place&&std::string_view(online_arrival->first).starts_with(party_play::skate1::prefix))try{
                             const auto online_b=party_play::skate1::load(std::string_view(online_arrival->first).substr(party_play::skate1::prefix.size()));
                             for(const auto& online_l:online_b.world_locations)if(online_l.name==online_b.observer_locator){

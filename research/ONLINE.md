@@ -2150,3 +2150,40 @@ want it automatic.
 - It replaces the marker from before the challenge. It is a forced set: no sound, the marker's objects stay, no career objective hears it.
 - In a challenge nothing changed: set and use stay refused. Another map is another scene, so its marker never carries over.
 - No network change: each game sets its own marker.
+
+## Custom maps on the Online Challenge Map; the Game filter (2026-12-09, branch online-sync)
+
+User: "allow on the online challenge map/spot battle to do filter by game like eg filter by like skate 1 skate 2 skate 3 or custom
+maps, also dont have a seperate tab for custom maps just put whatever challenge in its catagory and when a custom map is made make a
+freeskate for it that is the entire map". HOST throughout (retail has none of it).
+
+- **No Custom Maps tab.** A custom map's boxes (`OnlineMap::custom`) are parts of their type's Versus list, after San Van: a heading
+  a map (its own title), its Session Spots under "<map> Session Spots" (mission_host.hpp `populate_online_map`). Tabs now:
+  Freeskate | Versus | Sessions.
+- **A whole-map free skate a custom map** (custom_free_skate.hpp): place "custom_free_<the .blend's stem>", map that stem, title the
+  map's. main.cpp builds them where it lists the custom maps' boxes (`set_custom_free_skates`), then `Session::refresh_locations`
+  (configure read the map's places before). `each_location` visits them after the fixed districts (`custom_free_districts`, a
+  District of one location each), so the server's Content, the key lookups, a lobby's title and Move to Challenge all know them.
+  Key: `StringHash64("skate3-native/" + name + "/map=" + the map's gameplay hash)` (District::key_suffix): only Community Edition
+  players with the same map. No play area (miscload.big has no boundary of that name). Arrival: the map's default spawn marker,
+  the other slots on free ground around it (skate1_free_spawn); no marker: where the map put the skater. Rows: Freeskate Locations
+  > Custom Maps > <map title>.
+- **The Game filter** (`MissionHost::online_game_filter`, 0 All Games, 1 Skate 1 = San Van, 2 Skate 2 = New San Van, 3 Skate 3 =
+  the districts, Skate School and TU3's challenges with the DLC ones, 4 Custom Maps): a "Game: <name>" row in Freeskate Options and
+  in each Versus type's Versus Options (after Quick Match), only with two games or more. A on it ("online:filter", main.cpp) goes to
+  the next game this map has places of, fills the map again and puts the cursor back on the same tab, list and row
+  (`ChallengeMapScreen::relist` honours `open_child` now; `top_selected`). One filter for both tabs. A type keeps its row whatever
+  the filter ("(0)" and "No <game> games of this type" when the game has none). Quick Match is not filtered.
+- **The Party Play map** (pause_menu_host.hpp `fill_party_map`) the same: its Custom Maps tab gone (boxes in their type's list),
+  a Game row in each list ("party:filter", `take_party_pick` fills it again in place; `party_game_filter_`).
+- Checked (hidden runs, local 0.3.7 server, notes `ce-online-sync-tools\map_filter_run.ps1`): on University the Game row cycles
+  All Games -> Skate 1 -> Skate 2 -> Skate 3 -> All (no custom map exported in the worktree yet), the Freeskate tab's places
+  follow it (Skate 1: San Van (22) only), inside the Spot Battle list too (San Van's battles under Skate 1, TU3's under Skate 3),
+  the cursor stays on the Game row. On ExamplePlaza (exported by that run): "5 custom map challenges", "1 custom map free
+  skate(s)"; Freeskate Locations ends "Custom Maps (1)" > Example Plaza; Versus under Custom Maps: Spot Battle (2), Hall Of Meat
+  Battle (1), S.K.A.T.E. (1), 1-Up (1); the Spot Battle list "Example Plaza: Ledge Lord", "Example Plaza Session Spots: Bank
+  Session". SKATE3_TEST_TELEPORT online:free:custom_free_exampleplaza@1: server "game 1 created: type 8", "ONLINE arrival at
+  custom_free_exampleplaza slot 0 (0, 0, 8)", "ONLINE_BOUNDARY custom_free_exampleplaza: no play area", lobby HUD "Freeskate /
+  Example Plaza". Party Play map: one Versus tab, 181 challenges; the Game row: Skate 1 26, Skate 2 63, Skate 3 87, Custom
+  Maps 5. ctest online_places_tests checks the custom places' keys, map, title and removal. ctest -E world_query_candidate 255/255.
+- NOT RUN: a second player joining a custom map's free skate (two games), travelling to it from another map, by hand on a pad.
