@@ -1,3 +1,9 @@
+LAUNCHER: SUPPORT US BUTTON (2026-12-09, branch `support-us` from CE main a91eb236, the CE main session; user: "on the launch page
+  in the bottom right add a orange button that says support us and has a link here https://ko-fi.com/skate3community").
+- ui/main.ui homeFooterLayout + supportButton under Recent activity (generated/mainui.py rebuilt with pyuic), main.qss orange
+  like Play, gui/main_window.py SUPPORT_URL opened with QDesktopServices. Test: tests/test_support_button.py.
+- Checks: launcher pytest 255/255 (CE main launcher venv), an off-screen picture of the launch page. Not run: launcher.exe build.
+
 LAUNCHER: THE .CEA PATCH RUNTIME REMOVED (2026-12-09, branch `remove-patch-runtime` from CE main 59c49cd5, the CE main session;
   user: "do we even need scepatchruntime now", then "remove the SCEPatchRuntime ye and the related code for it").
 - Gone: launcher/native/patch_runtime (SCEPatchRuntime.dll source), build_native.bat, assets/runtime (SCEPatchRuntime.dll +

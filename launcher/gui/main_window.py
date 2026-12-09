@@ -33,6 +33,8 @@ from .tray import TrayController
 from .widgets import SettingsCard, ToggleSwitch, section_title, setting_row
 
 MOD_FILTERS = ("all", "enabled", "builtin", "installed")  # the Mods page's All / Enabled / Built in / Installed buttons
+# ==== support ==== the launch page's orange Support us button (user, 2026-12-09) opens this in the browser
+SUPPORT_URL = "https://ko-fi.com/skate3community"
 # ==== mods list ==== [mods] switches the game's own Mods list does not show (modding/src/builtin_mods.cpp), so no card here either:
 # Clean Replays still runs but is unlisted (user, 2026-12-08); Regular Board Catch and Skater Trail were taken out (the game drops
 # their keys at its next start, playtest_config::retired_mod_keys; a config.ini read before that still has them).
@@ -180,6 +182,7 @@ class MainWindow(QMainWindow):
         for button, page in self.nav:
             button.setCheckable(True); button.clicked.connect(lambda _=False, i=page: self.navigate(i))
         self.ui.manageProfilesButton.clicked.connect(lambda: self.navigate(2)); self.ui.playButton.clicked.connect(self.launch_game)
+        self.ui.supportButton.setCursor(Qt.PointingHandCursor); self.ui.supportButton.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(SUPPORT_URL)))
         self.ui.changeExeButton.clicked.connect(self.choose_executable); self.browse_exe_button.clicked.connect(self.choose_executable); self.verify_exe_button.clicked.connect(self.verify)
         self.exe_edit.editingFinished.connect(self.save_launch_settings); self.args_edit.editingFinished.connect(self.save_launch_settings)
         self.ui.profileCombo.currentIndexChanged.connect(self.select_profile); self.ui.importModButton.clicked.connect(self.import_mod)
