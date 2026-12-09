@@ -8,7 +8,7 @@ DEMOS: RENAME DEMO AFTER A SAVE (2026-12-09, branch `ce-bugs-dec09` at CE main 3
 - Checks: ctest demo_file_tests (clean_name); hidden Party Play 1-Up with F10 at frame 700: "your last run" saved, the box opened with
   its name, typed name + enter_code renamed University-...-run.s3demo to "Kickflip Line One.s3demo", "Demo renamed" notice
   (screens in the CE notes). NOT RUN: real F9 presses by hand, Esc by hand.
-- State: on the branch, not merged.
+- State: MERGED into CE main on the user's word ("merge into main the tell main to rebuild playtest", 2026-12-09). Not pushed.
 
 MOVABLE HUD: 16:9 HUD AREA (2026-12-09, branch `ce-bugs-dec09` at CE main 599d1522; user: "the widescreen fix breaks with the ui
   placement where its supposed to be 16:9 which it is when it loads in firstly its fine however when going into a challenge n shi, can
