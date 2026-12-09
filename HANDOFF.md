@@ -1,3 +1,17 @@
+SCHIZO SHXSTA: THE SHXSTA CHEAT RANDOMISES BOARD FLIPS AND SHOWS A LABEL OVER THE HEAD (2026-12-09, branch `shxsta-schizo` from main
+  fce2d337, worktree ..\.CLAUDE WORKSPACES\skate3-ce-shxsta (.deps / local are junctions: rmdir them, never a recursive delete); user:
+  "change the shxsta cheat code to randomise the flip rotations and put a big label over the player character's head saying schizo
+  shxsta", then "just push the cheat to main"). Details: research/CHEAT_CODES.md shxsta row.
+- Flips: `anim::input::random_flip_trick` (gesture_mapping.cpp) swaps a selected board flip for a random one of the ten (nollie ones
+  among themselves); `ActionHost::host_random_flip` (set per tick by `GraphSkater::set_random_flips`) applies it in
+  CreateTrickIntentFromGesture's begin unless there is an authored override, DarkCatch or Underflip. main.cpp control_tick gates it:
+  cheat on, not a demo playback, not connected / in an online game. Log `CHEAT shxsta flip A -> B`. The 6'8" pass is kept.
+- Label: `park_editor::append_overhead_label` (park_editor_host.hpp; append_label's glyph loop split out, stock labels unchanged),
+  "SCHIZO SHXSTA" pink over a shadow, 0.6 m over the drawn Head, through set_park_labels (merged with online name tags).
+- `--cheat CODE` test switch (entered once per process). Unit tests: input_unit_tests (random_flip_trick), cheat_codes_tests (popup text).
+- NOT checked: a hidden run with the cheat (label screenshot, flip log), the full ctest run, play by hand; no test folder made. Pushed
+  on the user's word once the build compiled.
+
 OBJECT DROPPER DOES NOT PAUSE TIME: THE SKATE.PARK EDITOR TICKS THE GAME TOO (2026-12-09, branch `dropper-time` from main f62972c2,
   worktree ..\.CLAUDE WORKSPACES\skate3-ce-dropper-time (.deps / local are junctions to the main checkout's: rmdir them, never a
   recursive delete); user: "make it so object dropper dont pause time"). Details: research/OBJECT_DROPPER.md "Update (2026-12-09".
