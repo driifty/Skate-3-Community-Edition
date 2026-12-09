@@ -12,7 +12,7 @@ MOVABLE HUD: 16:9 HUD AREA (2026-12-09, branch `ce-bugs-dec09` at CE main 599d15
 - Checks: ctest rendering_scene + mods_builtin (page row, saved, 21:9 area / FPS counter / controller cam, HUD rebuilt at -181 and
   0, 4:3, mod off); hidden 21:9 Party Play 1-Up on / off: on, the leaderboard and Set a Score line up in the 16:9 frame; off, the
   leaderboard is 181 units out at the edge and Set a Score is not (the mismatch). NOT RUN: a real maximised / resized window by hand.
-- State: on the branch, not merged.
+- State: MERGED into CE main on the user's word ("Yes, merge it", 2026-12-09). Not pushed.
 
 LAUNCHER: SUPPORT US BUTTON (2026-12-09, branch `support-us` from CE main a91eb236, the CE main session; user: "on the launch page
   in the bottom right add a orange button that says support us and has a link here https://ko-fi.com/skate3community").
