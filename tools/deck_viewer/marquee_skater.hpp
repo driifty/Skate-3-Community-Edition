@@ -185,16 +185,26 @@ inline MarqueeSkater build_marquee_skater(const assets::BigArchive& marquee, std
     auto order = db.model_order;     // slot-name order, as Edit Skater composes (the joint table follows it)
     std::stable_sort(order.begin(), order.end(), [&](std::uint64_t a, std::uint64_t b) { return db.models.at(a).slot < db.models.at(b).slot; });
     for (const auto asset : order) {
-        const auto& m = db.models.at(asset);
-        if (!m.lod0_arena) continue;
-        const std::string folder = root + "model/" + std::string(recipe) + "/" + m.slot + "/";
+        const auto& model = db.models.at(asset);
+        if (!model.lod0_arena) continue;
+        const std::string folder = root + "model/" + std::string(recipe) + "/" + model.slot + "/";
+        std::vector<std::uint8_t> rx2;
+        try { rx2 = read(marquee_id_path(folder, model.lod0_arena)); }
+        catch (const std::exception& e) { out.notes.push_back(model.slot + ": " + e.what()); continue; }
+        // ==== classic worlds ==== a part of several meshes (a Skate 1 car body: two) is read mesh by mesh, each its own part
+        // ("<Slot>_<n>" after the first) with the n-th <matinst>'s first material (the last <matinst>'s when it has fewer)
+        const std::size_t meshes = category == "marquee" ? 1 : std::max<std::size_t>(1, assets::cas_part_mesh_count(rx2));
+        for (std::size_t mesh = 0; mesh < meshes; ++mesh) {
+        auto m = model;
+        if (mesh) m.slot += "_" + std::to_string(mesh);
         assets::CasPartGeometry g;
-        try { g = assets::read_cas_part_geometry(read(marquee_id_path(folder, m.lod0_arena)), m.slot, false); }
+        try { g = assets::read_cas_part_geometry(rx2, m.slot, false, meshes > 1 ? std::optional<std::size_t>(mesh) : std::nullopt); }
         catch (const std::exception& e) { out.notes.push_back(m.slot + ": " + e.what()); continue; }
         g.morphs.clear();
         const assets::CasDbMaterial* material = nullptr;
-        if (!m.material_loops.empty() && !m.material_loops.front().empty())
-            if (const auto it = db.materials.find(m.material_loops.front().front()); it != db.materials.end()) material = &it->second;
+        const auto& loop = m.material_loops; // one per <matinst>: mesh n takes the n-th
+        if (!loop.empty() && !loop[std::min(mesh, loop.size() - 1)].empty())
+            if (const auto it = db.materials.find(loop[std::min(mesh, loop.size() - 1)].front()); it != db.materials.end()) material = &it->second;
         if (material) types.emplace_back("Retail_" + m.slot, material->shader);
         if (material) {
             assets::CasPartMaterialInput in;
@@ -225,8 +235,13 @@ inline MarqueeSkater build_marquee_skater(const assets::BigArchive& marquee, std
             parts.push_back(std::move(g));
             ropa.push_back(material && material->shader.size() > 5 && material->shader.ends_with("_ropa"));
         }
+        }
     }
-    if (parts.empty()) throw std::runtime_error(std::string(category) + " recipe " + std::string(recipe) + ": no part model could be read");
+    if (parts.empty()) {
+        std::string why; // each part's own reason
+        for (const auto& n : out.notes) why += (why.empty() ? " (" : "; ") + n;
+        throw std::runtime_error(std::string(category) + " recipe " + std::string(recipe) + ": no part model could be read" + (why.empty() ? "" : why + ")"));
+    }
     std::vector<const assets::CasPartGeometry*> raw;
     for (const auto& p : parts) raw.push_back(&p);
     out.model = assets::compose_cas_skater(raw, assets::CasMorphValues{}, {}, ropa);

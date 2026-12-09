@@ -86,7 +86,11 @@ struct CasPartGeometry {
 };
 // hair_uv2: a Hair part must carry TEXCOORD_1 (the CAS hair's secondary UVs, glb_to_skater); a marquee character's "Hair" slot may
 // be anything (the Deerman's head has none: it gets zero secondary UVs like every other slot without the stream).
-CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::string_view slot, bool hair_uv2 = true);
+// ==== classic worlds ==== mesh_index: read that one of the part's meshes (a Skate 1 car body is two), without morphs; unset: the part
+// must have exactly one. cas_part_mesh_count: how many it has (0 when it cannot be read).
+CasPartGeometry read_cas_part_geometry(std::span<const std::uint8_t> rx2, std::string_view slot, bool hair_uv2 = true,
+                                       std::optional<std::size_t> mesh_index = std::nullopt);
+std::size_t cas_part_mesh_count(std::span<const std::uint8_t> rx2);
 
 // ==== online ==== what a Skate 2 game's skinning tables take from a part model (its pegasus::tRModelData, as the Rust port's
 // render.rs RenderModelData::parse reads it): the bone names and inverse bind matrices as stored (row vectors), the model's packed
