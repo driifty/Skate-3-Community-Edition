@@ -365,6 +365,7 @@ struct ShadowUniform {
     float host_weather_extra[4];  // x how much falls (host_weather.y is the sky's weight), y how broken the cloud deck is (0 one deck, 1 scattered), z a sunny sky's saturation, w After Rain's puddles
     float host_snow_ground[4];    // the ground under the player while snow lies (HostWeatherGround): its normal, d (n . x = d)
     float host_snow_reach[4];     // round X / Z, within (m), 1 = known (map.frag host_snow_buries)
+    std::uint32_t host_weather_parts[4]; // SKATE3_WEATHER_PARTS (diagnostic): map.frag's parts left out
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 // ==== weather ==== weather_fall.vert / weather_bolt.vert's block (renderer/shaders/weather.glsl, std140)
@@ -3200,7 +3201,8 @@ struct VulkanRenderer::Impl {
     // Dynamic Lighting on); a custom sky keeps its light level (a night sky stays night), its clouds that level's grey with a warm glow
     // of the town under them at night. HOST display choices, not retail data.
     // SKATE3_WEATHER_PARTS (diagnostic, the cost of each part): 1 no reflections (SSR), 2 no drops, 8 no history copy, 16 no burial in
-    // the snow's layer (map.frag host_snow_buries)
+    // the snow's layer (map.frag host_snow_buries), 32 no sky-cover lookups, 64 no wet ground, 128 no overcast relight (map.frag
+    // host_weather_parts: the same shader, the part skipped)
     static std::uint32_t weather_parts_off() {
         static const std::uint32_t off = [] { char* v = nullptr; std::size_t n = 0; std::uint32_t o = 0; if (_dupenv_s(&v, &n, "SKATE3_WEATHER_PARTS") == 0 && v) o = static_cast<std::uint32_t>(std::strtoul(v, nullptr, 10)); std::free(v); return o; }();
         return off;
@@ -3292,6 +3294,7 @@ struct VulkanRenderer::Impl {
         u.host_weather_extra[1] = std::clamp(w.broken, 0.f, 1.f);
         u.host_weather_extra[2] = shine * (1.f - night) * (0.6f + 0.4f * i); // a sunny day's deeper blue sky
         u.host_weather_extra[3] = std::clamp(w.puddles, 0.f, 1.f); // After Rain's puddles on ground that has dried
+        u.host_weather_parts[0] = weather_parts_off();
         for (std::size_t c = 0; c < 3; ++c) u.host_weather_flash[c] = w.flash_dir[c];
         if (weather_occl.valid) {
             u.host_weather_occl[0] = weather_occl.x - weather_occlusion_half;

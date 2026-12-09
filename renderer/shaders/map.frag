@@ -146,6 +146,8 @@ layout(set = 1, binding = 0, std140) uniform ShadowFrame { // set 1: the frame b
     // in the snow's layer there is buried in it (host_snow_buries)
     vec4 host_snow_ground;    // xyz its normal (unit, up), w d: the ground is n . x = d
     vec4 host_snow_reach;     // xy round world X / Z, z within (m), w 1 = known
+    uvec4 host_weather_parts; // x SKATE3_WEATHER_PARTS (diagnostic, each part's cost): 32 no sky-cover lookups (open), 64 no wet
+                              // ground, 128 no overcast relight (vk_renderer.cpp weather_parts_off)
 } s3_frame;
 
 // ==== skate 2 world ==== Skate 2's per-vertex fog (the Rust port's compute_fog_factor, environment_shading.rs): f = clamp(distance x
@@ -963,7 +965,7 @@ float host_weather_covered(vec2 uv, float y) {
 // like a rail ... the snow would get under"). Outside the map, or before it is drawn: open.
 float host_weather_open(vec3 p) {
     const vec4 o = s3_frame.host_weather_occl;
-    if (o.w == 0.0) return 1.0;
+    if (o.w == 0.0 || (s3_frame.host_weather_parts.x & 32u) != 0u) return 1.0;
     vec2 uv = (p.xz - o.xy) * o.z;
     if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return 1.0;
     const float texel = 1.0 / float(textureSize(sampler2D(host_weather_occlusion, shadow_point_sampler), 0).x);
@@ -1115,11 +1117,12 @@ vec2 host_rain_ripples(vec2 xz, float t, float rate) {
         for (int i = -1; i <= 1; ++i) {
             const vec2 c = cell + vec2(float(i), float(j));
             const vec2 h = wx_hash2(c);
-            const float phase = fract(t * (0.8 + 0.6 * h.y) * rate + h.x * 7.13);
             const vec2 d = xz - (c + h) * 0.5;
             const float r = length(d);
+            if (r > 0.5) continue; // (its rings never reach here: most of the nine cells, skipped before the sine and the exponential)
+            const float phase = fract(t * (0.8 + 0.6 * h.y) * rate + h.x * 7.13);
             const float x = (r - phase * 0.42) * 38.0;
-            const float fade = (1.0 - phase) * (1.0 - phase) * step(r, 0.5);
+            const float fade = (1.0 - phase) * (1.0 - phase);
             slope += d / max(r, 1e-4) * (sin(x) * exp(-0.05 * x * x) * fade);
         }
     return slope * 0.12;
@@ -1134,10 +1137,12 @@ vec3 host_weather_ssr(vec3 p, vec3 r, float spread, int steps, float growth, out
     const mat4 pv = s3_frame.host_prev_view_projection;
     const vec4 c0 = pv * vec4(p, 1.0);
     if (c0.w <= 0.1 || c0.w > 130.0) return vec3(0.0); // far ground: the live cube / the clouds
+    // (the clip position is linear along the ray: c0 + cr t, one multiply-add a step instead of the whole matrix)
+    const vec4 cr = pv * vec4(r, 0.0);
     float t = 0.03 + 0.004 * c0.w, dt = 0.1 + 0.014 * c0.w, last = 0.0;
     vec2 hit = vec2(-1.0);
     for (int i = 0; i < 16 && i < steps; ++i) {
-        const vec4 c = pv * vec4(p + r * t, 1.0);
+        const vec4 c = c0 + cr * t;
         if (c.w <= 0.1) break;
         const vec2 uv = c.xy / c.w * 0.5 + 0.5;
         if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) break;
@@ -1149,11 +1154,11 @@ vec3 host_weather_ssr(vec3 p, vec3 r, float spread, int steps, float growth, out
                 float a = last, b = t;
                 for (int k = 0; k < 4; ++k) {
                     const float m = 0.5 * (a + b);
-                    const vec4 cm = pv * vec4(p + r * m, 1.0);
+                    const vec4 cm = c0 + cr * m;
                     const float sm = textureLod(sampler2D(host_prev_depth, shadow_point_sampler), cm.xy / cm.w * 0.5 + 0.5, 0.0).r;
                     if (cm.w - cm.z / max(sm, 1e-7) > 0.0) b = m; else a = m;
                 }
-                const vec4 cb = pv * vec4(p + r * b, 1.0);
+                const vec4 cb = c0 + cr * b;
                 hit = cb.xy / cb.w * 0.5 + 0.5;
                 t = b;
             }
@@ -2835,7 +2840,8 @@ void main() {
             // the sky's share and half the dimmed sun's, so shaded snow under an overcast stays white. A Skate 1 / 2 lightmap that reads
             // near zero here (Skate 2's light is in its terrain colour) gets a flat overcast instead.
             float level = weather_light;
-            if (world_receiver && !host_dynamic && m.y != 0u && !host_emissive_material && s3_frame.host_weather.y > 0.0) {
+            if (world_receiver && !host_dynamic && m.y != 0u && !host_emissive_material && s3_frame.host_weather.y > 0.0 &&
+                (s3_frame.host_weather_parts.x & 128u) == 0u) {
                 const bool foreign = (m2.w & FLAG_SKATE2_LIGHTMAP) != 0u;
                 const vec3 lm = foreign ? lightmap : textureLod(sampler2D(textures[nonuniformEXT(m.y)], samplers[1]), lightmap_uv, 0.0).rgb;
                 const float foreign_scale = foreign ? host_foreign_baked_scale((m3.z & SKATE1_RAMP_BIT) != 0u) : 1.0;
@@ -2868,7 +2874,7 @@ void main() {
             // After Rain (2026-12-08, user: "it should basically be fully dried up ... have intermittant puddles"): the film of water
             // has dried (wet 0); puddles stay in the high places of the puddle field on flat open ground, as many as its Wetness
             const float pools = ground ? s3_frame.host_weather_extra.w * shelter : 0.0;
-            if (wet > 0.0 || pools > 0.0) {
+            if ((wet > 0.0 || pools > 0.0) && (s3_frame.host_weather_parts.x & 64u) == 0u) {
                 // Water runs off a slope: the steeper it is (tilt 0 flat .. 1 at about 40 degrees) the more it is wet only in patches,
                 // runnels stretched down the slope, with no standing water (user, 2026-12-05: "slopes should get spotty rain scale it
                 // based on the slop like angle"). Flat ground: soaked evenly, standing water in the low patches of a noise (more of it
@@ -2884,8 +2890,9 @@ void main() {
                     soak = wet * mix(1.0, 0.15 + 0.85 * spots, tilt);
                 }
                 const float flat_up = smoothstep(0.975, 0.995, wn.y);
-                // the puddle field (render/weather.hpp WeatherSystem::puddle_field has the same numbers, for the spray: keep them in step)
-                const float field = wx_fbm(world_position.xz * 0.16) + 0.25 * wx_noise(world_position.xz * 1.3);
+                // the puddle field (render/weather.hpp WeatherSystem::puddle_field has the same numbers, for the spray: keep them in step);
+                // read only where it can show (flat_up, After Rain's damp edges from 0.965): ==== weather ==== cost, walls and slopes skip it
+                const float field = wn.y > 0.965 ? wx_fbm(world_position.xz * 0.16) + 0.25 * wx_noise(world_position.xz * 1.3) : 0.0;
                 float puddle = flat_up * smoothstep(0.64, 0.71, field + 0.22 * (s3_frame.host_weather_ground.y - 1.0) + 0.1 * s3_frame.host_weather_ground.w) * wet;
                 if (pools > 0.0) {
                     // After Rain's: where the field passes the Wetness's level (WeatherSystem::puddle_threshold / puddle_at: about 2 % of
@@ -2900,34 +2907,42 @@ void main() {
                 }
                 vec3 lin = host_tone_in(colour);
                 lin *= mix(1.0, 0.45, soak * mix(0.4, 1.0, up)) * mix(1.0, 0.45, puddle); // water over the surface: darker, the reflection shows
-                // the reflecting surface: rain rings in the water, a little unevenness on the rest
-                vec3 rn = wn;
-                if (puddle > 0.0 && s3_frame.host_weather.x >= 2.0) {
-                    const vec2 slope = host_rain_ripples(world_position.xz, s3_frame.host_weather.z, 0.6 + 0.8 * s3_frame.host_weather_ground.w) * s3_frame.host_weather_extra.x;
-                    rn = normalize(rn - vec3(slope.x, 0.0, slope.y) * puddle);
-                }
-                const vec2 bump = vec2(wx_noise(world_position.xz * 3.1), wx_noise(world_position.xz * 3.1 + 7.7)) - 0.5;
-                rn = normalize(rn + vec3(bump.x, 0.0, bump.y) * (0.035 * (1.0 - puddle)));
-                vec3 r = reflect(-to_camera, rn);
-                r.y = max(r.y, 0.02);
-                r = normalize(r);
-                const float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(rn, to_camera), 0.0, 1.0), 5.0);
-                // (shinier than water's own Fresnel alone at a skater's viewing angles: the user's wet floor is to read as shiny, a
-                // little less so since 2026-12-05: "make the rain a little less shiny")
                 // Only a film of water reflects: damp ground (a dry patch's edge, the dry spots on a slope, ground still soaking in or
-                // drying) is darker but matte (user, 2026-12-05: "in dry patches the floor is still reflective").
-                const float strength = soak * up * smoothstep(0.35, 0.75, soak) * mix(0.12 + 0.45 * fresnel, mix(0.32, 0.85, fresnel), puddle);
-                if (strength > 0.03) {
-                    float found = 0.0;
-                    vec3 seen = vec3(0.0);
-                    if (pc.camera_position.w == 0.0) {
-                        const bool water = puddle > 0.5;
-                        seen = host_weather_ssr(world_position + wn * 0.02, r, water ? 0.0 : mix(0.03, 0.0, puddle), water ? 16 : 10, water ? 1.28 : 1.45, found);
+                // drying) is darker but matte (user, 2026-12-05: "in dry patches the floor is still reflective"). The reflection's
+                // strength is film x (Fresnel's share, at most 0.85): where that cannot pass 0.03 (walls, damp spots) none of the
+                // reflection is worked out (==== weather ==== cost: the same picture).
+                const float film = soak * up * smoothstep(0.35, 0.75, soak);
+                if (film * 0.85 > 0.03) {
+                    // the reflecting surface: rain rings in the water, a little unevenness on the rest
+                    vec3 rn = wn;
+                    if (puddle > 0.0 && s3_frame.host_weather.x >= 2.0) {
+                        const vec2 slope = host_rain_ripples(world_position.xz, s3_frame.host_weather.z, 0.6 + 0.8 * s3_frame.host_weather_ground.w) * s3_frame.host_weather_extra.x;
+                        rn = normalize(rn - vec3(slope.x, 0.0, slope.y) * puddle);
                     }
-                    // where the ray leaves the picture: the live cube (Live Reflections), else the clouds
-                    const vec3 away = s3_host_live_reflect ? textureLod(samplerCube(host_reflect_map, samplers[2]), r, 1.0 + 3.0 * (1.0 - puddle)).rgb
-                                                           : host_weather_clouds(s3_frame.host_weather_fog.rgb, r);
-                    lin = mix(lin, host_tone_in(mix(away, seen, found)), clamp(strength, 0.0, 1.0));
+                    const vec2 bump = vec2(wx_noise(world_position.xz * 3.1), wx_noise(world_position.xz * 3.1 + 7.7)) - 0.5;
+                    rn = normalize(rn + vec3(bump.x, 0.0, bump.y) * (0.035 * (1.0 - puddle)));
+                    vec3 r = reflect(-to_camera, rn);
+                    r.y = max(r.y, 0.02);
+                    r = normalize(r);
+                    const float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(rn, to_camera), 0.0, 1.0), 5.0);
+                    // (shinier than water's own Fresnel alone at a skater's viewing angles: the user's wet floor is to read as shiny, a
+                    // little less so since 2026-12-05: "make the rain a little less shiny")
+                    const float strength = film * mix(0.12 + 0.45 * fresnel, mix(0.32, 0.85, fresnel), puddle);
+                    if (strength > 0.03) {
+                        float found = 0.0;
+                        vec3 seen = vec3(0.0);
+                        if (pc.camera_position.w == 0.0) {
+                            const bool water = puddle > 0.5;
+                            seen = host_weather_ssr(world_position + wn * 0.02, r, water ? 0.0 : mix(0.03, 0.0, puddle), water ? 16 : 10, water ? 1.28 : 1.45, found);
+                        }
+                        // where the ray leaves the picture: the live cube (Live Reflections), else the clouds (not looked up where the
+                        // picture has the whole of it)
+                        vec3 away = vec3(0.0);
+                        if (found < 1.0)
+                            away = s3_host_live_reflect ? textureLod(samplerCube(host_reflect_map, samplers[2]), r, 1.0 + 3.0 * (1.0 - puddle)).rgb
+                                                        : host_weather_clouds(s3_frame.host_weather_fog.rgb, r);
+                        lin = mix(lin, host_tone_in(mix(away, seen, found)), clamp(strength, 0.0, 1.0));
+                    }
                 }
                 colour = tone_out(lin);
             }
