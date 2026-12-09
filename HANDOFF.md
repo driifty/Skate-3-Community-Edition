@@ -10,7 +10,7 @@
   both dropped it at tick 0 after 15 s and the 1-Up played on in step (before: 80 s held until the probe quit).
 - NOT RUN: the hold limit in a real round; a real joiner stopping mid-fade. The user's own stall was never reproduced (same-map
   joiners with Round Lock 1 / 2 worked); Spot Battles have no such limit.
-- State: committed on `ce-bugs-dec09`, NOT merged into CE main yet. Not pushed.
+- State: MERGED into CE main on the user's word ("Yes, merge it", 2026-12-09). Not pushed.
 
 RESOLUTION + RESOLUTION SCALE; WORLD SHADER SPLIT MEASURED (2026-12-09, branch `ce-bugs-dec09` after CE main c115f404;
   user: "add the option in the video settings for allowing both resolution picking between normal reses, and also add a resoultion
