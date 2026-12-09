@@ -134,6 +134,27 @@ public:
         return file;
     }
 
+    // ==== demo names ==== (Rename Demo, user 2026-12-09) a typed name as a demo file's name (without ".s3demo"): spaces and dots
+    // trimmed from both ends (Windows drops trailing ones), then refused (nullopt, `why` says it) if empty, if it holds a character
+    // Windows does not allow in a file name (\ / : * ? " < > | or a control character), or if it is a device name (CON, NUL, COM1 ...).
+    static std::optional<std::string> clean_name(std::string_view typed, std::string* why = nullptr) {
+        const auto say = [&](std::string text) { if (why) *why = std::move(text); return std::nullopt; };
+        std::size_t a = 0, b = typed.size();
+        while (a < b && (typed[a] == ' ' || typed[a] == '.')) ++a;
+        while (b > a && (typed[b - 1] == ' ' || typed[b - 1] == '.')) --b;
+        std::string name(typed.substr(a, b - a));
+        if (name.empty()) return say("the name is empty");
+        for (const char c : name)
+            if (static_cast<unsigned char>(c) < 0x20 || std::string_view("\\/:*?\"<>|").find(c) != std::string_view::npos)
+                return say(std::string("a file name cannot hold ") + c);
+        std::string upper = name.substr(0, name.find('.'));
+        for (auto& c : upper) c = static_cast<char>(c >= 'a' && c <= 'z' ? c - 32 : c);
+        const bool device = upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL" ||
+                            (upper.size() == 4 && (upper.starts_with("COM") || upper.starts_with("LPT")) && upper[3] >= '1' && upper[3] <= '9');
+        if (device) return say(name + " is a name Windows keeps for itself");
+        return name;
+    }
+
 private:
     bool on_ = false;
     Header header_;

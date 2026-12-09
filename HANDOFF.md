@@ -1,3 +1,15 @@
+DEMOS: RENAME DEMO AFTER A SAVE (2026-12-09, branch `ce-bugs-dec09` at CE main 3d222ace; user: "after a demo is saved allow the user
+  popup the text input thing to type where it has the default text that a demo gets set too and allow the user to change it ...
+  Saving Run.... saved run (wait like half a second so they read saved run) then text input come up with a title saying "Rename Demo"").
+- main.cpp: a save the game named itself (F9 / F10 into the demos folder; not --demo-record's file) sets demo_rename_file when it
+  is on disk; 0.5 s later (steady clock, waiting out menus / other typed entries) PauseMenuHost::open_demo_name opens "Rename Demo:
+  <name>" over the running game (a TextEntryPopup like the online chat: keyboard only, Enter renames, Esc keeps). History::clean_name
+  (history.hpp) trims and refuses empty / \ / : * ? " < > | / device names; an existing name is refused; a notice says the outcome.
+- Checks: ctest demo_file_tests (clean_name); hidden Party Play 1-Up with F10 at frame 700: "your last run" saved, the box opened with
+  its name, typed name + enter_code renamed University-...-run.s3demo to "Kickflip Line One.s3demo", "Demo renamed" notice
+  (screens in the CE notes). NOT RUN: real F9 presses by hand, Esc by hand.
+- State: on the branch, not merged.
+
 MOVABLE HUD: 16:9 HUD AREA (2026-12-09, branch `ce-bugs-dec09` at CE main 599d1522; user: "the widescreen fix breaks with the ui
   placement where its supposed to be 16:9 which it is when it loads in firstly its fine however when going into a challenge n shi, can
   we make it so the area for rendering UI elements can be forced to 16:9 in the hud location UI"). Details: research/modding/MOVABLE_HUD.md

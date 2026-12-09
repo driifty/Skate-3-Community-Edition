@@ -25,6 +25,12 @@ round ends, a turn less than ten seconds old does not count as "the last" yet: F
 is kept while the challenge goes on and for 20 seconds after it ends; with no run to save, F10 is the last two minutes as before.
 A round of more than five minutes keeps its last five minutes of picture (all of its inputs are kept).
 
+**Rename Demo** (2026-12-09): half a second after the saved notice, a "Rename Demo" box comes up over the game (the game's text
+entry, as the online chat's) with the name the demo was saved under. Type a new name and press **Enter** to rename the file, or
+**Esc** to keep the name. The game goes on meanwhile; the keyboard types into the box (the pad still plays). A name a file cannot
+have (empty, `\ / : * ? " < > |`, CON / NUL ...) or one another demo already has is refused and the old name kept, with a notice
+saying why. Not for `--demo-record`'s file.
+
 - The files are `demos\<map>-<date>-<time>.s3demo` (F10: `...-buffer.s3demo`) beside `skate 3.exe` (the dev viewer:
   `local\demos` in its working folder).
 - A clip ends with its map: going to another district or reloading the map saves a clip that is still open, and the new

@@ -222,6 +222,18 @@ int main() {
         check(throws(dir / "broken.s3demo"), "damaged packed ticks are refused");
         std::ofstream(dir / "cutv2.s3demo", std::ios::binary) << v2text.substr(0, v2text.find('\n', data_at) + 40);
         check(throws(dir / "cutv2.s3demo"), "a v2 file cut inside its ticks is refused");
+
+        // ==== demo names ==== Rename Demo's typed name as a file name
+        std::string why;
+        check(demo::History::clean_name("  My Best Line  ") == std::string("My Best Line"), "a typed name keeps its words, trimmed");
+        check(demo::History::clean_name("kickflip.") == std::string("kickflip") && demo::History::clean_name("v1.2 line") == std::string("v1.2 line"),
+              "trailing dots go (Windows drops them), dots inside stay");
+        check(!demo::History::clean_name("   ", &why) && why == "the name is empty", "an empty name is refused");
+        check(!demo::History::clean_name("a/b", &why) && why == "a file name cannot hold /" && !demo::History::clean_name("what?"),
+              "characters a file name cannot hold are refused");
+        check(!demo::History::clean_name("con") && !demo::History::clean_name("COM3") && !demo::History::clean_name("nul.txt") &&
+                  demo::History::clean_name("COM10") && demo::History::clean_name("console"),
+              "Windows device names are refused, longer names that start like them are not");
     } catch (const std::exception& e) {
         std::cout << "  FAIL exception: " << e.what() << '\n';
         ++failures;

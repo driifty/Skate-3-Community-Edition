@@ -1156,7 +1156,7 @@ public:
     // the one taking keys now (null: none); the host feeds it the window's key queue (TextEntryPopup::key). A new typed entry
     // goes in this list, not into its own key handling.
     assets::TextEntryPopup* typing()const{
-        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get(),swap_name_.get(),settings_entry_.get(),search_entry_.get(),mods_entry_.get(),cas_hex_entry_.get(),party_entry_.get()})if(entry&&entry->entering())return entry; // ==== skater setups ==== a setup's name; a settings row's text
+        for(auto* entry:{cheat_entry_.get(),name_entry_.get(),save_park_.get(),chat_entry_.get(),swap_name_.get(),settings_entry_.get(),search_entry_.get(),mods_entry_.get(),cas_hex_entry_.get(),party_entry_.get(),demo_name_entry_.get()})if(entry&&entry->entering())return entry; // ==== skater setups ==== a setup's name; a settings row's text; ==== demo names ====
         return nullptr;}
     // Extras > Enter Cheat Code: the accepted text reaches extras_screen()->on_code.
     assets::ExtrasScreen* extras_screen()const{return extras_;}
@@ -1247,6 +1247,19 @@ public:
     bool chat_typing()const{return chat_entry_&&chat_entry_->entering();}
     void chat_input(assets::FeInput in){if(chat_typing()&&chat_entry_->input(in))chat_entry_->close();}
     void close_chat(){if(chat_typing()){chat_entry_->cancel();chat_entry_->close();}}
+    // ==== demo names ==== (user, 2026-12-09: "after a demo is saved allow the user popup the text input thing to type where it has the
+    // default text that a demo gets set too and allow the user to change it ... with a title saying "Rename Demo"") the same keyboard
+    // stand-in over the running game as the chat (not a pause state: main.cpp feeds it the keyboard, Enter accepts, Esc keeps the
+    // name), opened with the saved demo's name; `done` gets the text as typed. A pause state opening takes it down (the name stays).
+    bool open_demo_name(const std::string& name,std::function<void(const std::string&)> done){
+        if(!demo_name_entry_||demo_name_entry_->is_open()||pause_fe->active())return false;
+        demo_name_entry_->max_length=std::max<std::size_t>(64,name.size());
+        demo_name_entry_->initial_text=[name]{return name;};
+        demo_name_entry_->accepted=std::move(done);
+        demo_name_entry_->open();return true;}
+    bool demo_name_typing()const{return demo_name_entry_&&demo_name_entry_->entering();}
+    void demo_name_input(assets::FeInput in){if(demo_name_typing()&&demo_name_entry_->input(in))demo_name_entry_->close();}
+    void close_demo_name(){if(demo_name_typing()){demo_name_entry_->cancel();demo_name_entry_->close();}}
     // The lines themselves are shown by the game's online event log at the top left (hud_eventlog_screen), as the Rust port's.
     // Edit Skaters: the UI slot of the player card's portrait (kPortraitWidth x kPortraitHeight RGBA), filled by the host.
     static constexpr std::uint32_t kPortraitWidth=128,kPortraitHeight=256;
@@ -1888,6 +1901,7 @@ public:
         if(cheat_entry_)report(*cheat_entry_);
         if(name_entry_)report(*name_entry_);
         if(chat_entry_)report(*chat_entry_);
+        if(demo_name_entry_)report(*demo_name_entry_);
         if(import_skater_)report(*import_skater_);
         if(create_skater_)report(*create_skater_);
     }
@@ -2313,6 +2327,9 @@ public:
         if(chat_entry_&&chat_entry_->is_open()){
             if(pause_fe->active())close_chat();
             chat_entry_->update(dt);if(!pause_fe->active()&&!loading_outro)chat_entry_->render(pause_vertices,pause_batches);}
+        if(demo_name_entry_&&demo_name_entry_->is_open()){ // ==== demo names ==== Rename Demo, drawn as the chat's prompt
+            if(pause_fe->active())close_demo_name();
+            demo_name_entry_->update(dt);if(!pause_fe->active()&&!loading_outro)demo_name_entry_->render(pause_vertices,pause_batches);}
         if(reward_summary_&&reward_summary_->is_open()){reward_summary_->update(dt);if(!pause_fe->active()&&!loading_outro)reward_summary_->render(pause_vertices,pause_batches);} // ==== career chain ==== rewards
         if(milestone_unlock_&&milestone_unlock_->is_open()){milestone_unlock_->update(dt);if(!pause_fe->active()&&!loading_outro)milestone_unlock_->render(pause_vertices,pause_batches);} // ==== career story ==== milestone unlock
         if(teammate_unlock_&&teammate_unlock_->is_open()){teammate_unlock_->update(dt);if(!pause_fe->active()&&!loading_outro)teammate_unlock_->render(pause_vertices,pause_batches);
@@ -3236,6 +3253,11 @@ private:
                 chat_entry_->max_length=200;for(char c=0x20;c<0x7f;++c)chat_entry_->valid_characters+=c;
                 chat_entry_->accepted=[this](const std::string& line){if(chat_accepted)chat_accepted(line);};
             }catch(const std::exception& e){std::cerr<<"FE screen Popup (chat) unavailable: "<<e.what()<<'\n';}
+            try{ // ==== demo names ==== Rename Demo (open_demo_name): printable characters a file name may hold
+                demo_name_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*demo_name_entry_);
+                demo_name_entry_->title_id="#Rename Demo";
+                for(char c=0x20;c<0x7f;++c)if(std::string_view("\\/:*?\"<>|").find(c)==std::string_view::npos)demo_name_entry_->valid_characters+=c;
+            }catch(const std::exception& e){std::cerr<<"FE screen Popup (demo name) unavailable: "<<e.what()<<'\n';}
             try{ // ==== menu search ==== Tab over a list (open_search): 64 printable characters
                 search_entry_=std::make_unique<assets::TextEntryPopup>(context);configure_screen(*search_entry_);
                 set_search_entry(false);
@@ -4980,6 +5002,7 @@ private:
     bool search_is_code_=false;                            // ==== lobby codes ==== it takes a lobby code (open_lobby_code)
     assets::MenuSearch* search_target_=nullptr;            // the screen it was opened over
     std::unique_ptr<assets::TextEntryPopup> chat_entry_;  // ==== online chat ==== the chat prompt over the running game (open_chat)
+    std::unique_ptr<assets::TextEntryPopup> demo_name_entry_; // ==== demo names ==== Rename Demo over the running game (open_demo_name)
     std::unique_ptr<assets::ChoicePopup> park_popup_;     // ==== skate.Park ==== the TU3 option popups of the park flows
     std::unique_ptr<assets::ChoicePopup> end_popup_;      // ==== Party Play ==== 0xD5 / 0xD9 over the end options (open_end_popup)
     std::optional<bool> end_popup_answer_;
