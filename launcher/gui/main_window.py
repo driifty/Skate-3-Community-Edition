@@ -251,12 +251,16 @@ class MainWindow(QMainWindow):
             latest = result.latest.label() if result.latest else ""
             self.update_status.setText({"update": f"Update available: {latest}", "current": f"Up to date: {latest}",
                                         "unknown": f"This folder's build is not a GitHub release. Latest: {latest}",
-                                        "skipped": f"Skipped: {latest}", "none": "No releases on GitHub yet"}[result.status])
+                                        "skipped": f"Skipped: {latest}", "none": "No releases on GitHub yet",
+                                        "unsigned": f"{latest} is on GitHub but not signed yet"}[result.status])
             if result.status == "update" or (manual and result.status in ("unknown", "skipped")):
                 if self.services.launcher.running: self._pending_update = result  # asked when the game closes
                 else: self.offer_update(result)
             elif manual and result.status == "current":
                 QMessageBox.information(self, "Updates", f"You have the latest build: {latest}.")
+            elif manual and result.status == "unsigned":
+                QMessageBox.information(self, "Updates", f"{latest} is on GitHub but its signature (the sce-release .sig file) is not, "
+                                        "so it cannot be installed yet. Check again later.")
         def failed(exc: Exception) -> None:
             self.check_updates_button.setEnabled(True); self.update_status.setText(f"Could not check: {exc}")
             if manual: QMessageBox.warning(self, "Updates", str(exc))

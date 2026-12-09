@@ -378,7 +378,11 @@ LAUNCHER AUTO-UPDATER FROM GITHUB RELEASES, SIGNED (2026-12-08, branch `launcher
   after the normal close. The tray's Exit (QApplication.quit) probably has the same exit crash: not looked into.
 - Not done: a real GitHub release with a .sig (the next published playtest is the first); Roll back through the GUI (unit-tested only).
 - Video of the update (local fake GitHub): session notes ce-launcher-update.mp4.
-- State: committed on `launcher-updater` (user: "Commit it"); not merged into CE main.
+- State: in CE main since 8a4725fb (user: "Commit it", "merge into main").
+- 2026-12-09 follow-up (user: "the link for skate 3.exe should also search for skate.3.exe in the root folder as github changes that",
+  and an "Update failed ... not signed" box: v.0.2.0 = build 619025 went up without build-dist\sce-release-619025.sig, which matches
+  its exes): the launcher renames GitHub's skate.3.exe to skate 3.exe at start, or puts it over an older skate 3.exe when newer and a
+  playtest exe (game_folder.py take_github_game_name); a release without a .sig is "unsigned" and not offered. Pytest 260 on main.
 
 BETTER PARTY PLAY: SCORING BOXES ON / OFF (2026-12-07/08, branch `party-scoring-boxes` from GitHub main 84f0c238, worktree
   .claude/worktrees/party-scoring-boxes; user: "i want the actual retail scoring boxes to be visable on all the spot battles and 1upx",

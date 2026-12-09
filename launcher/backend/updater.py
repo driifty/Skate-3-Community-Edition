@@ -84,10 +84,15 @@ class Release:
     def download_size(self, files: tuple) -> int:
         return sum(self.assets[name].size for name in files if name in self.assets)
 
+    def signed(self) -> bool:
+        """It carries a signature (a .sig asset, or one in the notes); whether it verifies is checked at download."""
+        return bool(self.signature_url) or parse_signature(self.notes) is not None
+
 
 @dataclass(frozen=True)
 class CheckResult:
-    status: str                # update, current, unknown (the folder is not a release build), none (no releases), skipped
+    status: str                # update, current, unknown (the folder is not a release build), none (no releases), skipped,
+                               # unsigned (the latest has no signature yet: it cannot be installed, so it is not offered)
     latest: Release | None
     files: tuple = ()          # what an update would replace
     installed: Release | None = None
@@ -129,6 +134,8 @@ def plan_update(releases: list[Release], local: dict, skipped_tag: str = "", for
     files = tuple(name for name in SIGNED_FILES if name in local and name in latest.assets and latest.assets[name].sha256 != local[name])
     if not files:
         return CheckResult("current", latest, (), installed)
+    if not latest.signed():  # (user, 2026-12-09: v.0.2.0 went up without its .sig and the launcher offered it, then refused it)
+        return CheckResult("unsigned", latest, files, installed)
     if installed is None:
         return CheckResult("unknown", latest, files, None)
     if latest.tag and latest.tag == skipped_tag and not force:
