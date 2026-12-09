@@ -49,7 +49,9 @@ Test aids: `--weather KIND[,LEVEL]` (clear / snow / rain / storm / cloudy / sunn
 (`assets::set_weather_override`); `--weather-strike SECONDS[,METRES[,DEGREES]]` makes a lightning strike that many seconds into the
 scene, at that distance and bearing from the camera's view; `SKATE3_WEATHER_AB=1` (with `SKATE3_GPU_TIMING=1`) draws every other
 120-frame RENDER_STATS window without the weather (`mode weather` / `mode clear`: its GPU cost in one run);
-`SKATE3_WEATHER_PARTS` = 1 no reflections, 2 no drops, 8 no picture copy, 16 no burial in the snow's layer (each part's cost).
+`SKATE3_WEATHER_PARTS` = 1 no reflections, 2 no drops, 8 no picture copy, 16 no burial in the snow's layer, 32 no sky-cover
+lookups, 64 no wet ground, 128 no overcast relight, 1024 no cloud fallback, 2048 no ripples / bump, 4096 no puddle field, 8192 no
+march through the snow's layer (each part's cost; 32 and up through the frame block's `host_weather_parts`, the same shader).
 
 ## Presentation only
 
@@ -233,6 +235,41 @@ pairs after the first three), DownTown spawn, 2560 x 1440, MSAA 4 (the playtest'
 Most of it is the weather blocks in map.frag (the bigger shader for every world pixel); the reflections' march about 0.3..0.6 ms; the
 drops next to nothing (`SKATE3_WEATHER_PARTS`). A first version that switched the world onto Dynamic Lighting's live path for the
 overcast cost about +2.5 ms for rain.
+
+**Measuring it (2026-12-09).** `SKATE3_WEATHER_AB` changes the frame's feature mask every 120 frames, so the mask never holds the 90
+frames a map variant needs (research/PERFORMANCE.md 4.16): both of its windows draw with the base set (every block compiled in) and it
+shows only the work the weather does, not its weight in the shader (the table above). In play each weather draws with its own
+variant. So: one run per weather, `--frames` long enough for its variant (a cold compile of a new mask: ~2 minutes with
+`SKATE3_MAP_PIPELINE_WORKERS=3`, then from the pipeline cache in under a second), the RENDER_STATS windows after `MAP_VARIANT using
+off=X ... frame mask X` only; uncapped (`max_fps = 0`: at the playtest's 300 cap the clear windows idled the GPU and wandered
++-0.3 ms). University spawn, 1440p, MSAA 4, RTX 4070 Ti SUPER, CE playtest config, intensity 10, each figure two runs within 0.03 ms:
+
+| | Clear | Cloudy | Snow | Rain |
+| --- | --- | --- | --- | --- |
+| CE main 2347759e | 2.37 ms | 2.74 ms (+0.37) | 3.26 ms (+0.89) | 3.64 ms (+1.27) |
+| after (this change) | 2.37 ms | 2.68 ms (+0.31) | 3.19..3.22 ms (+0.83) | 3.41 ms (+1.04) |
+
+What makes Rain 10's cost (A/B on the base set with `SKATE3_WEATHER_PARTS`, each part's runtime work): the reflections' march ~0.20 ms,
+the puddle field with its puddles' longer march ~0.11, the rest of the wet ground ~0.15, the picture copy and depth resolve ~0.10,
+the sky-cover lookups ~0.03, the drops ~0.06; the cloud fallback, ripples, bump and the overcast relight ~0 each. Snow 10: the layer's
+march ~0.16 ms, the burial ~0.01.
+
+The changes (the picture is the same: the rain still with the new rain variant is pixel-identical to the base set; against CE main
+0.04 % of the pixels, single scattered ones in the reflections, the march's rounding):
+- **Variant split** (the most of it): map.frag `OFF_WEATHER_WET` (the wet ground: its film, puddles, ripples, reflections; off without
+  wet ground or After Rain's puddles) and `OFF_WEATHER_SNOW` (the lying snow: its cover, layer march, prints, the characters' burial;
+  off without lying snow), set by vk_renderer.cpp map_frame_off like the other bits. Rain's variant leaves out the snow's code, snow's
+  and Cloudy's the rain's (world variant binaries 1.30 MB -> 1.26 / 1.25 / 1.22 MB; the register counts stay 144..149, clear 128:
+  `SKATE3_SHADER_STATS=1`).
+- **The reflections' history**: a picture / depth pair per frame slot (the frame in slot f writes pair f, reads pair 1 - f with that
+  pair's own view-projection and validity); multisampled with no park post effects or AO, the scene pass resolves its depth straight
+  into the pair (MIN, as before) and only the picture is copied (no depth copy).
+- **Work the picture never shows, skipped**: the puddle field where the ground is not level enough for it (normal y <= 0.965), the
+  whole reflection set-up where film x 0.85 cannot pass the 0.03 cut, the cloud fallback where the picture has the whole reflection,
+  the ripples' cells whose rings cannot reach the pixel, the march once a segment starts at 45 m (found is 0 there); the march steps
+  the clip position linearly (c0 + cr t).
+- `SAMPLE_ZERO` for the pair's resolve was tried and dropped: it shows thin things (the string lights) in the reflections (0.6 % of
+  the pixels) for no measurable gain.
 
 ## Sound pack
 

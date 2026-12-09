@@ -251,7 +251,10 @@ mod as it's pretty big performance tank" (Graphics Overhaul). Section 8 has the 
   (2 workers, below-normal priority) once the mask has held 90 frames, the base set drawing meanwhile. Up to 8 sets kept while
   the map pipeline layout lives (when they are full, the set used longest ago goes, the GPU waiting once);
   `local/cache/map-variants.txt` lists the masks used, and the next run compiles the three most recent first, from the pipeline
-  cache (45-90 ms a set). The Water section's parts are mask bits too (OFF_OCEAN .. OFF_CREST, research/WATER.md 7c). A cold compile of a set takes ~16-29 s of two threads (the driver reads the whole
+  cache (45-90 ms a set). The Water section's parts are mask bits too (OFF_OCEAN .. OFF_CREST, research/WATER.md 7c), and the
+  weather's two heavy blocks (OFF_WEATHER_WET, OFF_WEATHER_SNOW, 2026-12-09: Rain 10 +1.27 -> +1.04 ms over Clear, research/modding/
+  WEATHER.md "Cost"). An A/B that flips the mask every RENDER_STATS window (`SKATE3_WEATHER_AB`, `SKATE3_CULL_AB`) never settles it:
+  both its windows draw with the base set. A cold compile of a set takes ~16-29 s of two threads (the driver reads the whole
   1.2 M-word shader whatever the constant), as the base set's cold compile does. `SKATE3_MAP_VARIANTS=0`: the base set only.
 - Picture: paused (`--start-paused`) 1440p screenshots, variants off against on (scratchpad pixcheck.ps1, Blender imgdiff): University
   (overhaul defaults; street lamps on; overhaul off), DownTown (defaults; Dynamic Lighting + lamps + heavy fog), snow sesh (a map

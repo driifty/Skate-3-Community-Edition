@@ -106,6 +106,21 @@ CE BUGS 2026-12-09: GENDER SWITCH KEEPS THE BOARD, REMOTE WHEELS ROLL + FLOOR SH
   branch's): assets/tests/foreign_cosmetics_tests.cpp diagnostics (SKATE3_MESH_OBJ_DIR / SKATE3_TOP_STYLES) and a rebuilt
   launcher/assets/runtime/SCEPatchRuntime.dll (2026-12-02).
 
+WEATHER: CHEAPER RAIN, SNOW AND CLOUDY (2026-12-09, branch `after-rain-dry` with CE main 2347759e merged in, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-after-rain; user: "can you now try and optimise all these especially the rain cause it's super
+  expensive"). Details and the measuring method: research/modding/WEATHER.md "Cost".
+- University spawn 1440p MSAA 4, each weather on its own map variant: Rain 10 +1.27 -> +1.04 ms over Clear (2.37 ms), Snow 10
+  +0.89 -> +0.83, Cloudy 10 +0.37 -> +0.31. The same picture (the rain variant pixel-identical to the base set; 0.04 % single pixels in
+  the reflections against CE main: the march's rounding).
+- map.frag OFF_WEATHER_WET / OFF_WEATHER_SNOW variant bits (vk_renderer.cpp map_frame_off): the wet ground and the lying snow compile
+  out when they cannot run (the most of the gain). The reflections' history is a pair per frame slot, the multisampled depth resolved
+  straight into it (no depth copy). Exact skips: puddle field off level ground, the reflection set-up under the 0.03 cut, the cloud
+  fallback on a hit, far ripple cells, the march past 45 m; linear clip stepping.
+- `SKATE3_WEATHER_AB` cannot show a variant's gain (it flips the mask every window: the base set draws both). Use one run per weather
+  past its variant's compile (`MAP_VARIANT using off=X ... frame mask X`), uncapped. New SKATE3_WEATHER_PARTS bits 32..8192.
+- Checks: below (ctest, weather_system, hidden runs: validation 0). Not tried: other maps, Storm / After Rain variants' timings (same
+  bits), a weaker GPU.
+
 WEATHER: THE WHEELS, TRUCKS AND SHOES ARE BURIED IN DEEP SNOW'S LAYER (2026-12-09, branch `after-rain-dry` at CE main 8a986ca5,
   worktree ..\.CLAUDE WORKSPACES\skate3-ce-after-rain; user: "cause of the POM on the floor for snow in low cam the wheels dont get
   occluded by the fake depth and look off is that something you can fix?"). Details: research/modding/WEATHER.md "Buried in the layer".
