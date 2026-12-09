@@ -493,7 +493,10 @@ IPOD list (8302E108 ids / 8302E048 names) is the right order, checked against th
   FixUpSmallString (RECOVERED from the movie's ActionScript: artist through mcChyron.testlength against artist._width, title
   and album through testlengthsmall against song._width; drop the last character and add "..." while the measuring field,
   autoSize left, is at least as wide) are done by the host too (`hud_central.cpp` fix_up_string). The measuring fields sit
-  below the screen, where the movie keeps them. `--menu-input nowplaying=TITLE;ARTIST;ALBUM` raises the card in a test run.
+  just under the card: off the screen only at the card's retail place. With the card moved up (Movable HUD) the last artist /
+  album measured showed under it (user 2026-12-09: "media is broken"): fix_up_string now empties and hides the field once it
+  has measured. `--menu-input nowplaying=TITLE;ARTIST;ALBUM` raises the card in a test run; with `--mod movable-hud=on` and
+  local/mod-data/movable-hud/storage.txt `layout n:3` + `custom1 s:music_display=0,-340,1` it is raised to where it showed.
 - Contacts (commit 63d0e11): take-off / landing Splices now follow their MixMap outputs per frame (pop 2, scrape
   7, ollie L4 12, land L4 13) with TU3's DMix triggers. Pop and take-off roll render. Ollie / land L4 stay at 0:
   RECOVERED their outputs are tied to SFXObj_Music (MixMap 0x40000010; in3 special audio state gives a -84 dB

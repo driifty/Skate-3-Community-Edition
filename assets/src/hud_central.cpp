@@ -97,6 +97,11 @@ std::u16string fix_up_string(AptInstance& mc, std::string_view measure, std::str
         words.pop_back();
         shown = words + u"...";
     }
+    // The measuring field is never seen in the game (the class's own state), but it sits just under the card: with the card moved up
+    // (Movable HUD, user 2026-12-09: "media is broken") the last artist / album measured showed below it. Empty and hidden once
+    // measured (the width above does not depend on either).
+    test->set_text(u"");
+    test->set_visible(false);
     return literal ? u"#" + shown : shown;
 }
 } // namespace

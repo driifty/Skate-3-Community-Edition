@@ -1,3 +1,41 @@
+CE BUGS 2026-12-09: GENDER SWITCH KEEPS THE BOARD, REMOTE WHEELS ROLL + FLOOR SHADE, EDIT SKATER TURNS EVERYWHERE, PRESET COLOURS DON'T
+  STICK, NO SKY AFTER EDIT SKATER, MAP VARIANTS COMPILE ON 6 THREADS AGAIN (branch `ce-bugs-dec09` from CE main 9ea20aff, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "switching
+  genderes resets trucks and wheels / other clients wheels dont roll in online / in edit skater ... sometimes in ours you cant [rotate] /
+  the preset colors gets stuck ... 3 at a time / spawning in the sky after exiting edit skater").
+- Gender: create_skater.cpp keep_board after the switch (board parts, colours 11/16/17/24/25, board graphic, truck / wheel feel).
+  research/CREATE_A_SKATER.md "Edit Skater fixes of 2026-12-09".
+- Rotation: CreateSkaterScreen::analog turns before the slider / mouse / rebuild returns.
+- Presets: colour_index matches a hex to its own preset first, nearest on clamped colours; the first press from no swatch lands on it.
+- Remote wheels: tools/deck_viewer/board_wheel_spin.hpp (+ tests; the skinned retail board's wheel joints by name),
+  DebugViewer::extra_actor_body_bounds, main.cpp's online board palette. research/ONLINE.md "The other players' wheels roll".
+- Remote floor shade (user: "other players online dont get AO on there on the floor"): map.frag / vk_renderer.cpp host_other_decks
+  (up to 8 boards' deck occlusion), DebugViewer::set_other_decks, main.cpp hands the drawn puppets' boards over.
+- Performance (user: "something in yesterdays playtest EATS performance my guess is the ram fix"): the playtest's first session after
+  the update drew the base set for minutes (its variant on 1 thread: 211 s). vk_renderer.cpp map_variant_workers and the start-up
+  compile: every hardware thread the free memory holds (user: "make shader compilation use as much as the CPU threads as available";
+  cold set 44 s with 15 workers, was 73-80 s with 6; warm 0.17 s). Measured: base set -12 % (default settings) / -3.5 % (the user's); GPU-bound, the world opaque pass
+  61 % of 2.6 ms; Performance Mode's set compiles in 6 s and runs 2.8x. Scope for shipping precompiled shaders: pipeline caches only
+  work on the same GPU + driver; recommended instead: boot on the small set and compile the full one behind it, then split the world
+  uber-shader per TU3 program. research/PERFORMANCE.md section 13.
+- Shader libraries (user: "could we pack some prequisites into the exe to make the compilation faster too" -> "Yes, build it"):
+  vk_renderer.cpp VK_EXT_graphics_pipeline_library: the two map fragment shaders compile once a set as libraries, the 12 pipelines link
+  them (depth write / compare dynamic: bind_map_pipeline; libraries freed with their last pipeline: destroy_map_pipeline); cache file
+  `-lib`; SKATE3_PIPELINE_LIBRARIES=0 = old path. 2 driver compiles a set instead of 12; same wall time on this 28-thread PC (variant
+  47.5 s), fewer threads / less memory gain most; cached variant 0.05 s (was 0.7 s); fps 488/490/491 (on/off/on); still frame 0 px
+  differ; validation clean for it. research/PERFORMANCE.md "Shader libraries".
+- Sky: main.cpp take_cas_enter grounds the return spot when Edit Skater opens. research/SPAWN_FIXES.md "Edit Skater return, again".
+- Now-playing card (user: "media is broken", a screenshot with the card moved up): the long-line measuring fields (43e241a9) sit
+  just under the card and showed the last artist / album once the Movable HUD raised it. hud_central.cpp fix_up_string empties and
+  hides them after measuring. research/SOUND_PROGRESS.md (now-playing popup).
+- Checks (hidden): Trucks Tight + red wheels kept across a switch to female; tank top presets red .. black all 10; mid-fall entry
+  grounded 79.02 -> 74.15; online (local 0.3.7 server, two hidden clients) the remote wheels roll and shade the floor;
+  ctest -E world_query_candidate 256/256. NOT run: rotation with a pad, the
+  Finish way back (writes the shared private/cas files).
+- WARNING: a hidden run on 2026-12-09 pressed Finish by accident: the CE clone's private/cas/record.txt (git-ignored, the dev
+  runs' Edit Skater mirror) was overwritten with a test skater (red wheels, Tight trucks); older copies of private/cas from
+  2026-11-30 are in the bug-fix session's scratch (cas.bak); the user was asked.
+- State: not committed; asking the user to commit and merge into CE main.
+
 MODS LIST UI OVERHAUL: CARDS WITH THE LAUNCHER'S ICONS, AN ICON GRID ON Y, THE MOUSE (2026-12-08, branch `mods-list-ui` from CE main
   67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-mods-ui; user: "right time to make a ui overhaul for the mods list, so this as the bg",
   "this is how its gonna look 1 way, also have just a icon list with a simular design language keep mods at the tops, clicking them

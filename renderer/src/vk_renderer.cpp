@@ -29,6 +29,7 @@
 #include <chrono>
 #include <optional>
 #include <map>
+#include <memory>
 #include <unordered_map>
 #include <deque>
 #include <stdexcept>
@@ -363,6 +364,10 @@ struct ShadowUniform {
     float host_weather_print[4];  // the shoe print (binding 24): x the width, y the length its texture covers (m), z its depth, w 1 = loaded
     float host_weather_prints[256][4]; // the footprints (the track map's G): centre X / Z, heading (rad about +y from +z), 1 left / -1 right
     float host_weather_extra[4];  // x how much falls (host_weather.y is the sky's weight), y how broken the cloud deck is (0 one deck, 1 scattered), z a sunny sky's saturation, w After Rain's puddles
+    // ==== online ==== (HOST, user 2026-12-09: "other players online dont get AO on there on the floor") the other players' boards'
+    // f_Deck_Matrix rows (map.frag s3_deck_occlusion), 3 a board; x of the count: how many
+    float host_other_decks[DeckOcclusionParams::kMaxOtherDecks * 3][4];
+    std::uint32_t host_other_deck_count[4];
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 // ==== weather ==== weather_fall.vert / weather_bolt.vert's block (renderer/shaders/weather.glsl, std140)
@@ -1402,7 +1407,8 @@ struct VulkanRenderer::Impl {
     // the most blocks, all of them off this frame too (a subset of its mask: everything that set leaves out could not have run), and
     // its own mask compiles only once it has held map_variant_settle_covered frames. The driver needs ~1 GB of memory for each
     // compile of the 1.2 M-word map.frag, and a user's session with weather / time of day met a new mask every few minutes: two
-    // threads compiling for most of the session and 8 sets kept took it past 10 GB. Now 4 sets and one compile thread.
+    // threads compiling for most of the session and 8 sets kept took it past 10 GB. Now 4 sets; a compile's workers follow the free
+    // memory (map_variant_workers: one thread, the RAM fix's first choice, left a new build on the base set for minutes).
     struct MapVariant { std::uint32_t off = 0; std::array<VkPipeline, mp_count> pipelines{}; std::uint64_t used = 0; };
     static constexpr std::size_t map_variants_max = 4;
     std::array<VkPipeline, mp_count> map_base{};
@@ -1430,6 +1436,51 @@ struct VulkanRenderer::Impl {
     // ==== memory ==== this thread's make_pipeline calls take the pipeline from the cache or return VK_NULL_HANDLE (no compile)
     static inline thread_local bool map_cache_only = false;
     bool pipeline_cache_control = false; // VkPhysicalDeviceVulkan13Features::pipelineCreationCacheControl enabled
+    // ==== shader libraries ==== (research/PERFORMANCE.md "Shader libraries") VK_EXT_graphics_pipeline_library: compile_map_pipelines
+    // compiles each of the two heavy map fragment shaders once a set, as a fragment-shader library, and every map pipeline that uses
+    // it links it with a small library of its own states (make_pipeline): 2 driver compiles of the map shader a set instead of 12.
+    // The shared library cannot hold a depth state of its own (the pipelines that share it differ in depth write and compare): those
+    // two are dynamic in it, and bind_map_pipeline sets them from the pipeline's record here. A library lives as long as the last
+    // pipeline linked from it (destroy_map_pipeline).
+    bool pipeline_libraries = false; // the extension (with fast linking) enabled; SKATE3_PIPELINE_LIBRARIES=0: whole compiles
+    using PipelineLibrary = std::shared_ptr<VkPipeline_T>;
+    struct MapFragmentLibrary { const std::uint32_t* words = nullptr; std::shared_future<PipelineLibrary> library; };
+    static inline thread_local const std::array<MapFragmentLibrary, 2>* map_fragment_libraries = nullptr; // compile_map_pipelines' workers
+    struct LinkedPipeline { PipelineLibrary fragment, rest; VkBool32 depth_write = VK_TRUE; VkCompareOp depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL; };
+    std::mutex linked_lock;
+    std::unordered_map<VkPipeline, LinkedPipeline> linked_pipelines;
+    std::atomic<bool> any_linked{false};
+    PipelineLibrary own_library(VkPipeline library) const {
+        return PipelineLibrary(library, [d = device](VkPipeline l) { vkDestroyPipeline(d, l, nullptr); });
+    }
+    // A map pipeline: linked from libraries or whole. Its record goes first (a new pipeline cannot reuse the handle while it is
+    // still alive), then the pipeline, then its libraries when no other pipeline holds them.
+    void destroy_map_pipeline(VkPipeline pipeline) {
+        if (!pipeline) return;
+        LinkedPipeline gone;
+        {
+            std::lock_guard lock(linked_lock);
+            const auto it = linked_pipelines.find(pipeline);
+            if (it != linked_pipelines.end()) { gone = std::move(it->second); linked_pipelines.erase(it); }
+        }
+        vkDestroyPipeline(device, pipeline, nullptr);
+    }
+    // Binds a map pipeline; a linked one also gets its depth write / compare (dynamic in the shared fragment library).
+    void bind_map_pipeline(VkCommandBuffer cb, VkPipeline pipeline) {
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        if (!any_linked.load(std::memory_order_acquire)) return;
+        VkBool32 write = VK_TRUE;
+        VkCompareOp compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
+        {
+            std::lock_guard lock(linked_lock);
+            const auto it = linked_pipelines.find(pipeline);
+            if (it == linked_pipelines.end()) return;
+            write = it->second.depth_write;
+            compare = it->second.depth_compare;
+        }
+        vkCmdSetDepthWriteEnable(cb, write);
+        vkCmdSetDepthCompareOp(cb, compare);
+    }
     struct RetainedMapPipelines {
         VkPipeline opaque{},blend{},hair_back{},hair_front{};
         VkPipelineLayout layout{};
@@ -1442,7 +1493,7 @@ struct VulkanRenderer::Impl {
     std::map<std::pair<std::size_t,std::size_t>,RetainedMapPipelines> retained_map_pipelines;
     void destroy_retained_map_pipelines(RetainedMapPipelines& p){
         for(auto pipeline:{p.opaque,p.blend,p.hair_back,p.hair_front,p.char_opaque,p.char_blend,p.char_blend_depth,p.park_foreground,p.park_mask,p.park_char_mark,p.ghost_depth,p.ghost_blend,p.reflect,p.depth_prepass})
-            if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);
+            destroy_map_pipeline(pipeline);
         forget_map_layout(p.layout);
         if(p.layout)vkDestroyPipelineLayout(device,p.layout,nullptr);
         if(p.descriptors)vkDestroyDescriptorSetLayout(device,p.descriptors,nullptr);
@@ -1465,15 +1516,15 @@ struct VulkanRenderer::Impl {
         PushConstants pass = push;
         if (char_blend_depth_pipeline && core) {
             pass.mode[3] = 2u;
-            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_blend_depth_pipeline);
+            bind_map_pipeline(cb, char_blend_depth_pipeline);
             vkCmdPushConstants(cb, map_layout, stages, 0, sizeof pass, &pass);
             draw();
         }
         pass.mode[3] = 0u;
         vkCmdPushConstants(cb, map_layout, stages, 0, sizeof pass, &pass);
-        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hair_back_faces);
+        bind_map_pipeline(cb, hair_back_faces);
         draw();
-        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hair_front_faces);
+        bind_map_pipeline(cb, hair_front_faces);
         draw();
         vkCmdPushConstants(cb, map_layout, stages, 0, sizeof push, &push);
     }
@@ -1817,6 +1868,46 @@ struct VulkanRenderer::Impl {
                 }
                 std::cout << "SHADER_STATS " << (shader_stats ? "on" : "requested, but VK_KHR_pipeline_executable_properties is missing") << '\n';
             }
+        }
+        // ==== shader libraries ==== (research/PERFORMANCE.md "Shader libraries") with fast linking only: a driver that compiles at
+        // link time would compile every pipeline whole again
+        VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT library_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
+        {
+            char* env = nullptr;
+            std::size_t env_size = 0;
+            const bool off = _dupenv_s(&env, &env_size, "SKATE3_PIPELINE_LIBRARIES") == 0 && env && *env == '0';
+            std::free(env);
+            std::uint32_t extension_count = 0;
+            vkEnumerateDeviceExtensionProperties(physical, nullptr, &extension_count, nullptr);
+            std::vector<VkExtensionProperties> available(extension_count);
+            vkEnumerateDeviceExtensionProperties(physical, nullptr, &extension_count, available.data());
+            const auto has = [&](const char* name) {
+                return std::any_of(available.begin(), available.end(), [&](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; });
+            };
+            const char* why = nullptr;
+            if (off) why = "off (SKATE3_PIPELINE_LIBRARIES=0)";
+            else if (!has(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) || !has(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME)) why = "unsupported";
+            else {
+                VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
+                VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+                features.pNext = &have;
+                vkGetPhysicalDeviceFeatures2(physical, &features);
+                VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT library_props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_PROPERTIES_EXT};
+                VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+                properties.pNext = &library_props;
+                vkGetPhysicalDeviceProperties2(physical, &properties);
+                if (!have.graphicsPipelineLibrary) why = "unsupported (no graphicsPipelineLibrary)";
+                else if (!library_props.graphicsPipelineLibraryFastLinking) why = "off (no fast linking)";
+            }
+            pipeline_libraries = why == nullptr;
+            if (pipeline_libraries) {
+                device_extensions.push_back(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
+                device_extensions.push_back(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME);
+                library_features.graphicsPipelineLibrary = VK_TRUE;
+                library_features.pNext = enabled.pNext;
+                enabled.pNext = &library_features;
+            }
+            std::cout << "PIPELINE_LIBRARIES " << (why ? why : "on") << '\n';
         }
         VkDeviceCreateInfo info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         info.pNext = &enabled;
@@ -2478,7 +2569,16 @@ struct VulkanRenderer::Impl {
                              const VkPipelineColorBlendAttachmentState* blend_state = nullptr, // exact blend (the spline ribbons)
                              bool single_sampled = false, VkFrontFace front_face = VK_FRONT_FACE_COUNTER_CLOCKWISE, // HOST: the reflection cube
                              VkFormat colour_attachment = VK_FORMAT_UNDEFINED) { // ==== TAS tools ==== another target's format (a swapchain's)
-        VkShaderModule v = module(vs), f = module(fs);
+        // ==== shader libraries ==== a heavy map fragment shader this set compiles once (compile_map_pipelines): wait for it here
+        // (another worker compiles it) and link it below; none (a cache-only check that missed it): no pipeline either
+        PipelineLibrary fragment_library;
+        if (map_fragment_libraries && !dynamic_depth_test)
+            for (const auto& shared : *map_fragment_libraries)
+                if (shared.words == fs.data()) {
+                    fragment_library = shared.library.get();
+                    if (!fragment_library) return VK_NULL_HANDLE;
+                }
+        VkShaderModule v = module(vs), f = fragment_library ? VK_NULL_HANDLE : module(fs);
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, v, "main", nullptr};
         // map.frag's s3_frame_off while compile_map_pipelines builds a variant on this thread (nullptr otherwise; a shader without
@@ -2565,6 +2665,40 @@ struct VulkanRenderer::Impl {
         const bool stats = get_pipeline_executables && fs.size() > 20000;
         if (stats) info.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
         if (map_cache_only && pipeline_cache_control) info.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+        if (fragment_library) {
+            // ==== shader libraries ==== this pipeline's own states (vertex input, vertex shader, rasterizer, blend, formats) as a
+            // small library, linked with the shared fragment library (fast linking: no compile of the fragment shader here)
+            const auto link_began = std::chrono::steady_clock::now();
+            VkGraphicsPipelineLibraryCreateInfoEXT part{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT, &rendering,
+                VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT | VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
+                VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT};
+            VkGraphicsPipelineCreateInfo own = info;
+            own.pNext = &part;
+            own.flags |= VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
+            own.stageCount = 1; // the vertex stage
+            own.pDepthStencilState = nullptr; // the fragment library's
+            VkPipeline own_part = VK_NULL_HANDLE;
+            const VkResult made = vkCreateGraphicsPipelines(device, cache, 1, &own, nullptr, &own_part);
+            vkDestroyShaderModule(device, v, nullptr);
+            if (made == VK_PIPELINE_COMPILE_REQUIRED) return VK_NULL_HANDLE; // map_cache_only: not in the cache
+            check(made, "vkCreateGraphicsPipelines(map pipeline library)");
+            PipelineLibrary rest = own_library(own_part);
+            const VkPipeline parts[2] = {fragment_library.get(), own_part};
+            const VkPipelineLibraryCreateInfoKHR link{VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR, nullptr, 2, parts};
+            VkGraphicsPipelineCreateInfo whole{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+            whole.pNext = &link;
+            whole.layout = info.layout;
+            VkPipeline pipeline = VK_NULL_HANDLE;
+            check(vkCreateGraphicsPipelines(device, cache, 1, &whole, nullptr, &pipeline), "vkCreateGraphicsPipelines(link map pipeline)");
+            {
+                std::lock_guard lock(linked_lock);
+                linked_pipelines[pipeline] = LinkedPipeline{std::move(fragment_library), std::move(rest), depth.depthWriteEnable, depth.depthCompareOp};
+            }
+            any_linked.store(true, std::memory_order_release);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - link_began).count();
+            if (ms > 25.) std::cout << "LOADING pipeline_link ms=" << ms << " vs_words=" << vs.size() << " fs_words=" << fs.size() << '\n';
+            return pipeline;
+        }
         VkPipeline pipeline = VK_NULL_HANDLE;
         const auto create_began = std::chrono::steady_clock::now();
         const VkResult r = vkCreateGraphicsPipelines(device, cache, 1, &info, nullptr, &pipeline);
@@ -4420,6 +4554,12 @@ struct VulkanRenderer::Impl {
         std::memcpy(u.deck_colour, p.deck_occlusion.colour.data(), sizeof u.deck_colour);
         u.flags[0] = p.shadows.enabled ? 1u : 0u;
         u.flags[1] = p.deck_occlusion.enabled ? 1u : 0u;
+        { // ==== online ==== the other players' boards (only with the deck's own shade on: the same setting)
+            const std::size_t others = p.deck_occlusion.enabled ? std::min(p.deck_occlusion.others.size(), DeckOcclusionParams::kMaxOtherDecks) : 0;
+            for (std::size_t d = 0; d < others; ++d)
+                for (std::size_t r = 0; r < 3; ++r) std::memcpy(u.host_other_decks[d * 3 + r], p.deck_occlusion.others[d][r].data(), sizeof u.host_other_decks[0]);
+            u.host_other_deck_count[0] = static_cast<std::uint32_t>(others);
+        }
         const bool sign_glow_enabled = automatic_sign_glow_enabled() && !host_performance_mode();
         u.flags[3] = write_glow_paint(sign_glow_enabled) ? 1u : 0u;
         if (p.show_map && sign_glow_enabled && !automatic_sign_lights.empty()) {
@@ -5004,7 +5144,7 @@ struct VulkanRenderer::Impl {
         push.extra[2] = std::bit_cast<std::uint32_t>(p.world_exposure * p.user_exposure);
         push.extra[3] = p.glass_response ? 1u : 0u;
         const VkDeviceSize zero = 0;
-        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, reflect_pipeline);
+        bind_map_pipeline(cb, reflect_pipeline);
         vkCmdBindVertexBuffers(cb, 0, 1, &map_vertices.buffer, &zero);
         vkCmdBindIndexBuffer(cb, map_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
         const std::uint32_t frame_offset = static_cast<std::uint32_t>(frame * shadow_uniform_stride);
@@ -6505,7 +6645,8 @@ struct VulkanRenderer::Impl {
         // The enabled device features are part of the driver's pipeline key: a BC-enabled device (world textures) misses every entry a
         // device without it saved, and the driver did not add the new pipelines to the shared blob (2 s per load, 2026-11-10).
         return std::filesystem::path("local/cache")/("vulkan-map-"+std::to_string(hash_words(map_vert_spv))+"-"+std::to_string(variants)+"-"+std::to_string(props.vendorID)+"-"+std::to_string(props.deviceID)+"-"+std::to_string(props.driverVersion)+(bc_supported?"-bc":"")
-                                                     +(map_fixed_slots?"-L"+std::to_string(map_fixed_slots)+"x"+std::to_string(map_fixed_cubes):std::string())+".cache");
+                                                     +(map_fixed_slots?"-L"+std::to_string(map_fixed_slots)+"x"+std::to_string(map_fixed_cubes):std::string())
+                                                     +(pipeline_libraries?"-lib":"")+".cache"); // ==== shader libraries ==== another feature set: its own file
     }
     void load_map_pipeline_cache() {
         if(map_pipeline_cache)return;
@@ -6575,26 +6716,26 @@ struct VulkanRenderer::Impl {
         paint_emission_ranges.clear();
         if(!keep_pipelines){
         retire_map_variants(); // ==== frame feature variants ==== (the members are the base set again)
-        if (map_opaque_pipeline) vkDestroyPipeline(device, map_opaque_pipeline, nullptr);
-        if (map_blend_pipeline) vkDestroyPipeline(device, map_blend_pipeline, nullptr);
-        if (map_blend_add_pipeline) vkDestroyPipeline(device, map_blend_add_pipeline, nullptr); // ==== glow cards ==== (the base set's)
+        destroy_map_pipeline(map_opaque_pipeline);
+        destroy_map_pipeline(map_blend_pipeline);
+        destroy_map_pipeline(map_blend_add_pipeline); // ==== glow cards ==== (the base set's)
         map_blend_add_pipeline = VK_NULL_HANDLE;
-        if (char_opaque_pipeline) vkDestroyPipeline(device, char_opaque_pipeline, nullptr);
-        if (char_blend_pipeline) vkDestroyPipeline(device, char_blend_pipeline, nullptr);
-        if (char_blend_depth_pipeline) vkDestroyPipeline(device, char_blend_depth_pipeline, nullptr);
+        destroy_map_pipeline(char_opaque_pipeline);
+        destroy_map_pipeline(char_blend_pipeline);
+        destroy_map_pipeline(char_blend_depth_pipeline);
         char_opaque_pipeline = char_blend_pipeline = char_blend_depth_pipeline = VK_NULL_HANDLE;
-        if (hair_back_faces) vkDestroyPipeline(device, hair_back_faces, nullptr);
-        if (hair_front_faces) vkDestroyPipeline(device, hair_front_faces, nullptr);
-        if (park_foreground_pipeline) vkDestroyPipeline(device, park_foreground_pipeline, nullptr);
-        if (park_mask_pipeline) vkDestroyPipeline(device, park_mask_pipeline, nullptr);
-        if (park_char_mark_pipeline) vkDestroyPipeline(device, park_char_mark_pipeline, nullptr);
+        destroy_map_pipeline(hair_back_faces);
+        destroy_map_pipeline(hair_front_faces);
+        destroy_map_pipeline(park_foreground_pipeline);
+        destroy_map_pipeline(park_mask_pipeline);
+        destroy_map_pipeline(park_char_mark_pipeline);
         park_char_mark_pipeline = VK_NULL_HANDLE;
-        if (dmo_ghost_depth_pipeline) vkDestroyPipeline(device, dmo_ghost_depth_pipeline, nullptr); // ==== DMO ghost ====
-        if (dmo_ghost_blend_pipeline) vkDestroyPipeline(device, dmo_ghost_blend_pipeline, nullptr);
+        destroy_map_pipeline(dmo_ghost_depth_pipeline); // ==== DMO ghost ====
+        destroy_map_pipeline(dmo_ghost_blend_pipeline);
         dmo_ghost_depth_pipeline = dmo_ghost_blend_pipeline = VK_NULL_HANDLE;
-        if (reflect_pipeline) vkDestroyPipeline(device, reflect_pipeline, nullptr); // HOST mod Live Reflections
+        destroy_map_pipeline(reflect_pipeline); // HOST mod Live Reflections
         reflect_pipeline = VK_NULL_HANDLE;
-        if (depth_prepass_pipeline) vkDestroyPipeline(device, depth_prepass_pipeline, nullptr); // ==== optimize ==== / ==== performance mode ====
+        destroy_map_pipeline(depth_prepass_pipeline); // ==== optimize ==== / ==== performance mode ====
         depth_prepass_pipeline = VK_NULL_HANDLE;
         forget_map_layout(map_layout);
         if (map_layout) vkDestroyPipelineLayout(device, map_layout, nullptr);
@@ -8042,7 +8183,7 @@ struct VulkanRenderer::Impl {
             if (map_variants.size() >= map_variants_max) { // the slot of the set used longest ago (a settings change: the GPU waits once)
                 const auto oldest = std::min_element(map_variants.begin(), map_variants.end(), [](const MapVariant& a, const MapVariant& b) { return a.used < b.used; });
                 vkDeviceWaitIdle(device);
-                for (const auto pipeline : oldest->pipelines) if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
+                for (const auto pipeline : oldest->pipelines) destroy_map_pipeline(pipeline);
                 std::cout << "MAP_VARIANT off=0x" << std::hex << oldest->off << std::dec << " dropped for 0x" << std::hex << next << std::dec << '\n';
                 map_variants.erase(oldest);
             }
@@ -8061,8 +8202,27 @@ struct VulkanRenderer::Impl {
         map_variant_pending_ahead = ahead;
         map_variant_pending_off = next;
         map_variant_started = std::chrono::steady_clock::now();
-        // ==== memory ==== one compile thread (the driver needs ~1 GB a compile); a remembered mask ahead of use: from the cache only
-        map_variant_pending = std::async(std::launch::async, [this, layout = map_layout, next, ahead] { return compile_map_pipelines(layout, next, 1, ahead); });
+        // ==== memory ==== a remembered mask ahead of use: from the cache only. ==== performance ==== (user 2026-12-09: "something in
+        // yesterdays playtest EATS performance") one compile thread made the first set of a new build (the pipeline cache missing:
+        // ~33 s for each of its six heavy pipelines) ready after 211 s, the playtest's whole DownTown visit and most of University
+        // drawn with the base set (every block in: the slowest). Now every hardware thread the free memory holds (~1 GB each, 4 GB
+        // left over; map_variant_workers): the whole set at once, ready after its slowest pipeline (44 s cold here, 15 workers).
+        map_variant_pending = std::async(std::launch::async, [this, layout = map_layout, next, ahead] { return compile_map_pipelines(layout, next, map_variant_workers(), ahead); });
+    }
+    // The variant compile's workers (user 2026-12-09: "make shader compilation use as much as the CPU threads as available on the
+    // hardware"): every hardware thread, as far as the free memory holds them (~1 GB of driver memory each while the cache misses,
+    // 4 GB kept free, so a PC short of memory does not page); compile_map_pipelines runs at most one a pipeline. The threads run below
+    // the game's priority. SKATE3_MAP_VARIANT_WORKERS=N overrides.
+    static std::size_t map_variant_workers() {
+        std::size_t workers = std::max<std::size_t>(1, std::thread::hardware_concurrency());
+        MEMORYSTATUSEX memory{};
+        memory.dwLength = sizeof(memory);
+        if (GlobalMemoryStatusEx(&memory)) {
+            const std::uint64_t free_gb = memory.ullAvailPhys >> 30;
+            workers = std::min<std::size_t>(workers, free_gb > 5 ? static_cast<std::size_t>(free_gb - 4) : 1);
+        }
+        { char* v = nullptr; std::size_t n = 0; if (_dupenv_s(&v, &n, "SKATE3_MAP_VARIANT_WORKERS") == 0 && v && std::atoi(v) > 0) workers = static_cast<std::size_t>(std::atoi(v)); std::free(v); }
+        return std::max<std::size_t>(1, workers);
     }
     // local/cache/map-variants.txt: the masks this machine's runs used, most recent last (map_variants_max of them), one hex number a line.
     std::vector<std::uint32_t> remembered_variants;
@@ -8106,10 +8266,10 @@ struct VulkanRenderer::Impl {
     // A compile still running is waited for; every variant's pipelines are destroyed (the caller made sure the GPU is done with them).
     void drop_map_variants() {
         if (map_variant_pending.valid()) {
-            try { for (const auto pipeline : map_variant_pending.get()) if (pipeline) vkDestroyPipeline(device, pipeline, nullptr); } catch (...) {}
+            try { for (const auto pipeline : map_variant_pending.get()) destroy_map_pipeline(pipeline); } catch (...) {}
         }
         for (const auto& v : map_variants)
-            for (const auto pipeline : v.pipelines) if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
+            for (const auto pipeline : v.pipelines) destroy_map_pipeline(pipeline);
         map_variants.clear();
         map_variant_list_read = false; // the next set compiles the remembered masks again
         map_variant_queue.clear();
@@ -8117,6 +8277,41 @@ struct VulkanRenderer::Impl {
     // `variant_off` != 0: a frame feature variant (map.frag s3_frame_off) of every map.frag pipeline; `workers_wanted` != 0: that many
     // compile threads (a variant compiles while the game runs: two, not half the CPU).
     // `cache_only`: every pipeline from the pipeline cache, or none (all VK_NULL_HANDLE, nothing compiled; pipeline_cache_control).
+    // ==== shader libraries ==== a heavy map fragment shader as a fragment-shader library: its stage (with this thread's s3_frame_off),
+    // the layout and a depth state whose write and compare are dynamic (bind_map_pipeline). No multisample state: the pipelines that
+    // link it draw multisampled and single-sampled (the reflection cube); the shader reads no per-sample input.
+    PipelineLibrary make_fragment_library(std::span<const std::uint32_t> fs, VkPipelineLayout pipeline_layout, VkPipelineCache cache) {
+        const VkShaderModule f = module(fs);
+        const VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, f, "main",
+                                                    map_fragment_specialization};
+        VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+        depth.depthTestEnable = VK_TRUE;
+        depth.depthWriteEnable = VK_TRUE;
+        depth.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
+        const VkDynamicState dynamic[] = {VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE, VK_DYNAMIC_STATE_DEPTH_COMPARE_OP};
+        const VkPipelineDynamicStateCreateInfo dyn{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, nullptr, 0, 2, dynamic};
+        VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO}; // view mask 0, as every pipeline's
+        const VkGraphicsPipelineLibraryCreateInfoEXT part{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT, &rendering,
+                                                          VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT};
+        VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        info.pNext = &part;
+        info.flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
+        if (map_cache_only && pipeline_cache_control) info.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+        info.stageCount = 1;
+        info.pStages = &stage;
+        info.pDepthStencilState = &depth;
+        info.pDynamicState = &dyn;
+        info.layout = pipeline_layout;
+        VkPipeline library = VK_NULL_HANDLE;
+        const auto began = std::chrono::steady_clock::now();
+        const VkResult r = vkCreateGraphicsPipelines(device, cache, 1, &info, nullptr, &library);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+        if (ms > 25.) std::cout << "LOADING pipeline_create ms=" << ms << " fs_words=" << fs.size() << " fragment library app_cache=" << (cache != VK_NULL_HANDLE) << '\n';
+        vkDestroyShaderModule(device, f, nullptr);
+        if (r == VK_PIPELINE_COMPILE_REQUIRED) return {}; // map_cache_only: not in the cache
+        check(r, "vkCreateGraphicsPipelines(fragment library)");
+        return own_library(library);
+    }
     std::array<VkPipeline,mp_count> compile_map_pipelines(VkPipelineLayout pipeline_layout, std::uint32_t variant_off = 0, std::size_t workers_wanted = 0,
                                                          bool cache_only = false) {
         const auto& mb = map_vertex_binding;
@@ -8197,23 +8392,50 @@ struct VulkanRenderer::Impl {
             std::exception_ptr failure;
             std::mutex failure_lock;
             std::atomic<std::size_t> next{0};
+            // ==== shader libraries ==== (pipeline_libraries) the first two tasks compile the character and world fragment shaders
+            // as libraries; the pipelines that use them wait for theirs and link it (make_pipeline). The pipelines with no shared
+            // shader go first so a worker is never held waiting while one of them is left. A task only waits for an earlier one.
+            const bool libraries=pipeline_libraries&&!get_pipeline_executables; // SKATE3_SHADER_STATS reads whole pipelines
+            const std::size_t library_tasks=libraries?2:0;
+            std::array<std::promise<PipelineLibrary>,2> library_made;
+            const std::array<MapFragmentLibrary,2> shared_fragments{{{cf.data(),library_made[0].get_future().share()},
+                                                                     {wf.data(),library_made[1].get_future().share()}}};
+            const std::array<std::span<const std::uint32_t>,2> library_words{cf,wf};
+            std::array<double,2> library_took{};
+            std::array<std::size_t,mp_count> order{};
+            {
+                std::size_t n=0;
+                if(libraries)for(const std::size_t own:{std::size_t{mp_park_mask},std::size_t{mp_park_char_mark},std::size_t{mp_depth_prepass}})order[n++]=own;
+                for(std::size_t i=0;i<mp_count;++i)if(std::find(order.begin(),order.begin()+n,i)==order.begin()+n)order[n++]=i;
+            }
             const auto worker=[&]{
                 map_fragment_specialization=fragment_spec; // this thread's make_pipeline calls (cleared below)
                 map_cache_only=cache_only;
+                map_fragment_libraries=libraries?&shared_fragments:nullptr;
                 // a variant compiles while the game runs: below the game's threads
                 const int priority=GetThreadPriority(GetCurrentThread());
                 if(variant_off)SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
-                for(std::size_t i;(i=next.fetch_add(1))<jobs.size();){
+                for(std::size_t t;(t=next.fetch_add(1))<library_tasks+jobs.size();){
                     const auto began=std::chrono::steady_clock::now();
+                    if(t<library_tasks){
+                        try{library_made[t].set_value(make_fragment_library(library_words[t],pipeline_layout,map_pipeline_cache));}
+                        catch(...){library_made[t].set_exception(std::current_exception());}
+                        library_took[t]=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();
+                        continue;
+                    }
+                    const std::size_t i=order[t-library_tasks];
                     try{result[i]=jobs[i]();}catch(...){std::lock_guard lock(failure_lock);if(!failure)failure=std::current_exception();}
                     took[i]=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();
                 }
                 map_fragment_specialization=nullptr;
                 map_cache_only=false;
+                map_fragment_libraries=nullptr;
                 if(variant_off)SetThreadPriority(GetCurrentThread(),priority);
             };
             // SKATE3_MAP_PIPELINE_WORKERS=N (HOST) overrides the worker count (1 = one after another, as before the variants).
-            std::size_t workers=workers_wanted?workers_wanted:std::thread::hardware_concurrency()/2;
+            // Every hardware thread (user 2026-12-09: "make shader compilation use as much as the CPU threads as available on the
+            // hardware"; was half of them), at most one a pipeline, as far as the free memory holds them (below).
+            std::size_t workers=workers_wanted?workers_wanted:std::max<std::size_t>(1,std::thread::hardware_concurrency());
             // ==== memory ==== (research/PERFORMANCE.md "Memory") with the pipeline cache missing (the first start after map.frag
             // changed) each of these workers is a driver compile of the whole map shader, ~0.6-0.9 GB: 14 at once took the game to
             // 11.0 GB private (RTX 4070 Ti SUPER, 64 s; 5 workers 8.0 GB / 120 s, 3 workers 6.6 GB / 152 s). As many as the free
@@ -8227,22 +8449,25 @@ struct VulkanRenderer::Impl {
                 }
             }
             {char* v=nullptr;std::size_t n=0;if(_dupenv_s(&v,&n,"SKATE3_MAP_PIPELINE_WORKERS")==0&&v&&std::atoi(v)>0)workers=static_cast<std::size_t>(std::atoi(v));std::free(v);}
-            workers=std::clamp<std::size_t>(workers,1,jobs.size());
+            // with the libraries two tasks are compiles of the map shader and the rest are small: 4 workers do the set as fast as more
+            workers=std::clamp<std::size_t>(workers,1,libraries?std::size_t{4}:jobs.size());
             {
                 std::vector<std::future<void>> running;
                 for(std::size_t w=1;w<workers;++w)running.push_back(std::async(std::launch::async,worker));
                 worker();
                 for(auto& r:running)r.wait();
             }
-            if(failure){for(auto pipeline:result)if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);std::rethrow_exception(failure);}
+            if(failure){for(auto pipeline:result)destroy_map_pipeline(pipeline);std::rethrow_exception(failure);}
             if(cache_only&&pipeline_cache_control){ // ==== memory ==== one missing (only a variant's glow cards are never made): none
                 bool missing=false;
                 for(std::size_t i=0;i<result.size();++i)if(!result[i]&&!(variant_off&&i==mp_world_blend_add))missing=true;
-                if(missing){for(auto& pipeline:result){if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);pipeline=VK_NULL_HANDLE;}return result;}
+                if(missing){for(auto& pipeline:result){destroy_map_pipeline(pipeline);pipeline=VK_NULL_HANDLE;}return result;}
             }
             std::cout<<(variant_off?"MAP_VARIANT":"LOADING map pipelines");
             if(variant_off)std::cout<<" off=0x"<<std::hex<<variant_off<<std::dec;
-            std::cout<<" workers="<<workers<<" ms: character opaque/blend/hair "<<took[mp_char_opaque]<<'/'<<took[mp_char_blend]<<'/'
+            std::cout<<" workers="<<workers;
+            if(libraries)std::cout<<" fragment libraries character/world ms "<<library_took[0]<<'/'<<library_took[1]<<" (each pipeline's time below waits for its library)";
+            std::cout<<" ms: character opaque/blend/hair "<<took[mp_char_opaque]<<'/'<<took[mp_char_blend]<<'/'
                      <<took[mp_hair_back]<<'/'<<took[mp_hair_front]<<", world opaque/blend/foreground/ghost "<<took[mp_world_opaque]<<'/'<<took[mp_world_blend]
                      <<'/'<<took[mp_foreground]<<'/'<<took[mp_ghost_depth]<<'/'<<took[mp_ghost_blend]<<", marks "<<took[mp_park_mask]<<'/'<<took[mp_park_char_mark]
                      <<", glow cards "<<took[mp_world_blend_add]<<'\n';
@@ -9673,7 +9898,7 @@ struct VulkanRenderer::Impl {
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                     draw_world_opaque();
                 }
-                vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
+                bind_map_pipeline(cb, map_opaque_pipeline);
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                 draw_world_opaque();
                 const DynamicPropRanges pr = prop_ranges; // clamped to the uploaded count
@@ -9720,14 +9945,14 @@ struct VulkanRenderer::Impl {
                 // Camera-dependent stable far-to-near blended triangles (presentation approximation).
                 checkpoint(7);
                 if (map_blend_indices) {
-                    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_pipeline);
+                    bind_map_pipeline(cb, map_blend_pipeline);
                     vkCmdBindIndexBuffer(cb, sorted_blend[frame].buffer, 0, VK_INDEX_TYPE_UINT32);
                     const std::uint32_t plain = std::min(map_blend_additive_first, map_blend_drawn);
                     if (plain) vkCmdDrawIndexed(cb, plain, 1, 0, 0, 0);
                     if (map_blend_drawn > plain) { // ==== glow cards ==== ONE / ONE, no depth write, unculled
                         // the map pipeline set's (compile_map_pipelines): never compiled here, in a frame. Without one the cards draw
                         // with the plain blend (still bound) rather than not at all.
-                        if (map_blend_add_pipeline) vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_blend_add_pipeline);
+                        if (map_blend_add_pipeline) bind_map_pipeline(cb, map_blend_add_pipeline);
                         vkCmdDrawIndexed(cb, map_blend_drawn - plain, 1, plain, 0, 0);
                     }
                     vkCmdBindIndexBuffer(cb, map_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
@@ -9744,11 +9969,11 @@ struct VulkanRenderer::Impl {
                     vkCmdBindIndexBuffer(cb, prop_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
                     PushConstants ghost_push = map_push;
                     ghost_push.mode[3] = 0u;
-                    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, dmo_ghost_depth_pipeline);
+                    bind_map_pipeline(cb, dmo_ghost_depth_pipeline);
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof ghost_push, &ghost_push);
                     vkCmdDrawIndexed(cb, n, 1, pr.ghost_first, 0, 0);
                     ghost_push.mode[3] = 1u;
-                    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, dmo_ghost_blend_pipeline);
+                    bind_map_pipeline(cb, dmo_ghost_blend_pipeline);
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof ghost_push, &ghost_push);
                     vkCmdDrawIndexed(cb, n, 1, pr.ghost_first, 0, 0);
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
@@ -9764,10 +9989,10 @@ struct VulkanRenderer::Impl {
                     const std::uint32_t n = prop_indices.count - pr.foreground_first;
                     vkCmdBindVertexBuffers(cb, 0, 1, &prop_vertices.buffer, &zero);
                     vkCmdBindIndexBuffer(cb, prop_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
-                    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, park_foreground_pipeline);
+                    bind_map_pipeline(cb, park_foreground_pipeline);
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                     vkCmdDrawIndexed(cb, n, 1, pr.foreground_first, 0, 0);
-                    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, map_opaque_pipeline);
+                    bind_map_pipeline(cb, map_opaque_pipeline);
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                     vkCmdSetCullMode(cb, VK_CULL_MODE_NONE);
                     vkCmdDrawIndexed(cb, n, 1, pr.foreground_first, 0, 0);
@@ -9779,16 +10004,16 @@ struct VulkanRenderer::Impl {
             checkpoint(10);
             if (p.show_skater && !p.board_stream_includes_actor) {
                 std::memcpy(map_push.view_projection, p.skater_view_projection.data(), sizeof map_push.view_projection);
-                vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_opaque_pipeline);
+                bind_map_pipeline(cb, char_opaque_pipeline);
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                 if (actor_opaque_indices) draw_opaque(actor_opaque_runs, 0);
                 if (actor_blend_indices) {
                     const std::uint32_t depth_n = char_blend_depth_pipeline ? actor_blend_depth_indices : 0u; // cac_alpha first, with depth write
                     if (depth_n) {
-                        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_blend_depth_pipeline);
+                        bind_map_pipeline(cb, char_blend_depth_pipeline);
                         vkCmdDrawIndexed(cb, depth_n, 1, actor_blend_first, 0, 0);
                     }
-                    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_blend_pipeline);
+                    bind_map_pipeline(cb, char_blend_pipeline);
                     if (actor_blend_indices > depth_n) vkCmdDrawIndexed(cb, actor_blend_indices - depth_n, 1, actor_blend_first + depth_n, 0, 0);
                 }
                 if(actor_hair_indices) {
@@ -9799,7 +10024,7 @@ struct VulkanRenderer::Impl {
             if (p.show_board) {
                 if (dynamic_board) vkCmdBindVertexBuffers(cb, 0, 1, &board_vertices[frame].buffer, &zero);
                 std::memcpy(map_push.view_projection, p.board_view_projection.data(), sizeof map_push.view_projection);
-                vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_opaque_pipeline);
+                bind_map_pipeline(cb, char_opaque_pipeline);
                 vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                 // The stream's ranges without the living-world instances left out this frame (actor_excluded_scene).
                 const auto stream = [&](std::uint32_t count, std::uint32_t first) {
@@ -9813,21 +10038,21 @@ struct VulkanRenderer::Impl {
                 };
                 if (board_opaque_indices && p.board_ranges) stream_runs(board_opaque_runs);
                 if (board_blend_indices && p.board_ranges) {
-                    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_blend_pipeline);
+                    bind_map_pipeline(cb, char_blend_pipeline);
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                     stream(board_blend_indices, board_blend_first);
                 }
                 if (p.board_stream_includes_actor && p.actor_ranges && !p.board_vertices.empty()) {
-                    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_opaque_pipeline);
+                    bind_map_pipeline(cb, char_opaque_pipeline);
                     vkCmdPushConstants(cb, map_layout, stages, 0, sizeof map_push, &map_push);
                     if (actor_opaque_indices) stream_runs(actor_opaque_runs);
                     if (actor_blend_indices) {
                         const std::uint32_t depth_n = char_blend_depth_pipeline ? actor_blend_depth_indices : 0u; // cac_alpha first, with depth write
                         if (depth_n) {
-                            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_blend_depth_pipeline);
+                            bind_map_pipeline(cb, char_blend_depth_pipeline);
                             stream(depth_n, actor_blend_first);
                         }
-                        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, char_blend_pipeline);
+                        bind_map_pipeline(cb, char_blend_pipeline);
                         if (actor_blend_indices > depth_n) stream(actor_blend_indices - depth_n, actor_blend_first + depth_n);
                     }
                     if(actor_hair_indices) {
@@ -10699,10 +10924,10 @@ struct VulkanRenderer::Impl {
             aux_close(); // ==== TAS tools ==== the second window's surface (before the instance goes)
             destroy_ui();
             if(prepared_map.pending.valid()){ // ==== loading times ==== a start-up compile no map took
-                try{for(const auto pipeline:prepared_map.pending.get())if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);}catch(...){}
+                try{for(const auto pipeline:prepared_map.pending.get())destroy_map_pipeline(pipeline);}catch(...){}
             }
             if(load_compile_left.valid()){ // ==== closing ==== a given-up load's compile (waited for: the device goes below)
-                try{for(const auto pipeline:load_compile_left.get())if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);}catch(...){}
+                try{for(const auto pipeline:load_compile_left.get())destroy_map_pipeline(pipeline);}catch(...){}
             }
             if(prepared_map.layout)vkDestroyPipelineLayout(device,prepared_map.layout,nullptr);
             if(prepared_map.set_layout)vkDestroyDescriptorSetLayout(device,prepared_map.set_layout,nullptr);
@@ -10790,6 +11015,7 @@ struct VulkanRenderer::Impl {
             release_offscreen_targets(); // ==== skater photo ====
             destroy_swapchain_resources();
             if (swapchain) vkDestroySwapchainKHR(device, swapchain, nullptr);
+            { std::lock_guard lock(linked_lock); linked_pipelines.clear(); } // ==== shader libraries ==== any left
             vkDestroyDevice(device, nullptr);
         }
         if (surface) vkDestroySurfaceKHR(instance, surface, nullptr);

@@ -87,6 +87,9 @@ struct DeckOcclusionParams {
     // f_Deck_Matrix_row1..3 rebased to world space: board-space x, y, z = dot(row, (p, 1)).
     std::array<std::array<float, 4>, 3> rows{};
     std::array<float, 4> params{}, colour{};           // f_DeckAO_Params / f_DeckAO_Colour
+    // ==== online ==== (HOST) the other players' boards, the same rows each (at most kMaxOtherDecks): their floor shade too
+    static constexpr std::size_t kMaxOtherDecks = 8;
+    std::vector<std::array<std::array<float, 4>, 3>> others;
 };
 // Static world-shadow map, shadowWorld (research/SHADOWS.md 8): fitted and culled by the renderer over the uploaded map
 // (fit_world_shadow, WorldShadowView 827FCC60) and drawn in the shadow pass after the cascades (827F82F8 827F92CC..827F9470).
