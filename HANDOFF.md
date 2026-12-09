@@ -1,3 +1,17 @@
+1-UP TIME LIMITS: A STALLED PLAYER, AN UNANSWERED HOLD (2026-12-09, branch `ce-bugs-dec09` at CE main b28c3e97; user: "when a
+  player joins a 1up it stalls the lobby on a black screen", then "Yes, add it" to a time limit). Details: research/ONLINE.md
+  "1-Up time limits".
+- online_challenge.hpp: a 1-Up round that runs no tick for 15 s while one pacing player's facts are missing drops that player at
+  that tick (as a leave; each game decides it, no note in the facts; notice "<name> stopped responding: the 1-Up goes on without
+  them"); a 1-Up held for a joiner that the server has not loaded again 600 round ticks later sets its run up (pc_one_up_unhold in
+  skate2_challenge.cpp kOneUpJoinSource); a 1-Up state that cannot be encoded no longer holds with nothing sent. No host kick (the
+  0.3.7 server would bar the player's address from the game).
+- Checks: ctest online_one_up_join (the unhold: setup_run -> countdown); two hidden games + a probe joiner that never sends facts:
+  both dropped it at tick 0 after 15 s and the 1-Up played on in step (before: 80 s held until the probe quit).
+- NOT RUN: the hold limit in a real round; a real joiner stopping mid-fade. The user's own stall was never reproduced (same-map
+  joiners with Round Lock 1 / 2 worked); Spot Battles have no such limit.
+- State: MERGED into CE main on the user's word ("Yes, merge it", 2026-12-09). Not pushed.
+
 RESOLUTION + RESOLUTION SCALE; WORLD SHADER SPLIT MEASURED (2026-12-09, branch `ce-bugs-dec09` after CE main c115f404;
   user: "add the option in the video settings for allowing both resolution picking between normal reses, and also add a resoultion
   scale thats between 50% to 200%", "could u Split the world uber-shader up and record the frame rate difference").
