@@ -123,6 +123,12 @@ public:
     std::vector<std::string> printed_text;
     // anim_motion/body_flip settings (see from_graph); empty = absent producer.
     std::optional<input::BodyFlipSettings> body_flip_settings;
+    // ==== cheat codes ==== HOST (CE, the "shxsta" cheat): set (a random word, new every tick) = a CreateTrickIntentFromGesture that
+    // selects a board flip, without an authored override, DarkCatch or Underflip, begins input::random_flip_trick's flip instead;
+    // empty (the default, and always for the living world / online / a playback) = TU3. The last swap, (selected, begun), for the
+    // host's log; the host clears it.
+    std::optional<std::uint32_t> host_random_flip;
+    std::optional<std::pair<std::string, std::string>> host_random_flip_picked;
 
 private:
     const ActionInstance* operation(graph::BehaviorId id) const;

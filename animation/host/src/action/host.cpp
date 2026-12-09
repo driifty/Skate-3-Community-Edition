@@ -220,6 +220,12 @@ void ActionHost::begin(graph::BehaviorId behavior, const graph::Context&, const 
         if (stance) {
             std::optional<std::string_view> override_name;
             if (trick->override_name) override_name = *trick->override_name;
+            else if (host_random_flip && !action_intents.contains("DarkCatch") && !action_intents.contains("Underflip"))
+                if (const auto chosen = input::select_trick(trick->group, action_intents, stance->second)) // HOST (CE): shxsta
+                    if (const auto random = input::random_flip_trick(*chosen, *host_random_flip)) {
+                        override_name = *random;
+                        host_random_flip_picked = std::pair<std::string, std::string>{std::string(*chosen), std::string(*random)};
+                    }
             apply_writes(trick_handlers_.at(behavior).begin(trick->group, override_name, action_intents, stance->second));
         } else {
             errors.push("CreateTrickIntentFromGesture requires published skater stance");

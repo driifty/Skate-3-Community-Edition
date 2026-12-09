@@ -65,11 +65,11 @@ int main() {
     // Shxsta (HOST): a toggle in any mode, kept when free skate clears the TU3 toggles.
     o = c::enter("shxsta", false, s);
     check(s.shxsta && o.id == c::kShxsta && o.enabled && !o.refused && o.save_profile && o.title == "ID_VALID_CODE_TITLE" &&
-              o.text == "#Shxsta: 6'8\" and skinny" && o.option == "ID_COMMON_OK", "shxsta on outside free skate");
+              o.text == "#Schizo Shxsta: random flips, 6'8\" and skinny" && o.option == "ID_COMMON_OK", "shxsta on outside free skate");
     s.hoverboards = true;
     check(c::enforce_free_skate(false, s) && !s.hoverboards && s.shxsta, "leaving free skate keeps shxsta");
     o = c::enter("shxsta", true, s);
-    check(!s.shxsta && !o.enabled && o.text == "#Shxsta off: back to your own height", "shxsta off");
+    check(!s.shxsta && !o.enabled && o.text == "#Shxsta off: your own height and flips", "shxsta off");
     check(c::find("SHXSTA").id == -1 && c::find("shxsta ").id == -1, "shxsta is case-sensitive and exact");
     check(std::abs(c::kShxstaHeight - 80.f * 0.0254f) < 1e-6f, "6 ft 8 in in metres");
     check(std::abs(c::shxsta_height_scale(1.778f) - 2.032f / 1.778f) < 1e-6f, "5'10\" skater -> x1.1429");

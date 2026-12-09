@@ -910,6 +910,8 @@ inline void load_label_font(const sa::AttribDatabase& db) {
     const auto sx = db.resolve_field(*row, "ScaleX"), sy = db.resolve_field(*row, "ScaleY");
     if (sx && sx->value && sy && sy->value) label_font_scale = std::array<float, 2>{sx->value->as_float(), sy->value->as_float()};
 }
+inline void append_label_text(std::vector<skate3::render::LabelVertex>& out, const sa::AptFontBinding& font, float sx, float sy,
+                              const std::array<float, 3>& at, std::string_view text, const std::array<float, 4>& colour);
 inline void append_label(std::vector<skate3::render::LabelVertex>& out, const sa::AptFontBinding& font, const std::array<float, 2>& base_scale,
                          const std::array<float, 3>& at, const std::array<float, 3>& eye, std::string_view text) {
     const float dx = at[0] - eye[0], dy = at[1] - eye[1], dz = at[2] - eye[2];
@@ -922,6 +924,24 @@ inline void append_label(std::vector<skate3::render::LabelVertex>& out, const sa
     const float size = (d - near_d) / (far_d - near_d) * (size_far - size_near) + size_near; // fmadds f1 = f3 * f4 + f29
     const float label_k = sa::custom_label_scale(); // ==== Custom Font ==== a custom font's glyphs at the game font's size
     const float sx = base_scale[0] * size * label_k, sy = base_scale[1] * size * label_k; // SetScale_2 0x828060D0: m_scale = m_baseScale x the argument
+    append_label_text(out, font, sx, sy, at, text, {1.0f, 1.0f, 1.0f, 1.0f * alpha}); // xcore::tRGBA::kWhite
+}
+// ==== cheat codes ==== HOST (CE, the "shxsta" cheat): a big label held at one size on screen (`size` in 0x82869488's units: 24 = a
+// ribbon label up close), centred over `at`, `colour` over a black drop shadow `shadow_px` 720-line pixels down and right so it
+// reads on a bright sky. No distance fade: it follows the player's skater, whom the camera keeps near.
+inline void append_overhead_label(std::vector<skate3::render::LabelVertex>& out, const sa::AptFontBinding& font,
+                                  const std::array<float, 2>& base_scale, const std::array<float, 3>& at, std::string_view text, float size,
+                                  const std::array<float, 4>& colour, float shadow_px) {
+    const float label_k = sa::custom_label_scale();
+    const float sx = base_scale[0] * size * label_k, sy = base_scale[1] * size * label_k;
+    const std::size_t first = out.size();
+    append_label_text(out, font, sx, sy, at, text, {0.0f, 0.0f, 0.0f, 0.85f * colour[3]});
+    for (std::size_t v = first; v < out.size(); ++v) { out[v].offset[0] += shadow_px; out[v].offset[1] += shadow_px; }
+    append_label_text(out, font, sx, sy, at, text, colour);
+}
+// The glyph quads of one centred line at scale (sx, sy), 0x82808388's layout (append_label above).
+inline void append_label_text(std::vector<skate3::render::LabelVertex>& out, const sa::AptFontBinding& font, float sx, float sy,
+                              const std::array<float, 3>& at, std::string_view text, const std::array<float, 4>& colour) {
     const auto& m = font.metrics;
     static const sa::AptGlyph missing{};                           // Sk8::Render::tMissingCharGlyph (all zero)
     const auto glyph = [&](unsigned char c) -> const sa::AptGlyph& {
@@ -948,8 +968,7 @@ inline void append_label(std::vector<skate3::render::LabelVertex>& out, const sa
                 v.offset[1] = corner[static_cast<std::size_t>(k)][1];
                 v.uv[0] = corner[static_cast<std::size_t>(k)][2];
                 v.uv[1] = corner[static_cast<std::size_t>(k)][3];
-                v.colour[0] = v.colour[1] = v.colour[2] = 1.0f; // xcore::tRGBA::kWhite
-                v.colour[3] = 1.0f * alpha;
+                for (int c = 0; c < 4; ++c) v.colour[c] = colour[static_cast<std::size_t>(c)];
                 v.texture = font.atlas.slot;
                 out.push_back(v);
             }
