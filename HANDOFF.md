@@ -1,3 +1,20 @@
+WEATHER: THE WHEELS, TRUCKS AND SHOES ARE BURIED IN DEEP SNOW'S LAYER (2026-12-09, branch `after-rain-dry` at CE main 8a986ca5,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-after-rain; user: "cause of the POM on the floor for snow in low cam the wheels dont get
+  occluded by the fake depth and look off is that something you can fix?"). Details: research/modding/WEATHER.md "Buried in the layer".
+- The layer is parallax on the ground (the depth buffer holds the real ground), so characters drew whole over it. Not world depth
+  writes (a second 2.7 MB world module with depth replacing, ~45 s cold compile, no early depth test in snow): the character pixels
+  test themselves. map.frag (map_character.frag / characterplain only): `host_snow_buries` discards a pixel the layer's surface lies
+  in front of along the eye ray, recomputing the ground pixel's layer with the ground's own functions (`host_snow_cover`,
+  `host_snow_layer`, `host_snow_march`: the ground's snow code now calls them too, same numbers).
+- The ground: render/weather.hpp WeatherSystem::find_ground -> HostWeatherFrame::ground (plane through the board's down wheels a
+  wheel radius below the centres; HostWeatherWheels::radius from the board profile in main.cpp; kept in the air / while walking near
+  it; round the board or feet within 2 m) -> ShadowUniform host_snow_ground / host_snow_reach. `SKATE3_WEATHER_PARTS=16` leaves it out.
+- Checks: ctest -E world_query_candidate 251/251; weather_system (the plane on a slope, any wheel order, three wheels, a manual's height, kept in the air, a wall gives none,
+  walking keeps / drops it, cleared when the snow melts); hidden runs at University spawn, Snow 10, the low cam, standing and rolling
+  (scripted pushes), A / B with SKATE3_WEATHER_PARTS=16, validation 0 (sheet: CE main session notes, ce-snow-burial.jpg).
+- Not tried: walking in deep snow (the shoes' burial uses the kept plane), other people / cars (buried only within 2 m of the player
+  on the same ground), Skate 1 / 2 worlds, a hand-played look.
+
 LAUNCHER: THE COSMETIC BUILDER NO LONGER CLOSES THE LAUNCHER; ANY UNEXPECTED ERROR IS LOGGED AND SHOWN (2026-12-08, branch
   `builder-crash` from CE main 44898ec4, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "cosmetic builder, when making
   1 cosmetic, then installing and immediately making a new one, when selecting the model the launcher always crashes for certain

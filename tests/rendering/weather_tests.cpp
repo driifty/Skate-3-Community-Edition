@@ -404,6 +404,90 @@ int main() {
         }
         check(above, "spray: drops stay over the ground they left, their age 0..1");
     }
+    { // the ground under the player for burying what stands in the snow's layer (map.frag host_snow_buries)
+        // a board on ground rising 0.1 m a metre along x (y = 0.1 x + 0.2), wheels a radius above it, in `order`, `lift` m higher
+        const auto board = [](std::array<std::size_t, 4> order, std::array<bool, 4> down, float lift = 0.f, float x0 = 3.f) {
+            skate3::render::HostWeatherWheels wheels;
+            wheels.valid = true;
+            wheels.radius = 0.028f;
+            const float rise = std::sqrt(1.f + 0.1f * 0.1f); // (a radius along the slope's normal, ~ straight up)
+            for (std::size_t i = 0; i < 4; ++i) {
+                const float x = x0 + (order[i] / 2) * 0.5f, z = (order[i] % 2) * 0.16f;
+                wheels.position[i] = {x - 0.1f * 0.028f / rise, 0.1f * x + 0.2f + 0.028f / rise * 1.f + lift, z};
+                wheels.down[i] = down[i];
+            }
+            return wheels;
+        };
+        const auto height = [](const skate3::render::HostWeatherGround& g, std::array<float, 3> p) {
+            return g.normal[0] * p[0] + g.normal[1] * p[1] + g.normal[2] * p[2] - g.d;
+        };
+        const std::array<bool, 4> all{true, true, true, true}, none{false, false, false, false}, back{false, false, true, true};
+        skate3::render::WeatherSystem w(5);
+        w.scene_start();
+        w.board(board({0, 1, 2, 3}, all));
+        w.update(1.0 / 60.0, {1, 1.f}, {0.f, 2.f, 5.f});
+        auto g = w.frame().ground;
+        const float slope_n = 1.f / std::sqrt(1.01f);
+        check(g.valid && std::abs(g.normal[0] + 0.1f * slope_n) < 1e-3f && std::abs(g.normal[1] - slope_n) < 1e-3f && std::abs(g.normal[2]) < 1e-3f,
+              "snow ground: the plane through the board's four wheels, its normal up the slope's");
+        check(std::abs(height(g, {5.f, 0.7f, 0.f})) < 2e-3f && std::abs(height(g, {3.f, 0.5f, 2.f})) < 2e-3f,
+              "snow ground: a wheel's radius below the centres (on the slope's surface)");
+        check(std::abs(g.centre[0] - 3.25f) < 5e-3f && std::abs(g.centre[1] - 0.08f) < 1e-3f && g.reach > 1.f, "snow ground: round the board");
+        w.board(board({2, 0, 3, 1}, all));
+        w.update(1.0 / 60.0, {1, 1.f}, {0.f, 2.f, 5.f});
+        check(std::abs(w.frame().ground.normal[1] - slope_n) < 1e-3f && std::abs(height(w.frame().ground, {5.f, 0.7f, 0.f})) < 2e-3f,
+              "snow ground: whatever order the wheels come in");
+        w.board(board({0, 1, 2, 3}, {true, false, true, true}));
+        w.update(1.0 / 60.0, {1, 1.f}, {0.f, 2.f, 5.f});
+        check(w.frame().ground.valid && std::abs(w.frame().ground.normal[1] - slope_n) < 1e-3f, "snow ground: three wheels down give it too");
+        w.board(board({0, 1, 2, 3}, back, 0.01f));
+        w.update(1.0 / 60.0, {1, 1.f}, {0.f, 2.f, 5.f});
+        g = w.frame().ground;
+        check(g.valid && std::abs(height(g, {5.f, 0.7f, 0.f}) + 0.01f) < 2e-3f, "snow ground: a manual's two wheels set its height, the normal kept");
+        w.board(board({0, 1, 2, 3}, none, 0.5f, 6.f));
+        w.update(1.0 / 60.0, {1, 1.f}, {0.f, 2.f, 5.f});
+        g = w.frame().ground;
+        check(g.valid && std::abs(height(g, {5.f, 0.71f, 0.f})) < 2e-3f && std::abs(g.centre[0] - 6.25f) < 5e-3f,
+              "snow ground: in the air the last one is kept, round the board");
+        { // a wall ride's wheels (on a wall facing +x): no ground
+            skate3::render::WeatherSystem v(5);
+            v.scene_start();
+            skate3::render::HostWeatherWheels wall;
+            wall.valid = true;
+            wall.down = all;
+            for (std::size_t i = 0; i < 4; ++i) wall.position[i] = {0.03f, 1.f + (i / 2) * 0.5f, (i % 2) * 0.16f};
+            v.board(wall);
+            v.update(1.0 / 60.0, {1, 1.f}, {0.f, 2.f, 5.f});
+            check(!v.frame().ground.valid, "snow ground: none from wheels on a wall");
+        }
+        // walking off the board on the same ground: kept, round the feet; up a step 30 cm higher: dropped
+        skate3::render::HostWeatherFeet feet;
+        feet.walking = true;
+        const auto stand = [&](float x, float y) {
+            feet.toe = {{{x, y, 0.f}, {x + 0.1f, y, 0.3f}}};
+            feet.heel = {{{x - 0.2f, y + 0.05f, 0.f}, {x - 0.1f, y + 0.05f, 0.3f}}};
+        };
+        stand(4.f, 0.1f * 4.f + 0.2f + 0.03f);
+        w.board({});
+        w.feet(feet);
+        w.update(1.0 / 60.0, {1, 1.f}, {0.f, 2.f, 5.f});
+        g = w.frame().ground;
+        check(g.valid && std::abs(g.centre[0] - 3.95f) < 1e-3f && std::abs(g.centre[1] - 0.15f) < 1e-3f, "snow ground: kept while walking on it, round the feet");
+        stand(4.f, 0.1f * 4.f + 0.2f + 0.33f);
+        w.feet(feet);
+        w.update(1.0 / 60.0, {1, 1.f}, {0.f, 2.f, 5.f});
+        check(!w.frame().ground.valid, "snow ground: dropped walking up off it");
+        w.feet({});
+        w.board(board({0, 1, 2, 3}, all));
+        w.update(1.0 / 60.0, {1, 1.f}, {0.f, 2.f, 5.f});
+        check(w.frame().ground.valid, "snow ground: back with the wheels down");
+        // rain lies no snow: no ground (once the snow has melted)
+        for (int i = 0; i < 60 * 60; ++i) {
+            w.board(board({0, 1, 2, 3}, all));
+            w.update(1.0 / 60.0, {2, 1.f}, {0.f, 2.f, 5.f});
+        }
+        check(w.frame().snow == 0.f && !w.frame().ground.valid, "snow ground: none once the snow has gone");
+    }
     std::printf(failures ? "weather tests: %d failed\n" : "weather tests: all passed\n", failures);
     return failures ? 1 : 0;
 }

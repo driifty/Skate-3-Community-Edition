@@ -363,6 +363,8 @@ struct ShadowUniform {
     float host_weather_print[4];  // the shoe print (binding 24): x the width, y the length its texture covers (m), z its depth, w 1 = loaded
     float host_weather_prints[256][4]; // the footprints (the track map's G): centre X / Z, heading (rad about +y from +z), 1 left / -1 right
     float host_weather_extra[4];  // x how much falls (host_weather.y is the sky's weight), y how broken the cloud deck is (0 one deck, 1 scattered), z a sunny sky's saturation, w After Rain's puddles
+    float host_snow_ground[4];    // the ground under the player while snow lies (HostWeatherGround): its normal, d (n . x = d)
+    float host_snow_reach[4];     // round X / Z, within (m), 1 = known (map.frag host_snow_buries)
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 // ==== weather ==== weather_fall.vert / weather_bolt.vert's block (renderer/shaders/weather.glsl, std140)
@@ -3197,7 +3199,8 @@ struct VulkanRenderer::Impl {
     // The overcast: the sun dimmed and the sky's light greyed (map.frag relights the baked world by them, or host_dynamic_light with
     // Dynamic Lighting on); a custom sky keeps its light level (a night sky stays night), its clouds that level's grey with a warm glow
     // of the town under them at night. HOST display choices, not retail data.
-    // SKATE3_WEATHER_PARTS (diagnostic, the cost of each part): 1 no reflections (SSR), 2 no drops, 8 no history copy
+    // SKATE3_WEATHER_PARTS (diagnostic, the cost of each part): 1 no reflections (SSR), 2 no drops, 8 no history copy, 16 no burial in
+    // the snow's layer (map.frag host_snow_buries)
     static std::uint32_t weather_parts_off() {
         static const std::uint32_t off = [] { char* v = nullptr; std::size_t n = 0; std::uint32_t o = 0; if (_dupenv_s(&v, &n, "SKATE3_WEATHER_PARTS") == 0 && v) o = static_cast<std::uint32_t>(std::strtoul(v, nullptr, 10)); std::free(v); return o; }();
         return off;
@@ -3241,6 +3244,15 @@ struct VulkanRenderer::Impl {
             u.host_weather_print[0] = 0.11f; u.host_weather_print[1] = 0.29f; u.host_weather_print[2] = 0.9f;
             u.host_weather_print[3] = weather_print_loaded ? 1.f : 0.f;
             std::memcpy(u.host_weather_prints, weather_print_table.data(), sizeof u.host_weather_prints);
+            // the ground under the player: what stands in the snow's layer there is buried in it (map.frag host_snow_buries)
+            if (w.ground.valid && w.snow > 0.f && !(weather_parts_off() & 16u)) {
+                for (std::size_t c = 0; c < 3; ++c) u.host_snow_ground[c] = w.ground.normal[c];
+                u.host_snow_ground[3] = w.ground.d;
+                u.host_snow_reach[0] = w.ground.centre[0];
+                u.host_snow_reach[1] = w.ground.centre[1];
+                u.host_snow_reach[2] = w.ground.reach;
+                u.host_snow_reach[3] = 1.f;
+            }
         }
         const HostLighting l = host_lighting();
         const int kind = std::clamp(w.kind, 0, 3);

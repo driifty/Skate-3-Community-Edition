@@ -16922,6 +16922,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             wheels.down[w]=riding->ground.parts[w].in_contact;}
                         const auto& deck=lab.body();
                         wheels.velocity={word(deck[8]),word(deck[9]),word(deck[10])};
+                        if(profile.board&&profile.board->wheel_radius>0.f)wheels.radius=profile.board->wheel_radius; // (the ground a radius below the centres: map.frag buries the wheels in lying snow)
                         wheels.valid=std::all_of(wheels.position.begin(),wheels.position.end(),[](const auto& p){return std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2]);});}
                     weather_system.board(wheels);
                     // the feet while off the board on them (BipedGround / OffBoardPushing): the solved pose's toe (15 left, 19 right) and

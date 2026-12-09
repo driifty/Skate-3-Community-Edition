@@ -142,6 +142,10 @@ layout(set = 1, binding = 0, std140) uniform ShadowFrame { // set 1: the frame b
     vec4 host_weather_prints[256]; // the footprints (binding 23's G): xy the centre X / Z, z the heading (rad about +y from +z), w 1 left / -1 right
     vec4 host_weather_extra;  // x how much falls 0..1 (host_weather.y is the sky's weight), y how broken the cloud deck is (0 one deck, 1 scattered clouds), z a sunny sky's saturation 0..1,
                               // w After Rain's puddles 0..1 (its Wetness) on ground that has dried
+    // the ground under the player's board (or under the walker) while snow lies (render/host_sky.hpp HostWeatherGround): what stands
+    // in the snow's layer there is buried in it (host_snow_buries)
+    vec4 host_snow_ground;    // xyz its normal (unit, up), w d: the ground is n . x = d
+    vec4 host_snow_reach;     // xy round world X / Z, z within (m), w 1 = known
 } s3_frame;
 
 // ==== skate 2 world ==== Skate 2's per-vertex fog (the Rust port's compute_fog_factor, environment_shading.rs): f = clamp(distance x
@@ -1018,6 +1022,90 @@ float host_snow_tread(vec2 xz, float print_lod) {
     const vec2 t = textureLod(sampler2D(host_weather_print_map, samplers[3]), at, print_lod).rg;
     return t.g > 0.05 ? clamp(t.r / t.g, 0.0, 1.0) : 1.0;
 }
+// ---- the lying snow's layer, shared by the ground's snow (the weather block in main) and the characters' burial in it
+// (host_snow_buries): keep them one, or the wheels sink to another depth than the layer the ground draws.
+// How much snow covers ground point xz (0..1, before the tracks): up = smoothstep(0.35, 0.8, its normal's y), open its sky
+// (host_weather_open), lying how much has built up; near 0..1 how close it is seen (a part cover is fine specks up close). The noises
+// run on turned axes (no square cells), the edges are wide, and up close a part cover is fine specks of snow rather than a
+// see-through veil (user, 2026-12-05: snow building up or melting looked "very blocky").
+float host_snow_cover(vec2 xz, float up, float open, float lying, float near) {
+    const vec2 turned = mat2(0.8, 0.6, -0.6, 0.8) * xz;
+    const float field = up * open * (0.62 + 0.38 * wx_fbm(turned * 0.45)) + 0.1 * (wx_fbm(turned * 4.3 + 3.1) - 0.5);
+    const float threshold = 1.02 - lying;
+    float snow = smoothstep(threshold - 0.04, threshold + 0.16, field);
+    if (snow > 0.0 && snow < 1.0) {
+        const float fine = wx_noise(turned * 38.0 + 11.0);
+        snow = mix(snow, smoothstep(0.92 - snow, 1.08 - snow, fine), 0.6 * near);
+    }
+    return snow;
+}
+// How thick the layer lies there (m): up to 8 cm (0.08 x lying x intensity^2: Weather Intensity 10 fully built up; about 3.5 cm at 7,
+// under 1 cm at 3) on near-flat open ground (normal_y its normal's y), seen within 25 m (eye_distance).
+float host_snow_layer(float snow, float open, float normal_y, float eye_distance) {
+    const float intensity = s3_frame.host_weather_ground.w;
+    return 0.08 * s3_frame.host_weather_ground.x * intensity * intensity * open * smoothstep(0.5, 1.0, snow) *
+           smoothstep(0.85, 0.95, normal_y) * (1.0 - smoothstep(15.0, 25.0, eye_distance));
+}
+// The eye ray through the layer, from where it enters the layer's top (top, world xz) to where it meets the ground (bottom), against its
+// height field (depth x (1 - the tracks' cut)): how far along it (0..1) it meets the snow's surface; 1 the ground (a groove cut to it).
+float host_snow_march(vec2 top, vec2 bottom, float depth, float print_lod) {
+    const int steps = int(clamp(length(top - bottom) / 0.02, 3.0, 24.0));
+    for (int k = 0; k <= steps; ++k) {
+        const float f = float(k) / float(steps);
+        const float gap = depth * (1.0 - f) - depth * (1.0 - host_snow_cut(mix(top, bottom, f), print_lod));
+        if (gap <= 0.0) { // under the surface: between the last step and this one, found by halving (4 times)
+            if (k == 0) return 0.0;
+            float lo = float(k - 1) / float(steps), hi = f;
+            for (int b = 0; b < 4; ++b) {
+                const float mid = 0.5 * (lo + hi);
+                const float g = depth * (1.0 - mid) - depth * (1.0 - host_snow_cut(mix(top, bottom, mid), print_lod));
+                if (g <= 0.0) hi = mid; else lo = mid;
+            }
+            return 0.5 * (lo + hi);
+        }
+    }
+    return 1.0;
+}
+#ifdef SKATE3_NATIVE_CHARACTER
+// ==== weather ==== (HOST) The snow's layer is drawn by parallax on the ground (the ground itself stays where it is): the depth buffer
+// holds the ground, so the board's wheels, the shoes and anything else standing on it were drawn whole over the snow they stand in
+// (user, 2026-12-09: "cause of the POM on the floor for snow in low cam the wheels dont get occluded by the fake depth and look off").
+// A character's pixel at p within the layer's height above the ground under the player (host_snow_ground, near them): the ray from the
+// eye through p goes on to the ground; the layer that ground pixel drew (host_snow_cover / host_snow_layer / host_snow_march, its
+// numbers) is marched as the ground marched it, and p is buried when the snow's surface comes before p along the ray: the pixel is
+// left to the ground, which shows that surface there. pixel: p's pixel size (m), for the ground's own (its specks, the print's mip).
+bool host_snow_buries(vec3 p, float pixel) {
+    const vec4 reach = s3_frame.host_snow_reach;
+    if (reach.w <= 0.0 || s3_frame.host_weather_tracks.w <= 0.0 || s3_frame.host_weather_ground.x <= 0.0) return false;
+    const vec3 n = s3_frame.host_snow_ground.xyz;
+    const float h = dot(n, p) - s3_frame.host_snow_ground.w; // p's height above the ground
+    const float intensity = s3_frame.host_weather_ground.w;
+    if (h < -0.03 || h >= 0.08 * s3_frame.host_weather_ground.x * intensity * intensity) return false; // (above the thickest layer now)
+    if (dot(p.xz - reach.xy, p.xz - reach.xy) > reach.z * reach.z) return false;
+    const vec3 eye = pc.camera_position.xyz;
+    const vec3 v = normalize(p - eye);
+    const float descent = -dot(v, n);
+    if (descent <= 1e-3) return false; // seen from the layer's height or below: the ground there is not this one
+    const float along = max(h, 0.0) / descent; // from p to the ground along the ray
+    const vec3 ground = p + v * along;
+    const float up = smoothstep(0.35, 0.8, n.y);
+    if (up <= 0.0) return false;
+    const float open = host_weather_open(ground);
+    if (open <= 0.0) return false;
+    // the ground pixel's size there: p's, stretched along the ray by how flat the ray meets the ground
+    const float ground_pixel = pixel * sqrt(1.0 + 1.0 / max(descent * descent, 1e-4));
+    const float near = 1.0 - clamp(ground_pixel * 20.0, 0.0, 1.0);
+    const float snow = host_snow_cover(ground.xz, up, open, s3_frame.host_weather_ground.x, near);
+    const float depth = host_snow_layer(snow, open, n.y, length(ground - eye));
+    if (depth <= 0.004) return false;
+    const float down = max(descent, 0.04); // (as the ground's march: a grazing ray enters at most 25 x the depth before)
+    const vec3 top = ground - v * (depth / down);
+    const float print_lod = log2(max(ground_pixel, 1e-5) /
+                                 (s3_frame.host_weather_print.x / float(textureSize(sampler2D(host_weather_print_map, samplers[3]), 0).x)));
+    const float hit = host_snow_march(top.xz, ground.xz, depth, print_lod);
+    return (1.0 - hit) * (depth / down) > along + 0.002; // the surface lies before p (2 mm: no speckle where they meet)
+}
+#endif
 // Raindrops landing in standing water: rings spreading from random points in 0.5 m cells, each cell its own beat. Returns the slope (xz)
 // the rings give the water's surface.
 vec2 host_rain_ripples(vec2 xz, float t, float rate) {
@@ -1615,6 +1703,14 @@ void main() {
     uvec4 m = materials[3u * material];
     uvec4 m2 = materials[3u * material + 1u];
     uvec4 m3 = materials[3u * material + 2u];
+#ifdef SKATE3_NATIVE_CHARACTER
+    // ==== weather ==== what stands in the lying snow's layer (the wheels, the shoes) is buried in it: host_snow_buries. (p's pixel
+    // size: a face toward the eye moves about this far a pixel along each of two axes)
+    if (s3_on(OFF_WEATHER) && pc.mode.x == VIEW_LIT) {
+        const float snow_pixel = length(fwidth(world_position)) * 0.7071;
+        if (host_snow_buries(world_position, snow_pixel)) discard;
+    }
+#endif
 #ifdef SKATE3_NATIVE_WORLD
     // ==== the ocean ==== ocean.reflection (family 32): the retail sea's mirrored copies of the shore, drawn under a see-through
     // sea. The overhaul's water draws an opaque sea with the real reflection, so they would only stick out (1.2 m above it at the
@@ -2837,28 +2933,19 @@ void main() {
             }
             const float lying = ground ? s3_frame.host_weather_ground.x : 0.0;
             if (lying > 0.0 && up * open > 0.0) {
-                // snow: where the sky is open above an upward face, broken up by a noise as it builds (a dusting first) and as it melts.
-                // The noises run on turned axes (no square cells), the edges are wide, and up close a part-cover is fine specks of snow
-                // rather than a see-through veil (user, 2026-12-05: snow building up or melting looked "very blocky").
-                const vec2 turned = mat2(0.8, 0.6, -0.6, 0.8) * world_position.xz;
-                const float field = up * open * (0.62 + 0.38 * wx_fbm(turned * 0.45)) + 0.1 * (wx_fbm(turned * 4.3 + 3.1) - 0.5);
-                const float threshold = 1.02 - lying;
-                float snow = smoothstep(threshold - 0.04, threshold + 0.16, field);
-                if (snow > 0.0 && snow < 1.0) {
-                    const float fine = wx_noise(turned * 38.0 + 11.0);
-                    const float near = 1.0 - clamp(length(fwidth(world_position.xz)) * 20.0, 0.0, 1.0); // specks a few pixels wide only
-                    snow = mix(snow, smoothstep(0.92 - snow, 1.08 - snow, fine), 0.6 * near);
-                }
+                // snow: where the sky is open above an upward face, broken up by a noise as it builds (a dusting first) and as it melts
+                // (host_snow_cover; specks a few pixels wide only)
+                const float near = 1.0 - clamp(length(fwidth(world_position.xz)) * 20.0, 0.0, 1.0);
+                float snow = host_snow_cover(world_position.xz, up, open, lying, near);
                 // The wheels' tracks and the footprints (vk_renderer: WeatherTracks). Heavy snow lies as a layer (user, 2026-12-05: "with
-                // heavy snow have it like be a layer thick ... riding through it your actually cutting the snow"): up to 8 cm (0.08 x
-                // lying x intensity^2: Weather Intensity 10 fully built up; about 3.5 cm at 7, under 1 cm at 3) on near-flat open ground.
+                // heavy snow have it like be a layer thick ... riding through it your actually cutting the snow"): host_snow_layer.
                 // Within 25 m the eye ray is marched through it (parallax: the ground itself stays where it is, for the physics and the
-                // picture's depth) against its height field, the layer's top cut by the tracks: the grooves show their walls, lit by
-                // the light's direction and darker toward their floor. Further off, or on thin snow, a track is pressed, greyer snow.
+                // picture's depth) against its height field, the layer's top cut by the tracks (host_snow_march): the grooves show their
+                // walls, lit by the light's direction and darker toward their floor. Further off, or on thin snow, a track is pressed,
+                // greyer snow. What stands in the layer (the wheels, the shoes) is buried in it by the characters' own pixels
+                // (host_snow_buries: the same numbers).
                 const float eye_distance = length(world_position - pc.camera_position.xyz);
-                const float intensity = s3_frame.host_weather_ground.w;
-                const float depth = 0.08 * lying * intensity * intensity * open * smoothstep(0.5, 1.0, snow) *
-                                    smoothstep(0.85, 0.95, wn.y) * (1.0 - smoothstep(15.0, 25.0, eye_distance));
+                const float depth = host_snow_layer(snow, open, wn.y, eye_distance);
                 // the print texture's mip: this pixel's size over its texels (0.11 m / its width)
                 const float print_lod = log2(max(length(fwidth(world_position.xz)), 1e-5) /
                                              (s3_frame.host_weather_print.x / float(textureSize(sampler2D(host_weather_print_map, samplers[3]), 0).x)));
@@ -2869,24 +2956,7 @@ void main() {
                     const vec3 v = (world_position - pc.camera_position.xyz) / max(eye_distance, 1e-3);
                     const float down = max(-dot(v, wn), 0.04);
                     const vec3 top = world_position - v * (depth / down); // where the ray enters the layer
-                    const int steps = int(clamp(length(top.xz - world_position.xz) / 0.02, 3.0, 24.0));
-                    float hit = 1.0;
-                    for (int k = 0; k <= steps; ++k) {
-                        const float f = float(k) / float(steps);
-                        const vec2 xz = mix(top.xz, world_position.xz, f);
-                        const float gap = depth * (1.0 - f) - depth * (1.0 - host_snow_cut(xz, print_lod));
-                        if (gap <= 0.0) { // under the surface: between the last step and this one, found by halving (4 times)
-                            if (k == 0) { hit = 0.0; break; }
-                            float lo = float(k - 1) / float(steps), hi = f;
-                            for (int b = 0; b < 4; ++b) {
-                                const float mid = 0.5 * (lo + hi);
-                                const float g = depth * (1.0 - mid) - depth * (1.0 - host_snow_cut(mix(top.xz, world_position.xz, mid), print_lod));
-                                if (g <= 0.0) hi = mid; else lo = mid;
-                            }
-                            hit = 0.5 * (lo + hi);
-                            break;
-                        }
-                    }
+                    const float hit = host_snow_march(top.xz, world_position.xz, depth, print_lod);
                     seen = mix(top.xz, world_position.xz, hit);
                     track = host_snow_cut(seen, print_lod);
                     // the surface's normal there (the height field's slope), and its light: toward the sun under a thin overcast, from

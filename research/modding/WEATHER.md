@@ -49,7 +49,7 @@ Test aids: `--weather KIND[,LEVEL]` (clear / snow / rain / storm / cloudy / sunn
 (`assets::set_weather_override`); `--weather-strike SECONDS[,METRES[,DEGREES]]` makes a lightning strike that many seconds into the
 scene, at that distance and bearing from the camera's view; `SKATE3_WEATHER_AB=1` (with `SKATE3_GPU_TIMING=1`) draws every other
 120-frame RENDER_STATS window without the weather (`mode weather` / `mode clear`: its GPU cost in one run);
-`SKATE3_WEATHER_PARTS` = 1 no reflections, 2 no drops, 8 no picture copy (each part's cost).
+`SKATE3_WEATHER_PARTS` = 1 no reflections, 2 no drops, 8 no picture copy, 16 no burial in the snow's layer (each part's cost).
 
 ## Presentation only
 
@@ -125,6 +125,24 @@ numbers (`std::mt19937`, seeded from `std::random_device`), never the game's. It
   ground at the bottom of the grooves they cut. The groove's walls take the height field's normal, lit toward the sun under a thin
   overcast and from overhead under a thick one, and the groove is darker toward its floor. Further off, and on thin snow, a track is
   pressed, greyer snow as before.
+- **Buried in the layer** (2026-12-09, user: "cause of the POM on the floor for snow in low cam the wheels dont get occluded by the
+  fake depth and look off"): the depth buffer holds the real ground, so the wheels, the trucks and the shoes were drawn whole over the
+  snow they stand in. Writing the layer's depth from the world shader would have taken a second world pipeline (map_world.frag with
+  depth replacing: another 2.7 MB module, ~45 s cold compile) and the world pass's early depth test in snow; instead the characters'
+  own pixels do the test (map_character.frag only, `host_snow_buries`). WeatherSystem keeps the ground under the player
+  (HostWeatherFrame::ground, ShadowUniform `host_snow_ground` / `host_snow_reach`): the plane through the board's wheels on the ground
+  (three or four: every triangle's normal summed, turned up; a wall's wheels give none) a wheel radius below their centres
+  (physicswheels.WheelRadius, from the board profile); one or two wheels down (a manual) set only its height; none (the air, a grind)
+  keep it; walking keeps it while the lower toe stays within -5 .. +12 cm of it, else it is dropped; it goes round the board (or the
+  walker's feet) within 2 m and is cleared when the snow melts. A character pixel p within the thickest layer's height of that ground
+  (-3 cm .. 0.08 x lying x intensity^2) and within reach: the eye ray through p goes on to the ground at g; the layer that ground pixel
+  drew is computed again with the ground's own functions (`host_snow_cover`, `host_snow_layer`, `host_snow_march`, shared with the
+  ground's code so the two cannot drift apart; the specks' nearness and the print's mip from p's pixel size stretched by how flat the
+  ray meets the ground) and p is discarded when the snow's surface lies more than 2 mm before it along the ray: the ground pixel
+  behind it already shows that surface. In a groove the wheel cut (and in a footprint) the ray reaches the ground, so the wheel or
+  shoe shows there; the groove's walls and the untouched snow in front hide what is below their top. Cost: a few dot products a
+  character pixel while snow lies, the march only for the pixels in the layer (the wheels, the trucks, the soles). Other people and
+  cars bury only when they stand within 2 m of the player on the same ground. `SKATE3_WEATHER_PARTS` 16 leaves the burial out (A / B).
 - **Footprints** (2026-12-05, user: "footsteps for snow", "use a print texture"): while the player is off the board on their feet
   (BipedGround / OffBoardPushing), main.cpp hands the weather the solved pose's toe (parts 15 / 19) and foot (16 / 20) positions
   (HostWeatherFrame::feet, read only) and, since 2026-12-06 (user: "get the footsteps accurate to the walking"), the game's own feet
