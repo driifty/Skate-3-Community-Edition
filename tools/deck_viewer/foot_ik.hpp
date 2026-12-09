@@ -1002,6 +1002,7 @@ struct FootIkState {
 struct PhysicalPose {
     std::array<Frame, 24> pose{};
     std::array<bool, 24> written{};
+    std::array<bool, 2> out_of_reach{}; // HOST: a planted foot whose deck target SolvePhysical rejected (planted_feet_for_drawing)
     void set_part_transform(std::size_t part, const Frame& frame) {
         pose[part] = frame;
         written[part] = true;
@@ -1139,7 +1140,7 @@ inline void feet(FootIkState& state, PhysicalPose& body, const Geometry& geometr
                 body.set_part_transform(binding.part, frames.world);
                 body.set_part_transform(adjacent, frames.parent_world);
                 updated[limb] = true;
-            }
+            } else body.out_of_reach[limb] = true;
         } else if (!state.limbs[limb].external_target_set) {
             Frame foot = body.pose[binding.part];
             if (dot3(foot[1], up) <= 0.f) continue;
@@ -1207,6 +1208,7 @@ inline std::array<bool, 4> post_physics_update(FootIkState& state, PhysicalPose&
             body.set_part_transform(binding.part, state.frames[limb].world);
             body.set_part_transform(adjacent, state.frames[limb].parent_world);
             updated[limb] = true;
+            body.out_of_reach[limb] = false;
         }
     }
     for (std::size_t limb = 0; limb < 4; ++limb) {
@@ -1215,6 +1217,65 @@ inline std::array<bool, 4> post_physics_update(FootIkState& state, PhysicalPose&
         state.limbs[limb].local_target_set = false;
     }
     return updated;
+}
+
+// HOST, drawing only (research/FOOT_FLOAT.md): SolvePhysical moves a planted foot onto the deck only when the leg reaches; a leg a
+// few mm short leaves the foot hovering (TU3 does the same). This is the pose to DRAW for such a tick: the body moved by the least
+// that lets the leg reach (none at the edge of its reach, so it joins TU3's own correction without a step), both feet where they
+// belong, the legs solved by TU3's own solve. nullopt: nothing to change, or no such pose. The physics pose is not touched.
+struct DrawnFeet {
+    std::array<Frame, 24> pose{};
+    V4 moved{}; // the body's move
+};
+inline std::optional<DrawnFeet> planted_feet_for_drawing(const FootIkState& state, const PhysicalPose& body, const Geometry& geometry) {
+    if (!body.out_of_reach[0] && !body.out_of_reach[1]) return std::nullopt;
+    struct Leg {
+        V4 hip{}, ankle{};  // the ankle where the foot belongs
+        float reach{};
+        Frame toe{}, foot{};
+    };
+    std::array<Leg, 2> legs{};
+    for (std::size_t limb = 0; limb < 2; ++limb) {
+        const auto toe = kLimbs[limb].part, foot = static_cast<std::size_t>(kLimbs[limb].parent_part);
+        const auto knee = static_cast<std::size_t>(geometry.parents[foot]), hip = static_cast<std::size_t>(geometry.parents[knee]);
+        const auto point = [&](std::size_t part) { return transform_point(body.pose[part], geometry.inverse_part_frames[part][3]); };
+        auto& leg = legs[limb];
+        const bool planted = body.out_of_reach[limb];
+        leg.toe = planted ? state.frames[limb].world : body.pose[toe];
+        leg.foot = planted ? state.frames[limb].parent_world : body.pose[foot];
+        const V4 ankle = point(foot), offset = subtract(leg.foot[3], body.pose[foot][3]);
+        leg.hip = point(hip);
+        leg.ankle = scaled_add(offset, 1.f, ankle);
+        // the solver's own epsilon inside the straight leg (8296F8C0 backs off by it too)
+        leg.reach = length(subtract(point(knee), leg.hip)) + length(subtract(ankle, point(knee))) - bits(two_bone_detail::kEpsilon);
+        // a leg TU3 left straighter than that stays as it is
+        if (!planted) leg.reach = std::fmax(leg.reach, length(subtract(leg.ankle, leg.hip)));
+    }
+    // The least move: onto each leg's reach in turn until both hold (one pass when one leg is short).
+    V4 moved{};
+    bool reached = false;
+    for (unsigned pass = 0; pass < 32 && !reached; ++pass) {
+        reached = true;
+        for (const auto& leg : legs) {
+            const V4 to_ankle = subtract(leg.ankle, scaled_add(moved, 1.f, leg.hip));
+            const float distance = length(to_ankle);
+            if (distance <= leg.reach + 1e-5f) continue;
+            moved = scaled_add(to_ankle, (distance - leg.reach) / distance, moved);
+            reached = false;
+        }
+    }
+    if (!reached) return std::nullopt;
+    moved[3] = 0.f;
+    PhysicalPose drawn = body;
+    for (std::size_t part = 1; part < 24; ++part)
+        for (std::size_t lane = 0; lane < 3; ++lane) drawn.pose[part][3][lane] += moved[lane];
+    for (std::size_t limb = 0; limb < 2; ++limb) {
+        const auto toe = kLimbs[limb].part, foot = static_cast<std::size_t>(kLimbs[limb].parent_part);
+        if (!solve_physical(drawn, geometry, foot, subtract(legs[limb].foot[3], drawn.pose[foot][3]))) return std::nullopt;
+        drawn.pose[toe] = legs[limb].toe;
+        drawn.pose[foot] = legs[limb].foot;
+    }
+    return DrawnFeet{drawn.pose, moved};
 }
 
 // ======================================================= skate-game physics/foot_ik.rs

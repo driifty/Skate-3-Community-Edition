@@ -215,6 +215,45 @@ MODS LIST UI OVERHAUL: CARDS WITH THE LAUNCHER'S ICONS, AN ICON GRID ON Y, THE M
 - State: merged into CE main on the user's word ("looks perfect just merge ts in main", 2026-12-08), not pushed. CE main's Christmas mod
   gets its card (C tile, its config comment as the line). Test folder `.TESTING BUILDS\Skate 3 Community Edition - Mods List`.
 
+OBJECT DROPPER DOES NOT PAUSE TIME: THE SKATE.PARK EDITOR TICKS THE GAME TOO (2026-12-09, branch `dropper-time` from main f62972c2,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-dropper-time (.deps / local are junctions to the main checkout's: rmdir them, never a
+  recursive delete); user: "make it so object dropper dont pause time"). Details: research/OBJECT_DROPPER.md "Update (2026-12-09".
+- Found: the open-world dropper (LB + B outside a park, FE 55) already ticked since 2026-12-04 (University: every frame 1..300 advanced,
+  entry and leave included). The skate.Park editor (LB + B in a park, FE 53) held the game: tick stuck from entry to leave, only props
+  stepped, world sound off, the per-tick audio and challenge work stopped. No time-of-day clock exists in the port.
+- Fix (main.cpp): `held` leaves out FE 53 as FE 55 (TU3 runs SimUpdate1 under both, RECOVERED). HOST: 53's skater is kept (TU3
+  destroys him), pinned (set_pinned: ForceBrake; pads already neutral) and not drawn; the leave respawns him as before. Props step
+  with the ticks; challenge objectives step on the tick (the editor's own step only while held); world DMO census skips in the editor.
+- Checked (build/game Release of the branch): ctest -E world_query_candidate 254/254; StartPark editor ticks (366 -> 626 in it),
+  catalogue / pick / raise / place twice (`PARK_EDITOR placed 1 item(s)` x2), leave respawns, skater stays in state 100 throughout;
+  University FE 55 unchanged (299 / 299 frames tick). NOT tried by hand.
+- Open (HOST): the kept skater still collides while unspawned (a piece placed on his spot, a prop dropped on him); his sounds play
+  from his spot.
+- State: merged into main 2026-12-09 with Skate Out of Bounds, pushed. Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Dropper Time`.
+
+SKATE OUT OF BOUNDS TOGGLE (MODS > OTHER) (2026-12-09, branch `skate-oob` from main f62972c2, main checkout; user: "a skate out of
+  bounds toggle for walking and skating on teleport and death grass ... in the other mod page", "under v1 bounce pop").
+- surfaces.hpp `SpecialSurfaceFrame::skate_out_of_bounds`: ProcessOutput's special-surface writer ignores surface 6 (out of bounds ->
+  State69 teleport) and 9 (grass -> State65 bail) on the board, on foot, in plants and the ragdoll's material-6 contact. Water (12) still bails.
+- main.cpp: Other row "Skate Out of Bounds" (grid slot under 1.0 Bounce Pop), config.ini `skate_out_of_bounds`, `--skate-out-of-bounds`,
+  launcher title. Off in an online game and a played round (online boundary untouched; > 300 air-frame teleport untouched).
+- Checked: ctest 255 / 255 (new surfaces_rust_tests case), hidden University run with the switch (SKATE_OUT_OF_BOUNDS line, no errors).
+  Not checked: riding onto grass / an out-of-bounds floor in a live game (needs the user).
+- State: merged into main and pushed 2026-12-09.
+
+BACK FOOT NO LONGER FLOATS ON BANKS (DRAWING ONLY) (2026-12-08, branch `foot-float` from GitHub main 9e728902, worktree
+  .claude/worktrees/foot-float; user: "the back foot on the board will float slightly when the board is at a slight angle", then "Yes, fix
+  it"). Details: research/FOOT_FLOAT.md.
+- Cause: the deck tips with a bank before the body does, the downhill leg is a little short, and TU3's foot solve (82BF1480) is all or
+  nothing, so the foot hovers. TU3's code read so far does the same (INFERRED: no recording), so this is a deliberate departure.
+- Fix: `planted_feet_for_drawing` (foot_ik.hpp) lowers the DRAWN body by what the leg lacks; main.cpp `drawn_feet` feeds only
+  `build_character_pose`. Riding states 100..102 only. Physics and demos unchanged; replays and the online pose show the drawn feet.
+- At the user's spot: back foot 47 mm over the deck -> on it; front foot unchanged.
+- Checked: full Release build (build/game, CL=-bigobj), ctest 251 / 251, the user's 20 min demo bit for bit, regular stance, default
+  skater / settings, poses between ticks. Not checked: live play in a window, online.
+- Added: FOOT_GAP / FOOT_DRAWN lines under --foot-ik-trace.
+- State: merged into main 2026-12-08; not in a packaged testing build yet.
+
 CHRISTMAS DECORATIONS: TREES, HANGING LIGHTS AND CHRISTMAS.SCE (2026-12-05, branch `christmas-mod` from CE main
   8b389d06, worktree ..\.CLAUDE WORKSPACES\skate3-ce-christmas; asked through the CE main session: "a Christmas mod ... two placement
   modes like Drifty's light editor ... save out to a file ... pack those placements into the mod file"). Details: research/modding/CHRISTMAS.md.
@@ -504,6 +543,16 @@ ONLINE: THE MARKER SETS ITSELF IN THE LOBBY (2026-12-08, branch `online-marker-f
   a career challenge, the official server, a real pad.
 - State: committed on `online-marker-fix` and pushed to GitHub main on the user's word (2026-12-08). Only the player's own build matters (no network change).
 
+ONLINE: LOBBY CODES, SESSION LIST (2026-12-08, branch `claude/epic-khayyam-1402ff` on GitHub main 84f0c238, worktree
+  .claude/worktrees/epic-khayyam-1402ff, merged into main 2026-12-08; user: "show me the session list and pw lobbys", then "Yes, finish those").
+  Details: research/ONLINE.md "Lobby codes and the session list".
+- Host Actions shows the host's lobby code; the Online Challenge Map's Sessions tab has Join By Code (keyboard or pad, over the map);
+  sessions name their players; the open map's Sessions tab fills again when the server's list comes in.
+- Dropped at the user's word: End Challenge for every type, Enter Challenge, the Spot Battle end without Infinite Rounds.
+- tests/rendering: skate3_mods_check needs /bigobj now.
+- Checked: build/game Release (one job), ctest -E world_query_candidate 250/250.
+- Before the code entry moved over the map: two hidden games on a local 0.3.7 server shared a private free skate by its code.
+- Not checked in a game: the code entry over the map, its D-pad digits, the Sessions tab filling again; the official server; a Skate 2 peer.
 
 ONLINE: SKATE SCHOOL AND SKATE 1'S SAN VAN AS FREE SKATE LOCATIONS (2026-12-07, branch `online-skate-school` from CE main 795401bc,
   worktree .claude/worktrees/online-skate-school; user: "there is no skate school location in online", "also add the skate 1
