@@ -20,9 +20,8 @@ SKATE 1 + SKATE 2 PEDS AND TRAFFIC ON THEIR OWN MAPS (2026-12-07, branch `classi
   native program, unchanged), and the census writes Skate 1's colours squared (cache key skate1 2). Diagnostic SKATE3_ACTOR_LOOK_TRACE=1.
   Details: research/LIVING_WORLD.md Skate 1 "Colours". Open: Skate 1's AI paths / AI skaters left out; cars only appear on roads 80-100 m from you (the census rule), so a spawn far from
   a road has none until you move; not played by a person.
-- State: committed on `classic-peds` (the fix after the CE main merge). Not merged: the red / blue hold is resolved, but the
-  branch goes into CE main only when the user names it (user, 2026-12-07: "mark that as a none merge even if merge all is said
-  until thats resolved").
+- State: MERGED into CE main on the user's "Merge it" (2026-12-09), not pushed. The hold (2026-12-07) is lifted: the red / blue
+  peds are fixed (4b9d0397).
 
 MODS LIST UI OVERHAUL: CARDS WITH THE LAUNCHER'S ICONS, AN ICON GRID ON Y, THE MOUSE (2026-12-08, branch `mods-list-ui` from CE main
   67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-mods-ui; user: "right time to make a ui overhaul for the mods list, so this as the bg",
@@ -426,10 +425,8 @@ A CONTROLLER LOST ON A BAD CONNECTION COMES BACK WITHOUT A REPLUG (2026-12-07, b
 - Checks: pad_input_tests (reconnect_tests), ctest -E world_query_candidate 247/247; a hidden game run reads its pad as before. Not checked with a real pad (none on this PC).
 - State: committed on `controller-reconnect` (01b596cc) and merged into CE main on the user's "Commit to main" (not pushed).
 
-DO NOT MERGE `classic-peds` (c2dea8c8 + this hold, Skate 1 / 2 peds and traffic), NOT EVEN ON "MERGE ALL" (user, 2026-12-07:
-  "mark that as a none merge even if merge all is said until thats resolved"): Skate 1's peds draw in flat red / blue. It is
-  merged only once that is fixed and the user names the branch.
-  (2026-12-09: the red / blue peds are fixed on the branch; it still waits for the user to name it.)
+(Lifted) `classic-peds` was held (user, 2026-12-07: "mark that as a none merge even if merge all is said until thats
+  resolved") until Skate 1's red / blue peds were fixed: fixed 2026-12-09 (4b9d0397) and merged into CE main on the user's "Merge it".
 
 SWAP SKATER HOVER CRASH (DEVICE LOST) FIXED (2026-12-07, branch `swap-hover-crash` from CE main 94ce3020, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "hovering over a saved skater in swap skater after saving another crashes the
