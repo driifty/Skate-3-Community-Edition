@@ -63,6 +63,13 @@ void set_apt_language(std::string language);
 struct AptHudPalette {
     std::int64_t text = -1, glow = -1; // 0xRRGGBB, or -1 = retail
     int glow_strength = 10;
+    // ==== online name colour boxes ==== (HUD Colours > Online Name Colour Boxes; user, 2026-12-07: "online name color box changer",
+    // "only the colour box", "only on my screen", "allow a transparent color btw", then "open a submenu where it shows the actual screen
+    // with a full set of from player 1-8 as we support 8 player lobbys and then allow you to change each one") the colour box beside
+    // each name on the online leaderboard (hud2/leaderboardhud player_N.tintBox), by player slot 1-8: 0xRRGGBB, -1 = the game's
+    // player colour, box_transparent = no box. Your screen only: nothing is sent.
+    std::array<std::int64_t, 8> name_boxes{-1, -1, -1, -1, -1, -1, -1, -1};
+    static constexpr std::int64_t box_transparent = -2;
     bool operator==(const AptHudPalette&) const = default;
 };
 AptHudPalette apt_hud_palette();
@@ -84,6 +91,7 @@ struct AptMovieContext {
     std::map<std::int32_t, AptTextureBinding> texture_slots;
     std::map<std::string, AptFontBinding> fonts; // by bmpFont family name
     std::string fallback_font;                    // used for families without a bmpFont
+    mutable signed char hud_text = -1;            // ==== Custom Font ==== hud_text_movie(asset->source), worked out once (-1: not yet)
     std::map<std::uint32_t, AptImportedCharacter> imports;
     const AptLocalization* localization{};
     // Optional owner for movies that outlive their frontend host during district loading.
@@ -364,6 +372,13 @@ public:
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const;
     // Startup and loading movies set this to false to keep their authored colours.
     bool hud_colours = true;
+    // ==== Movable HUD ==== a gameplay HUD movie moves with its element (assets/hud_layout.hpp); false keeps a copy of one where it is
+    // (the demo recording marker, a placed hudtimer)
+    bool hud_layout = true;
+    // ==== online name colour ==== a host's own colour for an instance and everything under it (the online leaderboard's own row tint,
+    // HudLeaderboardScreen::render): {r, g, b, a}, RGB 0..1 replaces the colour transforms' RGB there (r below 0: theirs kept), a
+    // multiplies their alpha (0: not drawn).
+    std::vector<std::pair<const AptInstance*, std::array<float, 4>>> colour_overrides;
 
     // Diagnostics: unsupported features met while playing (masks, unknown opcodes...).
     const std::vector<std::string>& warnings() const { return warnings_; }
@@ -408,6 +423,7 @@ private:
     std::vector<std::string> warnings_;
     std::uint64_t tick_ = 1;
     bool destroying_ = false;
+    mutable const std::array<float, 4>* forced_colour_ = nullptr; // a colour_overrides entry over the instance being emitted
 };
 
 } // namespace skate3::assets

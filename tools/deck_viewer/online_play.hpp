@@ -18,7 +18,8 @@
 #include "skate3/online/client.hpp"
 #include "skate3/online/release.hpp"
 #include "skate3/io/long_path.hpp"
-#include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== district_available
+#include "skate1_free_skate.hpp" // ==== Skate 1 free skates ==== location_available
+#include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== location_available
 #include "online_hud_record.hpp"
 #include "online_items.hpp" // ==== online ==== custom items between players
 #include "skate3/render/camera.hpp"
@@ -517,28 +518,69 @@ inline PuppetPose to_puppet(const Rig& rig, const SkinBinding& skin, const Mat4&
 // 22 collections (skate3_challenge_lab db.big --challenges), all sixteen exist with these keys.
 struct District {
     std::string_view map_stem; // the world's map (lower case)
-    std::array<std::string_view, 18> locations; // the first is where a new game is made
+    std::array<std::string_view, 22> locations; // the first is where a new game is made
+    bool own_key = false; // the Skate 2 port has no such place: its games are Community Edition only (free_skate_key)
 };
 
-inline constexpr std::array<District, 4> districts{{
+inline constexpr std::array<District, 6> districts{{
     {"university", {"freeskate_university_central", "freeskate_university_east", "freeskate_university_south", "freeskate_university_west", "freeskate_university_megapark", ""}},
     {"downtown", {"freeskate_downtown_central", "freeskate_downtown_commercial", "freeskate_downtown_memorial", "freeskate_downtown_north", "freeskate_downtown_south", "freeskate_downtown_west"}},
     {"industrial", {"freeskate_industrial_docks", "freeskate_industrial_east", "freeskate_industrial_north", "freeskate_industrial_south", "freeskate_industrial_spillway", ""}},
     // ==== skate 2 world ==== Skate 2's own online free skates in San Vanelona (research/SKATE2_WORLD.md "Online"): its challenge bank's
     // type 22 online challenges (the Rust port's FreeskateMatch locations, net type 8, key = StringHash64 of the name), CHECKED
     // 2026-11-17 against Skate 2's db.big; their locations are in the world's BAM_Sim.loc. freeskate_training is left out (its
-    // location is only in the training facility world's locators). Offered only with the user's Skate 2 world (district_available).
+    // location is only in the training facility world's locators). Offered only with the user's Skate 2 world (location_available).
     {"sanvanelona", {"freeskate_waterfront", "freeskate_downtown_east", "freeskate_downtown_west", "freeskate_lighthousepark", "freeskate_lower_svm",
                      "freeskate_megapark", "freeskate_oldspillway", "freeskate_oldtown", "freeskate_projects", "freeskate_projects_skatepark",
                      "freeskate_slappys", "freeskate_soho", "freeskate_soho_west", "freeskate_stadium", "freeskate_upper_svm", "freeskate_urbanres",
                      "freeskate_urbanres_upper"}},
+    // ==== Skate School ==== TU3's own free skate there (type 22, title "skate.School"). The Skate 2 port offers the three districts
+    // only, so it is a place of this port's own.
+    {"skateschool", {"freeskate_sksc_hub"}, true},
+    // ==== Skate 1 free skates ==== San Van (skate1_free_skate.hpp); the stem is assets::kSkate1WorldStem in lower case. Offered only
+    // with the player's Skate 1, and only the places that copy has.
+    {"sanvanelonaskate1", {"skate1_free_z_community", "skate1_free_z_artgallery", "skate1_free_z_cathedral", "skate1_free_z_cityhall", "skate1_free_z_diypark", "skate1_free_z_dyrdek",
+                           "skate1_free_z_joel", "skate1_free_z_library", "skate1_free_z_matrix", "skate1_free_z_megapark", "skate1_free_z_monument", "skate1_free_z_parkade",
+                           "skate1_free_z_pjmansion", "skate1_free_z_planb", "skate1_free_z_regs", "skate1_free_z_school", "skate1_free_z_skateplaza", "skate1_free_z_slappys",
+                           "skate1_free_z_urbanrestop", "skate1_free_z_warehouse", "skate1_free_z_xgames", "skate1_free_z_zen"}, true},
 }};
-// ==== skate 2 world ==== Whether this install has the district: San Vanelona needs the user's Skate 2 world (assets/skate2_world.hpp);
+// Whether this install has the place: San Vanelona needs the user's Skate 2 world (assets/skate2_world.hpp), San Van the user's Skate 1;
 // the server offers, and this game lists, only the places it can go to.
-inline bool district_available(const District& district) {
+inline bool location_available(const District& district, std::string_view name) {
+    if (name.empty()) return false;
+    if (district.map_stem == "sanvanelonaskate1") return skate1_free_skate(name) != nullptr;
     if (district.map_stem != "sanvanelona") return true;
     static const bool available = skate3::assets::skate2_world_available();
     return available;
+}
+// The key a free skate location's games are made under: the collection's own (shared with the Skate 2 port's players), or this port's
+// own where that port has no such place. The server offers a player only the keys its build listed (Content), so neither Skate 2
+// port players nor older Community Edition builds are offered those games.
+inline std::uint64_t free_skate_key(const District& district, std::string_view name, std::uint64_t (*hash)(std::string_view)) {
+    return district.own_key ? hash("skate3-native/" + std::string(name)) : hash(name);
+}
+// visit(district, name) for every free skate location this install has.
+template <class Visit>
+void each_location(Visit&& visit) {
+    for (const District& district : districts)
+        for (const std::string_view name : district.locations)
+            if (location_available(district, name)) visit(district, name);
+}
+// A location's title where TU3's strings have none, or one that is only drawn right in its own font (Skate School's logo letter).
+inline std::string free_skate_title(std::string_view name) {
+    if (name == "freeskate_sksc_hub") return "Skate School";
+    if (const auto* place = skate1_free_skate(name)) return place->title;
+    return {};
+}
+// The world (db.big WorldStream) of a map this port knows online; empty for a custom map.
+inline std::string world_of(std::string_view map_stem) {
+    if (map_stem == "university") return "DIST_University";
+    if (map_stem == "downtown") return "DIST_DownTown";
+    if (map_stem == "industrial") return "DIST_Industrial";
+    if (map_stem == "skateschool") return "DIST_SkateSchool";
+    if (map_stem == "sanvanelona") return std::string(skate3::assets::kSkate2WorldStem);
+    if (map_stem == "sanvanelonaskate1") return std::string(skate3::assets::kSkate1WorldStem);
+    return {};
 }
 
 // ---- a remote player ----
@@ -803,7 +845,7 @@ public:
     };
 
     // ---- the other games (the lobby browser) ----
-    // A game on the server this build can join: an online free skate at one of the three districts' locations, or a
+    // A game on the server this build can join: an online free skate at one of the `districts` locations, or a
     // game of a challenge it plays. On another district's map the game has to travel there first.
     struct Listing {
         std::uint32_t game = 0;
@@ -869,13 +911,11 @@ public:
         else {
             location_keys_.clear();
             location_names_.clear();
-            for (const District& district : districts)
-                if (district.map_stem == stem)
-                    for (const std::string_view name : district.locations)
-                        if (!name.empty()) {
-                            location_keys_.push_back(hash(name));
-                            location_names_.emplace_back(name);
-                        }
+            each_location([&](const District& district, std::string_view name) {
+                if (district.map_stem != stem) return;
+                location_keys_.push_back(free_skate_key(district, name, hash));
+                location_names_.emplace_back(name);
+            });
         }
         if (settings != settings_ || (settings.enabled && !client_)) {
             const bool fresh = settings != settings_;
@@ -1050,7 +1090,7 @@ public:
     void send_carry(const std::vector<std::uint8_t>& data) {
         if (!client_ || !round_running_) return;
         client_->send(net::client_message::carry(round_session_, data));
-        std::cout << "ONLINE sent the battle's state for a joining player (session " << round_session_ << ", " << data.size() << " bytes)\n";
+        std::cout << "ONLINE sent the challenge's state for a joining player (session " << round_session_ << ", " << data.size() << " bytes)\n";
     }
     // ==== the host's Challenge Options and End Challenge (0.3.6 ui/online_hub.rs) ==== the option this game's challenge has:
     // Infinite Rounds for every Spot Battle (one shared over Skate 2's script, Skate 2's own, and since 2026-12-04 the ones on
@@ -1168,10 +1208,12 @@ public:
         if (const ChallengeInfo* challenge = challenge_info(name)) {
             type = challenge->net_type;
             key = challenge->key;
-        } else if (hash_ && !free_skate_map(name).empty()) {
-            key = hash_(name);
         } else {
-            return false;
+            if (hash_)
+                each_location([&](const District& district, std::string_view location) {
+                    if (location == name) key = free_skate_key(district, location, hash_);
+                });
+            if (!key) return false;
         }
         if (type == game_type_ && key == location_) return false;
         std::cout << "ONLINE the host moves the game to " << name << '\n';
@@ -1716,20 +1758,21 @@ private:
     }
     // The map of a district's free skate location (its collection's name); empty when it is not one.
     static std::string free_skate_map(std::string_view location) {
-        for (const District& district : districts)
-            for (const std::string_view name : district.locations)
-                if (!name.empty() && name == location) return std::string(district.map_stem);
-        return {};
+        std::string map;
+        each_location([&](const District& district, std::string_view name) {
+            if (name == location) map = std::string(district.map_stem);
+        });
+        return map;
     }
     // The map a game of this type at this key is on; empty when this build has no such place.
     std::string map_of(std::uint8_t net_type, std::uint64_t key) const {
         if (net_type == net::challenge::ONLINE_FREE_SKATE) {
+            std::string map;
             if (hash_)
-                for (const District& district : districts)
-                    if (district_available(district))
-                    for (const std::string_view name : district.locations)
-                        if (!name.empty() && hash_(name) == key) return std::string(district.map_stem);
-            return {};
+                each_location([&](const District& district, std::string_view name) {
+                    if (free_skate_key(district, name, hash_) == key) map = std::string(district.map_stem);
+                });
+            return map;
         }
         const ChallengeInfo* challenge = challenge_anywhere(net_type, key);
         return challenge ? challenge->map : std::string();
@@ -1925,11 +1968,7 @@ private:
             std::cout << "ONLINE physics: Skate 3, always (this game has no other; no protocol field names a player's physics, a challenge's facts carry Skate 3 trick keys)\n";
             { // what this build can play: the server offers it no other game (and nobody a game it cannot play)
                 std::vector<std::uint64_t> keys;
-                if (hash_)
-                    for (const District& district : districts)
-                        if (district_available(district))
-                            for (const std::string_view name : district.locations)
-                                if (!name.empty()) keys.push_back(hash_(name));
+                if (hash_) each_location([&](const District& district, std::string_view name) { keys.push_back(free_skate_key(district, name, hash_)); });
                 for (const ChallengeInfo& c : challenges_) keys.push_back(c.key);
                 client_->send(net::client_message::content(keys));
             }
@@ -2068,13 +2107,12 @@ private:
                     listing.in_progress = lobby.phase != net::Phase::LobbySkate;
                     if (lobby.challenge_type == net::challenge::ONLINE_FREE_SKATE) {
                         if (!hash_) continue;
-                        for (const District& district : districts)
-                            if (district_available(district))
-                            for (const std::string_view name : district.locations)
-                                if (!name.empty() && hash_(name) == lobby.challenge_key) {
-                                    listing.name = std::string(name);
-                                    listing.map = std::string(district.map_stem);
-                                }
+                        each_location([&](const District& district, std::string_view name) {
+                            if (free_skate_key(district, name, hash_) != lobby.challenge_key) return;
+                            listing.name = std::string(name);
+                            listing.map = std::string(district.map_stem);
+                            if (const std::string title = free_skate_title(name); !title.empty()) listing.title_id = "#" + title;
+                        });
                     } else {
                         for (const ChallengeInfo& c : challenges_)
                             if (c.net_type == lobby.challenge_type && c.key == lobby.challenge_key) {
@@ -2198,7 +2236,7 @@ private:
             break;
         case Kind::ChallengeJoining:
             joining_wanted_ = true;
-            std::cout << "ONLINE a player waits to join the Spot Battle in play\n";
+            std::cout << "ONLINE a player waits to join the challenge in play\n"; // (a Spot Battle; since 0.3.7 a 1-Up too)
             break;
         case Kind::LobbyCode: // 0.3.7: the game's six-digit code, told to its host (no Join By Code / code display here yet)
             lobby_code_ = m.lobby_code;
@@ -2206,7 +2244,7 @@ private:
             break;
         case Kind::ChallengeCarry:
             carry_ = m.data;
-            std::cout << "ONLINE the next Spot Battle starts from a carried state (" << m.data.size() << " bytes)\n";
+            std::cout << "ONLINE the next challenge starts from a carried state (" << m.data.size() << " bytes)\n";
             break;
         case Kind::Chat: // into the event log (take_events), as the Rust port's: a line the game's prompt cannot make is not shown
             if (net::valid_chat(m.text)) {
@@ -2262,9 +2300,9 @@ private:
                     wish_.kind = Wish::Kind::FreeSkate;
                     wish_.name.clear();
                     if (hash_)
-                        for (const District& district : districts)
-                            for (const std::string_view name : district.locations)
-                                if (!name.empty() && hash_(name) == location_) wish_.name = std::string(name);
+                        each_location([&](const District& district, std::string_view name) {
+                            if (free_skate_key(district, name, hash_) == location_) wish_.name = std::string(name);
+                        });
                 }
             }
             if (place_known(game_type_, location_)) {

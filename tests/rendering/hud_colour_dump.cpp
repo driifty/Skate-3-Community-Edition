@@ -78,6 +78,28 @@ int main() {
             hud->update(1. / 60.);
         }
         dump("trick HUD", [&](auto& v, auto& b) { hud->render(v, b); });
+        // ==== Custom Font ==== the multiplier badge at each step (x1 / x1.5 / x2 / x3: which art draws the number), and with
+        // SKATE3_DUMP_UI_TEXTURES every texture of the trick display movie as trickdisplay_<slot>.png
+        for (const float step : {1.f, 1.5f, 2.f, 3.f}) {
+            in.multiplier = step;
+            hud->publish(in);
+            for (int i = 0; i < 60; ++i) hud->update(1. / 60.);
+            const std::string title = "multiplier x" + std::to_string(step).substr(0, step == 1.5f ? 3 : 1);
+            dump(title.c_str(), [&](auto& v, auto& b) { hud->render(v, b); });
+        }
+        {
+            char* e = nullptr; std::size_t n = 0; std::string dir;
+            if (_dupenv_s(&e, &n, "SKATE3_DUMP_UI_TEXTURES") == 0 && e) dir = e;
+            std::free(e);
+            if (!dir.empty())
+                for (const auto& [id, binding] : hud->player()->root().movie().texture_slots)
+                    if (const auto* tex = host->ui_texture(binding.slot); tex && tex->width && tex->height) {
+                        std::filesystem::create_directories(dir);
+                        std::cout << "TRICKDISPLAY_TEXTURE id " << id << " slot " << binding.slot << ' ' << tex->width << 'x' << tex->height
+                                  << (assets::write_png_file(std::filesystem::path(dir) / ("trickdisplay_" + std::to_string(binding.slot) + ".png"), *tex) ? " written" : "") << '\n';
+                    }
+        }
+        in.multiplier = 3.f;
         // the stance word (root.mcSwitch.mcTextSwitch): UpdateStance reads Tricks.GetCurrentTrickStance() = [A, B, -, C]
         for (int mask = 0; mask < 8; ++mask) { // every (A, B, C): the frame mcTextSwitch jumps to (0 switch, 9 fakie, 20 empty)
             in.stance = {bool(mask & 1), bool(mask & 2), false, bool(mask & 4)};

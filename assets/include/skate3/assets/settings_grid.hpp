@@ -26,4 +26,19 @@ struct SettingsGrid {
     std::vector<std::pair<std::string, std::string>> hints;
 };
 
+// ==== mods list ==== Game Settings > Mods as the host draws it (OptionsScreen::mod_list, PauseMenuHost::render_mod_list): the entries
+// as wide cards (icon, name, description) or as a grid of icons. disabled: drawn dim, the cursor passes it (Weather without the
+// Graphics Overhaul); off: the icon dimmed (the launcher dims a mod that is off).
+struct ModListEntry {
+    std::string name, description, status, icon_file;
+    bool game_mod = true, disabled = false, off = false;
+    std::string icon_key() const { return icon_file.empty() ? std::string(game_mod ? "tile:" : "tile-installed:") + name : "file:" + icon_file; }
+};
+struct ModListView {
+    std::string title;
+    bool icons = false; // the icon grid, else the list
+    int selected = 0;
+    std::vector<ModListEntry> entries;
+};
+
 } // namespace skate3::assets

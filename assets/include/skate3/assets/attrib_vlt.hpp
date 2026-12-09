@@ -26,6 +26,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -56,16 +57,21 @@ inline constexpr std::uint64_t kFieldSamplers = 0xE9ED0542C91552D5;
 // does) and every scalar Text value.
 class NameTable {
 public:
+    NameTable() = default;
+    // ==== memory ==== a table over a shared one (an AttribSchema's names, shared by every vault loaded over it): find() looks
+    // here first, then in `base`; add() keeps only the names `base` does not have.
+    explicit NameTable(std::shared_ptr<const NameTable> base) : base_(std::move(base)) {}
     std::uint64_t add(std::string_view name);   // returns its hash; "" is ignored
     void add_known_names();                     // field / type / class names used by the renderer
     std::size_t add_summary_report(std::string_view text); // returns lines matched
     void add_strings_from(std::span<const std::uint8_t> blob);
     const std::string* find(std::uint64_t key) const;
     std::string name(std::uint64_t key) const;  // "" for 0, the string, or Hash_%016X
-    std::size_t size() const { return names_.size(); }
+    std::size_t size() const { return names_.size() + (base_ ? base_->size() : 0); }
 
 private:
     std::unordered_map<std::uint64_t, std::string> names_;
+    std::shared_ptr<const NameTable> base_;
 };
 
 std::string attrib_hex_name(std::uint64_t key); // "Hash_%016X"
@@ -157,18 +163,33 @@ struct AttribResolvedField {
     const AttribCollection* owner{}; // collection that supplied it
 };
 
+// ==== memory ==== one parsed schema pair (data/db/skaterschema.vlt + .bin) and its names: the given names, the known names and
+// the schema .bin's strings. Shared by every AttribDatabase loaded over it (ChallengeDb: each challenge vault used to parse and
+// keep its own copy of the schema and of every name, ~640 MB in a University free skate).
+struct AttribSchema {
+    VltVault vault;
+    std::vector<AttribClass> classes;
+    std::unordered_map<std::uint64_t, std::size_t> class_index;
+    NameTable names;
+    static std::shared_ptr<const AttribSchema> load(std::span<const std::uint8_t> schema_vlt, std::span<const std::uint8_t> schema_bin,
+                                                    NameTable names = {});
+};
+
 class AttribDatabase {
 public:
     // `names` is extended with known names, .bin strings and Text values.
     static AttribDatabase load(std::span<const std::uint8_t> schema_vlt, std::span<const std::uint8_t> schema_bin,
                                std::span<const std::uint8_t> collections_vlt,
                                std::span<const std::uint8_t> collections_bin, NameTable names = {});
+    // The same over a schema already parsed (and its names): this database's names add the collections' strings and Text values.
+    static AttribDatabase load(std::shared_ptr<const AttribSchema> schema, std::span<const std::uint8_t> collections_vlt,
+                               std::span<const std::uint8_t> collections_bin);
     AttribDatabase(AttribDatabase&&) noexcept = default;
     AttribDatabase& operator=(AttribDatabase&&) noexcept = default;
     AttribDatabase(const AttribDatabase&) = delete;
     AttribDatabase& operator=(const AttribDatabase&) = delete;
 
-    const std::vector<AttribClass>& classes() const { return classes_; }
+    const std::vector<AttribClass>& classes() const { return schema_->classes; }
     const std::vector<AttribCollection>& collections() const { return collections_; }
     const AttribClass* find_class(std::uint64_t key) const;
     const AttribCollection* find_collection(std::uint64_t class_key, std::uint64_t key) const;
@@ -186,7 +207,8 @@ public:
     NameTable& names() { return names_; }
     const NameTable& names() const { return names_; }
     std::string name(std::uint64_t key) const { return names_.name(key); }
-    const VltVault& schema_vault() const { return schema_; }
+    const VltVault& schema_vault() const { return schema_->vault; }
+    const std::shared_ptr<const AttribSchema>& schema() const { return schema_; }
     const VltVault& collections_vault() const { return collections_vault_; }
     // Another collections vault over the same schema (a DLC pack's data/db/*.vlt + .bin): its collections are added, a key that
     // already exists is overridden, collections of classes the schema does not know are skipped.
@@ -194,12 +216,11 @@ public:
 
 private:
     AttribDatabase() = default;
-    VltVault schema_, collections_vault_;
+    std::shared_ptr<const AttribSchema> schema_; // values' AttribFieldDef pointers point into its classes
+    VltVault collections_vault_;
     std::deque<VltVault> extra_vaults_; // add_collections (stable addresses: values point into them)
     void parse_collection_vault(const VltVault&, bool lenient);
-    std::vector<AttribClass> classes_;
     std::vector<AttribCollection> collections_;
-    std::unordered_map<std::uint64_t, std::size_t> class_index_;
     struct PairHash {
         std::size_t operator()(const std::pair<std::uint64_t, std::uint64_t>& p) const noexcept {
             return static_cast<std::size_t>(p.first * 0x9E3779B97F4A7C15ull ^ p.second);

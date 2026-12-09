@@ -68,4 +68,27 @@ private:
     int after_ = 0;
 };
 
+// ==== online ==== HOST (user 2026-12-08: "markers don t set when joining a lobby or no after a challenge (they shouldnt set while in a
+// actual challenge)"): in an online game the marker is set by itself where the player arrives (the join, the host moving the session
+// on) and where they are once a challenge is over for them. request() at either; tick() once a marker step, true on the step to set it.
+// Held while a round loads or runs, and until the skater has stood settled (the teleport landed, no bail, on the ground) for
+// kSettledTicks in a row. Leaving the online game or placing a marker by hand drops the request.
+class LobbyMark {
+public:
+    static constexpr int kSettledTicks = 3;
+    void request() { wanted_ = true; settled_ = 0; }
+    bool tick(bool in_game, bool challenge, bool placed_by_hand, bool settled) {
+        if (!in_game || placed_by_hand) wanted_ = false;
+        settled_ = wanted_ && !challenge && settled ? settled_ + 1 : 0;
+        if (settled_ < kSettledTicks) return false;
+        wanted_ = false;
+        settled_ = 0;
+        return true;
+    }
+
+private:
+    bool wanted_ = false;
+    int settled_ = 0;
+};
+
 } // namespace skate3::viewer::marker

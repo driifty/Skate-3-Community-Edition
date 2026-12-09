@@ -251,8 +251,44 @@ void simulate(const CasPartGeometry& shirt, ropa::Store& store) {
             }
         }
         std::cout << "ROPA shirt at 300 fps: " << fast.step_count() << " cloth steps in 2 s of clock, worst " << far * 100.0 << " cm\n";
-        check(fast.step_count() >= 59 && fast.step_count() <= 62, "300 fps steps the cloth at 30 Hz (" + std::to_string(fast.step_count()) + " steps in 2 s)");
+        check(fast.step_count() >= 119 && fast.step_count() <= 122, "300 fps steps the cloth once per 60 Hz tick (" + std::to_string(fast.step_count()) + " steps in 2 s)");
         check(far < 0.15, "the 300 fps cloth stays on the skater (worst " + std::to_string(far) + " m)");
+    }
+    // HOST ("tie it to tickrate"): the same 1.5 s of travel drawn at 30, 60 and 300 fps takes the same cloth steps and ends with the
+    // same cloth (a frame of several ticks steps once per tick)
+    {
+        const auto run = [&](int fps) {
+            ropa::SkaterCloth c(model, store);
+            std::vector<SkateVertex> last;
+            const int frames = fps * 3 / 2;
+            for (int frame = 0; frame <= frames; ++frame) {
+                const float t = static_cast<float>(frame) / static_cast<float>(fps), yaw = 0.8f * std::sin(t * 3.f);
+                const float cy = std::cos(yaw), sy = std::sin(yaw);
+                for (auto& m : pose) m = {cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 6.f * t, 0, 0, 1};
+                auto posed = model.vertices;
+                for (auto& v : posed) {
+                    const float x = v.position[0], z = v.position[2];
+                    v.position[0] = cy * x + sy * z + 6.f * t, v.position[2] = -sy * x + cy * z;
+                }
+                c.apply(model, pose, posed, frame == 0 ? 0.f : 1.f / static_cast<float>(fps), frame == 0);
+                last = posed;
+            }
+            return std::make_pair(c.step_count(), last);
+        };
+        const auto [steps30, at30] = run(30);
+        const auto [steps60, at60] = run(60);
+        const auto [steps300, at300] = run(300);
+        double diff60_300 = 0.0, diff60_30 = 0.0;
+        for (std::size_t i = 0; i < at60.size(); ++i)
+            for (unsigned k = 0; k < 3; ++k) {
+                diff60_300 = std::max(diff60_300, std::abs(static_cast<double>(at60[i].position[k] - at300[i].position[k])));
+                diff60_30 = std::max(diff60_30, std::abs(static_cast<double>(at60[i].position[k] - at30[i].position[k])));
+            }
+        std::cout << "ROPA shirt 1.5 s at 30 / 60 / 300 fps: " << steps30 << " / " << steps60 << " / " << steps300 << " cloth steps, end differs "
+                  << diff60_30 * 100.0 << " cm (30) / " << diff60_300 * 100.0 << " cm (300) from 60 fps\n";
+        check(steps60 == steps300 && steps60 == steps30, "the same cloth steps at 30, 60 and 300 fps");
+        check(diff60_300 < 0.002, "300 fps ends with the 60 fps cloth (" + std::to_string(diff60_300) + " m)");
+        check(diff60_30 < 0.01, "30 fps ends close to the 60 fps cloth (" + std::to_string(diff60_30) + " m)");
     }
     // the sidecar round trip
     const auto dir = fs::temp_directory_path() / "skate3_ropa_tests";

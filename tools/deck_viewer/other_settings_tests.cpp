@@ -53,19 +53,14 @@ int main() {
         require(os::number_text(.5f) == "0.5" && os::number_text(2.f) == "2" && os::number_text(1.5f) == "1.5", "number_text");
         require(os::prompt_labels().size() == 3 && std::string(os::prompt_key(0)) == "auto" && std::string(os::prompt_key(2)) == "playstation", "prompt keys");
 
-        // ---- input delay: off, then whole game ticks in ms (17 = 1 tick ... 500 = 30, config.ini's maximum); a hand-edited value
-        // joins the list
+        // ---- input delay: off, then 1 ms steps to 500 (config.ini's maximum); a hand-edited fraction joins the list
         auto delays = os::input_delays(0.f);
-        require(delays.size() == 17 && delays.front() == 0.f && delays[1] == 17.f && delays[3] == 50.f && delays.back() == pc::input_delay_ms_max,
+        require(delays.size() == 501 && delays.front() == 0.f && delays[1] == 1.f && delays[17] == 17.f && delays.back() == pc::input_delay_ms_max,
                 "the delays start at off and end at the config maximum");
         require(std::is_sorted(delays.begin(), delays.end()) && std::adjacent_find(delays.begin(), delays.end()) == delays.end(), "the delays rise");
-        for (std::size_t i = 1; i < delays.size(); ++i) {
-            const double ticks = delays[i] * 60.0 / 1000.0;
-            require(std::round(ticks) >= 1.0 && std::fabs(ticks - std::round(ticks)) < .05, "every step is a whole tick: " + os::input_delay_label(delays[i]));
-        }
-        delays = os::input_delays(40.f);
-        require(delays.size() == 18 && delays[os::index_of(delays, 40.f)] == 40.f && delays[os::index_of(delays, 40.f) - 1] == 33.f, "40 ms joins after 33");
-        require(os::input_delays(100.f).size() == 17 && os::index_of(os::input_delays(100.f), 100.f) == 6, "a listed delay adds nothing");
+        delays = os::input_delays(40.5f);
+        require(delays.size() == 502 && delays[os::index_of(delays, 40.5f)] == 40.5f && delays[os::index_of(delays, 40.5f) - 1] == 40.f, "40.5 ms joins after 40");
+        require(os::input_delays(100.f).size() == 501 && os::index_of(os::input_delays(100.f), 100.f) == 100, "a listed delay adds nothing");
         require(os::input_delay_label(0.f) == "Off" && os::input_delay_label(17.f) == "17 ms" && os::input_delay_label(12.5f) == "12.5 ms" &&
                 os::input_delay_label(500.f) == "500 ms", "input delay labels");
         float delay = 0.f;
@@ -73,7 +68,7 @@ int main() {
             [&] { std::vector<std::string> out; for (const float ms : os::input_delays(delay)) out.push_back(os::input_delay_label(ms)); return out; },
             [&] { return os::index_of(os::input_delays(delay), delay); },
             [&](int i) { delay = os::input_delays(delay)[static_cast<std::size_t>(i)]; });
-        delay_row.change(1); require(delay == 17.f && delay_row.text() == "17 ms", "right from off is one tick, 17 ms");
+        delay_row.change(1); require(delay == 1.f && delay_row.text() == "1 ms", "right from off is 1 ms");
         delay_row.change(-1); delay_row.change(-1); require(delay == 500.f && delay_row.text() == "500 ms", "left from off wraps to the maximum");
 
         // ---- the widgets

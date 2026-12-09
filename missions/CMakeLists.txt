@@ -56,7 +56,7 @@ target_compile_features(skate3_missions PUBLIC cxx_std_20)
 add_executable(skate3_mission_lab ../tools/mission_lab/main.cpp)
 # Party Play: TU3's challenge stategraphs run from the retail db.big (research/PARTY_PLAY.md)
 add_executable(skate3_challenge_lab ../tools/challenge_lab/main.cpp)
-target_link_libraries(skate3_challenge_lab PRIVATE skate3_missions skate3_assets)
+target_link_libraries(skate3_challenge_lab PRIVATE skate3_missions skate3_assets skate3_online) # (online: the 1-Up carry's codec, --one-up-join)
 target_link_libraries(skate3_mission_lab PRIVATE skate3_missions)
 if(BUILD_TESTING)
   add_executable(skate3_mission_tests tests/runtime_tests.cpp)
@@ -102,6 +102,14 @@ if(BUILD_TESTING)
     # graph) and the HUD calls an online round takes its turn player and that player's fresh facts from
     add_test(NAME online_one_up_turn COMMAND skate3_challenge_lab "${_party_db}" 1up_univ_01 --party 3 --one-up-online --frames 120000)
     set_tests_properties(online_one_up_turn PROPERTIES PASS_REGULAR_EXPRESSION "ONE_UP_ONLINE OK" FAIL_REGULAR_EXPRESSION "ONE_UP_ONLINE FAIL")
+    # ==== online 0.3.7 1-Up join ==== a 1-Up joined in play, headless: the run that holds and hands its state over, the state
+    # through the wire's codec for a table with the joiner, the 1-Up loaded again standing as carried and played to its end
+    add_test(NAME online_one_up_join COMMAND skate3_challenge_lab "${_party_db}" 1up_univ_01 --one-up-join --frames 120000)
+    set_tests_properties(online_one_up_join PROPERTIES PASS_REGULAR_EXPRESSION "ONE_UP_JOIN OK" FAIL_REGULAR_EXPRESSION "ONE_UP_JOIN FAIL")
+    # ==== QOL: the last run's two seconds ==== a Spot Battle's last run gets the 2 s after its timer too (Party Play and online),
+    # TU3's rule with [dev] last_run_window = off (research/PARTY_PLAY.md section 29)
+    add_test(NAME spot_battle_last_run_window COMMAND skate3_challenge_lab "${_party_db}" ots_univ_01_ol --last-run-window --party 2 --frames 120000)
+    set_tests_properties(spot_battle_last_run_window PROPERTIES PASS_REGULAR_EXPRESSION "LAST_RUN_WINDOW OK" FAIL_REGULAR_EXPRESSION "LAST_RUN_WINDOW FAIL")
     # ==== online ==== the Skate 2 template challenge of each offered Skate 3 game, built from both installs, every handler loads
     get_filename_component(_s2_db "${CMAKE_SOURCE_DIR}/../skate 2 data/data/db/db.big" ABSOLUTE)
     if(EXISTS "${_s2_db}")

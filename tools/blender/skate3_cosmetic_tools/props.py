@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""The kit's settings: the pack (on the scene) and each item (on its object)."""
+"""The kit's settings: the pack (on the scene), each item (on its object) and the full character (on the scene)."""
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
 
@@ -51,7 +51,13 @@ class S3_ItemSettings(bpy.types.PropertyGroup):
                        description="For the other skater's version: how far each body difference spreads over the item (0: each piece moves whole)")
 
 
-classes = (S3_PackSettings, S3_ItemSettings)
+class S3_CharacterSettings(bpy.types.PropertyGroup):
+    name: StringProperty(name="Name", default="My Character", description="The character's name in the launcher and the game")
+    cid: StringProperty(name="Id", default="", description="The character's id, letters and digits (empty: made from the name)")
+    report: StringProperty(default="", options={"HIDDEN"})  # the last Check, one line each: "E:" error, "W:" warning, "I:" fact
+
+
+classes = (S3_PackSettings, S3_ItemSettings, S3_CharacterSettings)
 
 
 def register():
@@ -59,9 +65,11 @@ def register():
         bpy.utils.register_class(c)
     bpy.types.Scene.s3_pack = PointerProperty(type=S3_PackSettings)
     bpy.types.Object.s3_item = PointerProperty(type=S3_ItemSettings)
+    bpy.types.Scene.s3_char = PointerProperty(type=S3_CharacterSettings)
 
 
 def unregister():
+    del bpy.types.Scene.s3_char
     del bpy.types.Object.s3_item
     del bpy.types.Scene.s3_pack
     for c in reversed(classes):

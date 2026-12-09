@@ -95,8 +95,9 @@ struct ChallengeHud {
     // multiplier). S.K.A.T.E. turns it off in setup_skate and on again in complete.
     bool trick_display = true;
     // DPOHUD's data block 0 (ctor 0x8266ADA8; research/PARTY_PLAY.md section 15): the host builds the texts as 0x8266AF68 does, each
-    // when its value changes after the first DPOSetParams (params_serial counts them).
-    struct Dpo { std::string title = "#"; int format = 0, icon = 0; double a = 0, b = 0; int colour = 2; int params_serial = 0; } dpo;
+    // when its value changes after the first DPOSetParams (params_serial counts them). show_serial counts HUD2.Show(group, DPOHUD
+    // (15), true) calls, also those while the bar is up already (the 1-Up's setup_run shows it again at every run of a round).
+    struct Dpo { std::string title = "#"; int format = 0, icon = 0; double a = 0, b = 0; int colour = 2; int params_serial = 0; int show_serial = 0; } dpo;
 };
 
 struct ChallengeResults {               // FrontEnd.Results_* (the challenge results screen data, FEResults)

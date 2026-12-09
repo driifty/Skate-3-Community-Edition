@@ -265,62 +265,125 @@ int main() {
         for (int i = 0; i < 30; ++i) tick();
         check(w.frame().footprints.size() == 2, "feet bytes: a foot that stays down prints once");
     }
-    { // splashes from the feet on wet ground (rain, after rain), none in snow or on dry ground; more on a run
-        const auto drops = [](int kind, float pace) {
+    // After Rain's puddle field: a stretch along x (at z) that is all puddle (wet) or all dry for that amount, from `from` on; -1: none
+    const auto stretch = [](bool wet, float amount, float length, float z, float from = 0.f) {
+        for (float x = from; x < from + 2000.f; x += 0.25f) {
+            bool all = true;
+            for (float d = 0.f; d <= length && all; d += 0.05f)
+                all = (WeatherSystem::puddle_at(amount, WeatherSystem::puddle_field(x + d, z)) >= 1.f) == wet &&
+                      (wet || WeatherSystem::puddle_at(amount, WeatherSystem::puddle_field(x + d, z)) == 0.f);
+            if (all) return x;
+        }
+        return -1.f;
+    };
+    { // splashes from the feet on wet ground (rain; after rain only in its puddles), none in snow or on dry ground; more on a run
+        const auto drops = [](int kind, float pace, float x0 = 0.f, float wetness = 0.3f) {
             skate3::render::WeatherSystem w(9);
             w.scene_start();
             skate3::render::HostWeatherFeet feet;
             feet.walking = feet.has_down = true;
             std::size_t most = 0;
-            float z = 0.f;
-            for (int i = 0; i < 120; ++i) { // a step every 20 frames, the walker moving `pace` m/s
-                z += pace / 60.f;
+            for (int i = 0; i < 120; ++i) { // a step every 20 frames, the walker moving `pace` m/s back and forth along 1.5 m of x
+                const float s = std::fmod(pace * static_cast<float>(i + 1) / 60.f, 3.f);
+                const float x = x0 + 0.07f + (s < 1.5f ? s : 3.f - s);
                 const bool left = (i / 20) % 2 == 0;
-                for (int f = 0; f < 2; ++f) { feet.toe[f] = {f * 0.2f, 0.02f, z + 0.07f}; feet.heel[f] = {f * 0.2f, 0.1f, z - 0.07f}; }
+                for (int f = 0; f < 2; ++f) { feet.toe[f] = {x + 0.07f, 0.02f, f * 0.2f}; feet.heel[f] = {x - 0.07f, 0.1f, f * 0.2f}; }
                 feet.down = {left, !left};
                 w.feet(feet);
-                w.update(1.0 / 60.0, {kind, 0.8f}, {0.f, 2.f, -3.f});
+                w.update(1.0 / 60.0, {kind, 0.8f, wetness}, {0.f, 2.f, -3.f});
                 most = std::max(most, w.splash_count());
             }
             return most;
         };
-        check(drops(2, 1.4f) > 3 && drops(6, 1.4f) > 3, "foot splashes: walking in the rain and after it throws drops");
+        // a walk whose feet (z 0 and 0.2, x over 1.7 m) are in one of After Rain's puddles at Wetness 10 all the way, or on dry ground
+        float in_puddle = -1.f;
+        for (float from = 0.f; from < 2000.f && in_puddle < 0.f;) {
+            const float x = stretch(true, 1.f, 1.8f, 0.f, from);
+            if (x < 0.f) break;
+            if (stretch(true, 1.f, 1.8f, 0.2f, x) == x) in_puddle = x;
+            else from = x + 0.25f;
+        }
+        const float dry = stretch(false, 1.f, 1.8f, 0.f);
+        check(in_puddle >= 0.f && dry >= 0.f && stretch(false, 1.f, 1.8f, 0.2f, dry) == dry, "after rain: the field has puddles and dry stretches");
+        check(drops(2, 1.4f) > 3 && drops(6, 1.4f, in_puddle, 1.f) > 3, "foot splashes: walking in the rain and in an after-rain puddle throws drops");
         check(drops(0, 1.4f) == 0 && drops(1, 1.4f) == 0, "foot splashes: none on dry ground or in snow");
-        check(drops(6, 3.5f) > drops(6, 1.0f), "foot splashes: more on a run than a walk");
+        check(drops(6, 1.4f, dry, 1.f) == 0, "foot splashes: none on after rain's dried ground");
+        check(drops(6, 3.5f, in_puddle, 1.f) > drops(6, 1.0f, in_puddle, 1.f), "foot splashes: more on a run than a walk");
     }
-    { // after rain (6): the ground wet with its puddles, nothing falling, the clouds breaking up; rain -> after rain never dries between
+    { // after rain (6, 2026-12-08): a clear sky, nothing falling, the ground dried, its puddles at the Wetness; rain -> after rain dries
         WeatherSystem w(4);
-        w.update(step, weather(6, 0.5f), camera);
+        w.update(step, {6, 0.5f, 0.3f}, camera);
         auto f = w.frame();
-        check(f.kind == 0 && f.amount == 0.f && std::abs(f.wet - 0.65f) < 1e-4f && f.snow == 0.f && f.overcast == 1.f && f.broken > 0.3f,
-              "after rain: wet ground at once at a scene's start, nothing falls, broken clouds");
+        check(f.kind == 0 && f.amount == 0.f && f.wet == 0.f && std::abs(f.puddles - 0.3f) < 1e-4f && f.snow == 0.f && f.overcast == 0.f &&
+                  f.sunshine == 0.f,
+              "after rain: at a scene's start no clouds, nothing falls, the ground dry but for its puddles (Wetness 3)");
         WeatherSystem r(4);
         r.update(step, weather(2, 0.8f), camera);
-        float driest = 1.f;
-        for (int i = 0; i < 60 * 60; ++i) { r.update(step, weather(6, 0.8f), camera); driest = std::min(driest, r.frame().wet); }
+        for (int i = 0; i < 30 * 60; ++i) r.update(step, {6, 0.8f, 0.5f}, camera);
         f = r.frame();
-        check(f.amount == 0.f && f.kind == 0 && driest > 0.7f && std::abs(f.wet - (0.5f + 0.3f * 0.8f)) < 1e-3f,
-              "rain -> after rain: the rain stops, the ground stays wet (a little less soaked)");
+        check(f.amount == 0.f && f.kind == 0 && f.wet > 0.5f && f.wet < 0.9f && std::abs(f.puddles - 0.5f) < 1e-4f && f.overcast == 0.f,
+              "rain -> after rain: in 30 s the rain stopped, the clouds gone, the puddles at the Wetness, the ground drying");
+        for (int i = 0; i < 80 * 60; ++i) r.update(step, {6, 0.8f, 0.5f}, camera);
+        check(r.frame().wet == 0.f && std::abs(r.frame().puddles - 0.5f) < 1e-4f, "and dry after 110 s but for the puddles");
+        for (int i = 0; i < 60 * 60; ++i) r.update(step, {6, 0.8f, 0.2f}, camera);
+        check(std::abs(r.frame().puddles - 0.2f) < 1e-4f, "a lower Wetness: the puddles shrink to it");
         int thunder = 0;
-        for (int i = 0; i < 10 * 60 * 60; ++i) thunder += static_cast<int>(r.update(step, weather(6, 1.f), camera).size());
+        for (int i = 0; i < 10 * 60 * 60; ++i) thunder += static_cast<int>(r.update(step, {6, 1.f, 0.5f}, camera).size());
         check(thunder == 0, "after rain: no lightning");
+        for (int i = 0; i < 130 * 60; ++i) r.update(step, weather(0), camera);
+        check(r.frame().puddles == 0.f && r.frame().wet == 0.f, "after rain -> clear: the puddles dried in about two minutes");
+        // how much of the ground is puddle at each Wetness (the field over a square kilometre, every 2 m)
+        double share[4]{};
+        const float amounts[4] = {0.1f, 0.3f, 0.5f, 1.f};
+        int samples = 0;
+        for (float x = -500.f; x < 500.f; x += 2.f)
+            for (float z = -500.f; z < 500.f; z += 2.f) {
+                const float field = WeatherSystem::puddle_field(x, z);
+                for (int k = 0; k < 4; ++k) share[k] += WeatherSystem::puddle_at(amounts[k], field);
+                ++samples;
+            }
+        for (auto& s : share) s /= samples;
+        std::printf("    after rain puddles: Wetness 1 %.1f %%, 3 %.1f %%, 5 %.1f %%, 10 %.1f %% of flat open ground\n", 100 * share[0], 100 * share[1],
+                    100 * share[2], 100 * share[3]);
+        check(share[0] > 0.008 && share[0] < 0.03 && share[1] > 0.035 && share[1] < 0.075 && share[2] > 0.07 && share[2] < 0.12 &&
+                  share[3] > 0.16 && share[3] < 0.25,
+              "after rain: puddles cover about 2 / 5 / 9 / 20 % of flat ground at Wetness 1 / 3 / 5 / 10");
     }
-    { // the spray off the wheels: only on wet ground, only moving, more the faster
-        const auto count = [](int kind, float speed, bool down) {
+    { // the spray off the wheels: only on wet ground (after rain: only in its puddles, on flat ground), only moving, more the faster
+        const auto count = [](int kind, float speed, bool down, float x0 = 0.f, float tilt = 0.f) {
             skate3::render::WeatherSystem w(3);
             w.scene_start();
             skate3::render::HostWeatherWheels wheels;
             wheels.valid = true;
-            for (std::size_t i = 0; i < 4; ++i) { wheels.position[i] = {static_cast<float>(i) * 0.2f, 0.05f, 0.f}; wheels.down[i] = down; }
+            // a board's four wheels (two trucks 0.6 m apart, 0.15 m wide), the ground under them rising `tilt` m a metre across
+            for (std::size_t i = 0; i < 4; ++i) {
+                const float along = (i / 2) * 0.6f, across = (i % 2) * 0.15f;
+                wheels.position[i] = {x0 + along, 0.05f + tilt * across, across};
+                wheels.down[i] = down;
+            }
             wheels.velocity = {speed, 0.f, 0.f};
             std::size_t most = 0;
             for (int i = 0; i < 60; ++i) {
-                w.board(wheels);
-                w.update(1.0 / 60.0, {kind, 0.6f}, {0.f, 2.f, 5.f});
+                w.board(wheels); // (held in place: the puddle under it stays)
+                w.update(1.0 / 60.0, {kind, 0.6f, 1.f}, {0.f, 2.f, 5.f});
                 most = std::max(most, w.splash_count());
             }
             return most;
         };
+        {
+            float in_puddle = -1.f;
+            for (float from = 0.f; from < 2000.f && in_puddle < 0.f;) {
+                const float x = stretch(true, 1.f, 0.6f, 0.f, from);
+                if (x < 0.f) break;
+                if (stretch(true, 1.f, 0.6f, 0.15f, x) == x) in_puddle = x;
+                else from = x + 0.25f;
+            }
+            const float dry = stretch(false, 1.f, 0.6f, 0.f);
+            check(in_puddle >= 0.f && dry >= 0.f && stretch(false, 1.f, 0.6f, 0.15f, dry) == dry, "after rain: the field has board-sized puddles");
+            check(count(6, 6.f, true, in_puddle) > 50, "spray: rolling through an after-rain puddle throws drops");
+            check(count(6, 6.f, true, dry) == 0, "spray: none on after rain's dried ground");
+            check(count(6, 6.f, true, in_puddle, 0.4f) == 0, "spray: none from the puddle field on a slope (no puddle stands there)");
+        }
         check(count(2, 6.f, true) > 50, "spray: rolling on wet ground throws drops");
         check(count(2, 10.f, true) > count(2, 3.f, true), "spray: more the faster");
         check(count(2, 0.3f, true) == 0, "spray: none standing still");

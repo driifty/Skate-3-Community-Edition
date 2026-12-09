@@ -790,6 +790,7 @@ public:
         // Edition players, the San Van part of the Spot Battle listing. Rows "online:<name>" ("skate1_<id>").
         struct Skate1Place{std::string name,title;};
         std::vector<Skate1Place> skate1;
+        std::vector<Skate1Place> skate1_free; // ==== Skate 1 free skates ==== San Van's free skate locations ("skate1_free_<id>"), rows "online:free:<name>"
         // ==== custom maps ==== the Custom Maps tab: every custom map's Party Play / online boxes (online_play.hpp ChallengeInfo::custom),
         // a category a type, rows by map; rows "online:<id>" as the other tabs'. `session`: a Spot Battle box that is a Session Spot;
         // `map_title` the map's own title (its header; empty: the map's stem).
@@ -880,6 +881,15 @@ public:
                     }
                     if(!district.children.empty())listing.items.push_back(std::move(district));
                 }
+                for(const auto& location:online.free_skate){ // ==== Skate School ==== a world with one location: a row to pick, not a list
+                    if(!iequals(location.world,"DIST_SkateSchool"))continue;
+                    const auto* m=catalog_.find(location.name);
+                    Item row;row.mission_id="online:free:"+location.name;row.text=text("Skate School");
+                    row.description=text("An online free skate at Skate School: only Community Edition players can join.");
+                    if(m&&m->start)row.map_offset=map_offset(m->district,(*m->start)[12],(*m->start)[14]);
+                    row.map_icon="teleport";place(row);
+                    listing.items.push_back(std::move(row));
+                }
                 if(online.skate2_available){ // ==== skate 2 world ==== New San Van's free skates: a Freeskate Locations row of their own
                     std::vector<const OnlineMap::Skate2Place*> places;
                     for(const auto& p:online.skate2)if(p.net_type==8)places.push_back(&p);
@@ -891,6 +901,17 @@ public:
                         row.map_icon="teleport";place(row);
                         district.children.push_back(std::move(row));
                     }
+                    if(!district.children.empty())listing.items.push_back(std::move(district));
+                }
+                { // ==== Skate 1 free skates ==== San Van's, after New San Van's
+                    Item district;district.text=text(std::string(kSanVan));district.helper=text("Skate 1's San Vanelona: free skate with Community Edition players");
+                    for(const auto& p:online.skate1_free){
+                        Item row;row.mission_id="online:free:"+p.name;row.text=text(p.title);
+                        row.description=text("San Van (Skate 1). An online free skate: only Community Edition players with Skate 1 can join.");
+                        row.map_icon="teleport";place(row);
+                        district.children.push_back(std::move(row));
+                    }
+                    std::stable_sort(district.children.begin(),district.children.end(),[&](const Item& a,const Item& b){return by_title(a.text,b.text);});
                     if(!district.children.empty())listing.items.push_back(std::move(district));
                 }
                 first_row(listing);

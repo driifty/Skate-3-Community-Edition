@@ -663,6 +663,80 @@ void protocol_17() {
     bad.push_back(0);
     check(!decode_carry(bad, three), "trailing bytes after a carry");
     check(!decode_carry(Bytes{1, 0, 0, 0, 0, 0}, three), "round 0");
+
+    // ==== online 0.3.7 1-Up join ==== A 1-Up's carried state (online_challenge.rs encode_one_up_carry / decode_one_up_carry and
+    // its tests a_one_up_s_state_reads_back_for_the_same_players, a_one_up_joiner_runs_before_the_round_comes_back_to_its_leader,
+    // bytes_that_are_no_one_up_state_read_as_none). A 1-Up of users 10, 20, 30 and 40 at its second start: 10 leads the round on
+    // 5000, 20 has a letter, 30 two and the next run, 40 is out on three. The round goes 30, 20, then 10.
+    const auto one_up = [] {
+        OneUpCarry c;
+        c.start = c.wait = 2;
+        c.players = {{0, 0, false, 5000, true}, {1, 1, false, 4000, true}, {2, 2, false, 300, true}, {3, 3, true, 100, true}};
+        c.alive = {0, 1, 2};
+        c.in_round = {2, 1, 0};
+        c.leader = std::make_pair(0, 5000);
+        return c;
+    };
+    const std::vector<std::uint64_t> four{10, 20, 30, 40};
+    const auto up = encode_one_up_carry(one_up(), four);
+    check(up.has_value() && decode_one_up_carry(*up, four) == one_up(), "a 1-Up's state reads back for the same players");
+    {
+        OneUpCarry full;
+        std::vector<std::uint64_t> table;
+        full.start = full.wait = INT32_MAX;
+        for (std::int32_t player = 0; player < static_cast<std::int32_t>(MAX_PLAYERS); ++player) {
+            table.push_back(UINT64_MAX - static_cast<std::uint64_t>(player));
+            full.players.push_back({player, 2, false, INT32_MIN, true});
+            full.alive.push_back(player);
+            full.in_round.push_back(player);
+        }
+        full.leader = std::make_pair(0, INT32_MIN);
+        const auto data = encode_one_up_carry(full, table);
+        check(data.has_value() && data->size() <= MAX_CARRY && decode_one_up_carry(*data, table) == full, "a full table's 1-Up state fits a carry and reads back");
+    }
+    // The 1-Up restarted for a joiner has another table: 50 joined, and 40, who was out, left.
+    const auto restarted = up ? decode_one_up_carry(*up, std::vector<std::uint64_t>{10, 20, 30, 50}) : std::nullopt;
+    check(restarted && restarted->joined == std::vector<std::int32_t>{3} && restarted->alive == std::vector<std::int32_t>{0, 1, 2, 3} &&
+              restarted->in_round == std::vector<std::int32_t>{2, 1, 3, 0} && restarted->leader == std::make_pair(0, 5000) && !restarted->leader_left &&
+              restarted->players.size() == 3 && restarted->players[0].player == 0 && restarted->players[1].player == 1 && restarted->players[2].player == 2,
+          "a 1-Up's joiner runs before the round comes back to its leader (30, 20, the joiner, the leader); a player who left takes its row");
+    {
+        OneUpCarry open = one_up();
+        open.leader.reset();
+        const auto data = encode_one_up_carry(open, four);
+        const auto joined_open = data ? decode_one_up_carry(*data, std::vector<std::uint64_t>{10, 20, 30, 40, 50}) : std::nullopt;
+        check(joined_open && joined_open->in_round == std::vector<std::int32_t>{2, 1, 0, 4}, "with no leader yet the joiner runs after every player of the round");
+        const auto leader_gone = up ? decode_one_up_carry(*up, std::vector<std::uint64_t>{20, 30, 50}) : std::nullopt;
+        check(leader_gone && !leader_gone->leader && leader_gone->leader_left && leader_gone->joined == std::vector<std::int32_t>{2} &&
+                  leader_gone->in_round == std::vector<std::int32_t>{1, 0, 2},
+              "the round's leader left meanwhile: the round starts again");
+    }
+    if (up) {
+        check(!decode_one_up_carry(ByteSpan(up->data(), up->size() - 1), four), "a 1-Up's state cut short");
+        Bytes longer = *up;
+        longer.push_back(0);
+        check(!decode_one_up_carry(longer, four), "bytes left over after a 1-Up's state");
+        check(!decode_carry(*up, four), "a 1-Up's state is no battle's");
+        check(coded && !decode_one_up_carry(*coded, three), "a battle's state is no 1-Up's");
+        OneUpCarry twice = one_up();
+        twice.in_round = {2, 2};
+        const auto data = encode_one_up_carry(twice, four);
+        check(data && !decode_one_up_carry(*data, four), "a player twice in the round");
+        OneUpCarry stranger = one_up();
+        stranger.alive = {0, 7};
+        check(!encode_one_up_carry(stranger, four), "a 1-Up's state naming a player the table has not");
+        OneUpCarry one_player;
+        one_player.start = 1;
+        one_player.wait = 3;
+        one_player.restarted = true;
+        one_player.players = {{0, 2, false, -3, true}};
+        one_player.alive = {0};
+        one_player.in_round = {0};
+        one_player.leader = std::make_pair(0, 5);
+        check(encode_one_up_carry(one_player, std::vector<std::uint64_t>{0x0102030405060708ull}) ==
+                  Bytes{2, 1, 3, 1, 1, 8, 7, 6, 5, 4, 3, 2, 1, 2, 0, 5, 1, 1, 8, 7, 6, 5, 4, 3, 2, 1, 1, 8, 7, 6, 5, 4, 3, 2, 1, 1, 8, 7, 6, 5, 4, 3, 2, 1, 10},
+              "a 1-Up carry's bytes: version 2, start, wait, restarted, the rows (user, letters, eliminated, zigzag best, attempted), alive, the round, the leader");
+    }
 }
 
 // FactsScope (skate2-core online/facts.rs): the masks of each challenge type, the round's scope, and that module's tests
@@ -907,6 +981,10 @@ void remote_looks() {
                       "stamp\tOuterTorso\t00000c4c03e38817\t0\t1\t-1\t-1\t1\nmale\t1\n",
               "the profile text keeps the lines a builder reads");
         check(checked_profile_text(kept) == kept, "a checked text checks to itself");
+        // ==== face hair ==== the brow colour and the added styles travel as tints of slots no part has, which every build accepts
+        const std::string face = "select\tArm\t12\t12\ntint\tFaceBrow\t0.5,0.1,0.1\t0.5,0.1,0.1\n"
+                                 "tint\tFaceHair_s2_goatee\t0.1,0.1,0.1\t0.1,0.1,0.1\n";
+        check(checked_profile_text(face) == face, "the face hair lines are kept");
         const Bytes created = encode_skate3_look({Kind::Created, text});
         const auto look = decode_look(created);
         check(look.format == Format::Skate3 && look.skate3.kind == Kind::Created && look.skate3.text == kept, "a created skater's look round trip");
@@ -933,6 +1011,9 @@ void remote_looks() {
             check(checked_profile_text("select\tArm\t1\t2\ntint\tHair\t0.1,0.1,0.1\t0.2,0.2,0.2\tpart\n", &why).empty() && why == "line 2 (tint)", "a tint's fifth field is only 'whole'; the refusal names the line");
             check(checked_profile_text("select\tArm\t1\t2\nskin\tOuterTorso\tzz\t1\n").empty(), "a skin line's ids are hex");
             check(checked_profile_text("male\t1\n", &why).empty() && why == "no part selected", "no part selected");
+            // ==== griptape ==== its colour and a game graphic go (an older build takes the lines too), the player's own picture stays home
+            const std::string grip = "select\tSkateBoard\t1\t2\ntint\tGripColour\t0.2,0.4,0.6\t0.2,0.4,0.6\ntint\tGripGraphic_00000c4c03e38817\t1,2,0\t0,0,0\n";
+            check(checked_profile_text(grip + "stamp_png\tGripGraphic\t0\t0\t1\t0\t0\t0\tlocal-png:mine.png\tmedia5:1:2\n", &why) == grip && why.empty(), "a griptape's lines");
         }
         check(checked_profile_text(std::string(SKATE3_LOOK_TEXT + 1, 'a')).empty(), "a text over the limit is refused");
         std::string many;

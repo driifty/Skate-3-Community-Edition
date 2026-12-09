@@ -93,6 +93,19 @@ struct DebugViewerOptions {
     // geometry, is skipped. Session notes challenge-props-design.md.
     std::vector<std::string> mission_hulls;
     std::vector<std::filesystem::path> mission_hull_archives; // content/missions.big, then the DLC packs
+    // ==== christmas ==== the Christmas pack's models (tools/deck_viewer/christmas_pack.hpp Decor::shell): their textures and materials
+    // join the visual map before the native world step (no geometry); the decorations are drawn with set_decorations, their material
+    // ids based at decoration_material_base().
+    std::shared_ptr<const assets::SkateMap> decoration_shell;
+    // ==== christmas ==== the retail texture the decorations' trees are built from (a pine's branch and bark, christmas_pack.hpp):
+    // its high-resolution copy is read from `district`'s Tex cell covering (x, z) once a process (any world: University's pine in
+    // DownTown too), and a material over it (sun + ambient lit, cut out at `cutoff`) joins the visual map after the shell
+    // (decoration_tree_material). Retail data read at run time, never copied.
+    struct DecorationTexture {
+        std::string district, key;
+        float x = 0.f, z = 0.f, cutoff = .5f;
+    };
+    std::optional<DecorationTexture> decoration_tree_texture;
     std::optional<std::filesystem::path> skater_model;
     // Board-only S3SKTR03 rig (v2 legacy direct bindings also readable).
     // Cannot be combined with the legacy static CAS model.
@@ -306,6 +319,8 @@ public:
     // Deck wobble sample (skeleton_output/wobble.rs): rolls the drawn deck about its
     // forward axis, moves it along the rolled up axis, and feeds board.rs truck tilt.
     void set_board_wobble(float tilt,float squish);
+    // HOST: the board's trucks drawn as built, not leaned by its wheel bodies (a board held in a hand: the skater sets)
+    void set_board_at_rest(bool at_rest);
     // Skinned character: joint names of the loaded model, and one bind-space ->
     // world matrix per joint (presentation copy; empty hides the character).
     std::vector<std::string> character_joint_names() const;
@@ -421,6 +436,16 @@ public:
         std::uint32_t material_base = 0;
     };
     const MissionHull* mission_hull(std::string_view group) const;
+    // ==== christmas ==== the world's material id of the decoration shell's material 0 (its material k is base + k); nullopt when the
+    // shell was not merged (no pack, or no world). set_decorations replaces the decorations drawn (render::VulkanRenderer::upload_decorations).
+    std::optional<std::uint32_t> decoration_material_base() const;
+    // The world's material id of the trees' retail material (DebugViewerOptions::decoration_tree_texture); nullopt: not read.
+    std::optional<std::uint32_t> decoration_tree_material() const;
+    void set_decorations(std::span<const assets::SkateVertex> vertices, std::span<const std::uint32_t> indices,
+                         std::span<const render::DecorationPart> parts);
+    // ==== christmas ==== this frame's bulb cards: world-space triangles with UI textures, drawn with the ribbons (after them). Swapped:
+    // the caller gets the previous frame's buffers back to fill again (thousands of cards a frame, no new allocation).
+    void set_decoration_cards(std::vector<render::RibbonVertex>& vertices, std::vector<render::RibbonBatch>& batches);
     // skate.Park palette (DebugViewerOptions::park_palette): a model's geometry (model space, its own material ids) and the visual
     // map material id its first material got (a vertex's material = base + its own material id). nullptr / nullopt when absent.
     const assets::SkateMap* park_model(std::uint64_t arena) const;
@@ -518,7 +543,7 @@ public:
     void set_park_gizmo(std::vector<render::RibbonVertex>);
     // The constant blocks of the RibbonBatch::spline_block ribbons (FrameParams::ribbon_splines), kept until changed.
     void set_ribbon_splines(std::vector<render::SplineBlock>);
-    // HOST (Neon Indicators, the Skater Trail mod): this frame's glowing tubes along centre lines (render/ui.hpp NeonPath).
+    // HOST (Neon Indicators): this frame's glowing tubes along centre lines (render/ui.hpp NeonPath).
     void set_neon_paths(std::vector<render::NeonPath>);
     // The skate.Park ribbon labels (FrameParams::park_labels: after the gizmo, depth tested and written), kept until changed.
     void set_park_labels(std::vector<render::LabelVertex>);
@@ -583,6 +608,10 @@ public:
         std::optional<float> bloom_threshold, bloom_intensity;
     };
     void set_replay_look(std::optional<ReplayLook>);
+    // ==== cameraman ==== Game Settings > Cameraman (ProfileBackEnd +0xA5): while on, TU3's PostFX 0x827F4D28 picks post-effect set
+    // 4414 in play, whose bits 0x20 / 0x1000 draw the fisheye final pass (the Party Play intro's lens: postfx/main's warp and the
+    // vignette_gradient edge). Kept until changed; not over a skater photo.
+    void set_cameraman(bool);
     // ==== replay studio ==== (HOST) the reworked Replay Editor's look for the NEXT frame only (render::FrameParams::replay_fx: the
     // editor's colour, lens and film pass), and its LUT / overlay picture (kept until replaced; nullptr = none).
     void set_replay_fx(std::optional<render::FrameParams::ReplayFx>);

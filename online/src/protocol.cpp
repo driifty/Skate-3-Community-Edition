@@ -590,6 +590,118 @@ std::optional<SpotBattleCarry> decode_carry(ByteSpan data, const std::vector<std
     }
 }
 
+// ==== online 0.3.7 1-Up join ==== (online_challenge.rs encode_one_up_carry / decode_one_up_carry, ONE_UP_CARRY_VERSION 2)
+std::optional<Bytes> encode_one_up_carry(const OneUpCarry& carry, const std::vector<std::uint64_t>& players) {
+    const auto user = [&](std::int32_t index) -> std::optional<std::uint64_t> {
+        if (index < 0 || static_cast<std::size_t>(index) >= players.size()) return std::nullopt;
+        return players[static_cast<std::size_t>(index)];
+    };
+    if (carry.players.size() > 255 || carry.alive.size() > 255 || carry.in_round.size() > 255) return std::nullopt;
+    Writer w;
+    w.u8(2); // ONE_UP_CARRY_VERSION
+    w.varint(static_cast<std::uint64_t>(std::max(carry.start, 0)));
+    w.varint(static_cast<std::uint64_t>(std::max(carry.wait, 0)));
+    w.u8(carry.restarted ? 1 : 0);
+    w.u8(static_cast<std::uint8_t>(carry.players.size()));
+    for (const OneUpCarry::Player& player : carry.players) {
+        const auto id = user(player.player);
+        if (!id) return std::nullopt;
+        w.u64(*id);
+        w.u8(static_cast<std::uint8_t>(std::clamp(player.letters, 0, 255)));
+        w.u8(player.eliminated ? 1 : 0);
+        w.signed_(player.best);
+        w.u8(player.attempted ? 1 : 0);
+    }
+    for (const std::vector<std::int32_t>* list : {&carry.alive, &carry.in_round}) {
+        w.u8(static_cast<std::uint8_t>(list->size()));
+        for (const std::int32_t index : *list) {
+            const auto id = user(index);
+            if (!id) return std::nullopt;
+            w.u64(*id);
+        }
+    }
+    if (carry.leader) {
+        const auto id = user(carry.leader->first);
+        if (!id) return std::nullopt;
+        w.u8(1);
+        w.u64(*id);
+        w.signed_(carry.leader->second);
+    } else {
+        w.u8(0);
+    }
+    return w.take();
+}
+
+std::optional<OneUpCarry> decode_one_up_carry(ByteSpan data, const std::vector<std::uint64_t>& players) {
+    const auto index = [&](std::uint64_t user_id) -> std::optional<std::int32_t> {
+        const auto at = std::find(players.begin(), players.end(), user_id);
+        if (at == players.end()) return std::nullopt;
+        return static_cast<std::int32_t>(at - players.begin());
+    };
+    try {
+        Reader r(data);
+        if (r.u8() != 2) return std::nullopt;
+        const std::uint64_t start = r.varint(), wait = r.varint();
+        if (start > 0x7fffffffull || wait > 0x7fffffffull) return std::nullopt;
+        OneUpCarry carry;
+        carry.start = static_cast<std::int32_t>(start);
+        carry.wait = static_cast<std::int32_t>(wait);
+        carry.restarted = r.u8() != 0;
+        std::size_t count = r.u8();
+        if (count > MAX_PLAYERS) return std::nullopt;
+        for (std::size_t k = 0; k < count; ++k) {
+            const std::uint64_t user_id = r.u64();
+            OneUpCarry::Player row;
+            row.letters = r.u8();
+            row.eliminated = r.u8() != 0;
+            const std::int64_t best = r.signed_();
+            if (best < INT32_MIN || best > INT32_MAX) return std::nullopt;
+            row.best = static_cast<std::int32_t>(best);
+            row.attempted = r.u8() != 0;
+            const auto player = index(user_id);
+            if (!player) continue;
+            for (const auto& other : carry.players)
+                if (other.player == *player) return std::nullopt;
+            row.player = *player;
+            carry.players.push_back(row);
+        }
+        std::vector<std::int32_t> lists[2];
+        for (auto& list : lists) {
+            count = r.u8();
+            if (count > MAX_PLAYERS) return std::nullopt;
+            for (std::size_t k = 0; k < count; ++k) {
+                const auto player = index(r.u64());
+                if (!player) continue;
+                if (std::find(list.begin(), list.end(), *player) != list.end()) return std::nullopt;
+                list.push_back(*player);
+            }
+        }
+        if (r.u8() != 0) {
+            const std::uint64_t leader = r.u64();
+            const std::int64_t score = r.signed_();
+            if (score < INT32_MIN || score > INT32_MAX) return std::nullopt;
+            if (const auto player = index(leader)) carry.leader = std::make_pair(*player, static_cast<std::int32_t>(score));
+            else carry.leader_left = true;
+        }
+        r.finish();
+        for (std::int32_t player = 0; player < static_cast<std::int32_t>(players.size()); ++player)
+            if (std::none_of(carry.players.begin(), carry.players.end(), [&](const OneUpCarry::Player& row) { return row.player == player; }))
+                carry.joined.push_back(player);
+        carry.alive = std::move(lists[0]);
+        carry.alive.insert(carry.alive.end(), carry.joined.begin(), carry.joined.end());
+        const std::vector<std::int32_t>& in_round = lists[1];
+        std::size_t before = in_round.size();
+        if (carry.leader)
+            if (const auto at = std::find(in_round.begin(), in_round.end(), carry.leader->first); at != in_round.end()) before = static_cast<std::size_t>(at - in_round.begin());
+        carry.in_round.assign(in_round.begin(), in_round.begin() + static_cast<std::ptrdiff_t>(before));
+        carry.in_round.insert(carry.in_round.end(), carry.joined.begin(), carry.joined.end());
+        carry.in_round.insert(carry.in_round.end(), in_round.begin() + static_cast<std::ptrdiff_t>(before), in_round.end());
+        return carry;
+    } catch (const DecodeError&) {
+        return std::nullopt;
+    }
+}
+
 std::optional<ServerMessage> decode_server_message(ByteSpan bytes) {
     try {
         return decode(bytes);

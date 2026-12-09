@@ -10,6 +10,7 @@
 // Everything runs on the main thread: construct it once the front end exists, call frame() once a frame and file_drop() for each
 // file dropped on the window.
 #include "skate3/assets/host_settings.hpp"
+#include "skate3/modding/christmas.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -23,9 +24,15 @@ namespace skate3::modding {
 
 struct ModInfo {
     std::string id, name, version, author, description;
+    // ==== mods list ==== the short line under the name in Game Settings > Mods (its config.ini [mods] comment, as the launcher's card)
+    std::string summary;
+    // ==== mods list ==== a mod from an installed pack (a plugin mod): its card is an installed mod's (the launcher's grey initials tile),
+    // with the pack's own picture when icon_file (UTF-8 path, its thumb.png) names one
+    bool from_pack = false;
+    std::string icon_file;
     std::string config_key; // its on / off key in the launcher's config.ini ("graphics_overhaul")
     bool enabled = true;    // the player's choice
-    bool default_on = true; // on until switched off; false: off until switched on (Regular Board Catch, the Skater Trail)
+    bool default_on = true; // on until switched off; false: off until switched on (Media Controls, the Realistic Mod)
     bool loaded = false;    // running now
 };
 // The mods this build has, in menu order (not running: for the launcher's settings and --mod).
@@ -51,6 +58,11 @@ struct ModHost {
     // Screen right, screen up, and tan(vertical FOV / 2), for editor picking and dragging.
     std::function<std::optional<std::array<float, 7>>()> camera_lens;
     std::function<std::optional<ModPaintPick>(float x, float y, float logical_width)> paint_pick;
+    // ==== christmas ==== (docs/MODDING.md "Christmas")
+    std::function<std::string()> pack_placements;   // the Christmas pack's mod/placements.txt (empty without one)
+    // The decorations of the world the player is in, drawn until the next call (nullptr: none). Cheap to call again with the same
+    // pointer: the game rebuilds its geometry only for a new one.
+    std::function<void(std::shared_ptr<const christmas::World>)> show_decorations;
 };
 
 // One frame of controller input (XInput layout: wButtons bits, triggers 0..255).
@@ -62,6 +74,20 @@ struct ModPad {
     std::optional<std::array<float, 2>> pointer; // UI coordinates at a logical height of 720
     bool pointer_down = false;
     float view_width = 1280.f;
+};
+
+// ==== plugins ==== A mod that comes from an installed pack (a plugin mod: docs/MODDING.md "Plugin mods", tools/deck_viewer/plugin_host.hpp),
+// not from the game: listed on Game Settings > Mods with the built-in mods (by id) only while the game has it. Its page: Enabled, the
+// rows below (each a choice between named values, the pick kept in the mod's storage under its key as a 0-based index), Version, By.
+struct PackModSetting {
+    std::string key, title;
+    std::vector<std::string> values;
+    int default_index = 0;
+};
+struct PackMod {
+    ModInfo info; // config_key empty: the launcher's config.ini has no key for it (the pack's own enable is the launcher's switch)
+    std::vector<PackModSetting> settings;
+    std::function<void(const std::string& key, int index)> changed; // each setting's pick: when the mod starts and on every change
 };
 
 class ModManager {
@@ -84,10 +110,12 @@ public:
     // The game's own Control Settings rows (Debug Camera, main.cpp): listed before the running mods' rows, with every mod off too.
     // Call before load_all.
     void set_control_rows(std::vector<assets::HostSettingRow> rows);
+    // ==== plugins ==== a mod from an installed pack (above). Call before load_all; a second one with the same id is ignored.
+    void add_pack_mod(PackMod);
     // Starts every mod that is switched on and registers Game Settings > Mods.
     void load_all();
     const std::vector<ModInfo>& mods() const;
-    // Whether the mod `id` runs now (the game asks this of the mods whose effect it applies itself: Regular Board Catch).
+    // Whether the mod `id` runs now (the game asks this of the mods whose effect it applies itself).
     bool is_running(const std::string& id) const;
     // Switches a mod on (starts it now) or off (stops it now: what it changed goes back to retail) and saves the choice.
     void set_enabled(const std::string& id, bool enabled);

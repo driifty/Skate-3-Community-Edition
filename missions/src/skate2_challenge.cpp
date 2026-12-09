@@ -17,6 +17,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -1005,6 +1006,239 @@ function h_run_D6052B5C5FF8304A(self, message, vars)
 end
 )lua";
 
+// ==== online 0.3.7 1-Up join ==== A 1-Up joined in play (research/ONLINE.md "Joining a 1-Up in play"; the Skate 2 Rust port's
+// 0.3.7: docs/evidence/one-up-joining-2026-12-06.md, script_fixes.rs ONE_UP_JOIN_SOURCE, verbatim, and this game's wrappers
+// that run it where that port's runtime.rs does: one_up_join, capture_one_up, one_up_table). While a player waits to join,
+// the setup_run stateenter that would set the next run up sets none: the 1-Up's state goes to the server and the 1-Up holds
+// there until the server loads it again. A 1-Up that starts from a carried state goes from nis_overview to setup_challenge
+// without its intro, and its first setup_round ends with that state in place.
+constexpr std::uint64_t kSkate3OneUpSetupRun = 0xCDDBC4FEB37B7AB5ull;    // Skate 3's own 1-Up graph's setup_run stateenter
+constexpr std::uint64_t kSkate3OneUpNisOverview = 0x05E32F9BB8DEF2DDull; // its nis_overview stateenter
+const char* const kOneUpJoinSource = R"lua(
+function pc_one_up_setup_round(setupRound, self, message, vars, carry)
+    local changeState = ChangeState
+    ChangeState = function(state)
+    end
+    local ok, problem = pcall(setupRound, self, message, vars)
+    ChangeState = changeState
+    if not ok then
+        error(problem)
+    end
+    pc_one_up_restore(self, vars, carry)
+    if vars.ChallengeOver then
+        ChangeState("end_round")
+    else
+        ChangeState("setup_run")
+    end
+end
+
+function pc_one_up_restore(self, vars, carry)
+    local function present(player)
+        local competitor = vars.Competitor[player]
+        return competitor ~= nil and not competitor.Disconnected
+    end
+    local joined = {}
+    for _, player in ipairs(carry.Joined) do
+        joined[player] = true
+    end
+    local worst = 0
+    for player = 1, vars.NumCompetitors do
+        local row = carry.Players[player]
+        if row ~= nil and not joined[player] and present(player) and not row.Eliminated and row.Letters > worst then
+            worst = row.Letters
+        end
+    end
+    for player = 1, vars.NumCompetitors do
+        local competitor = vars.Competitor[player]
+        local row = carry.Players[player]
+        if present(player) then
+            if joined[player] or row == nil then
+                competitor.NumLetters = worst
+                competitor.Eliminated = false
+                competitor.BestScore = 0
+                competitor.AttemptedChallenge = false
+            else
+                competitor.NumLetters = row.Letters
+                competitor.Eliminated = row.Eliminated
+                competitor.BestScore = row.Best
+                competitor.AttemptedChallenge = row.Attempted
+            end
+        end
+    end
+    local function playing(player)
+        return present(player) and not vars.Competitor[player].Eliminated
+    end
+    local alive = {}
+    for _, player in ipairs(carry.Alive) do
+        if playing(player) then
+            table.insert(alive, player)
+        end
+    end
+    local inRound = {}
+    local leader = nil
+    for _, player in ipairs(carry.InRound) do
+        if playing(player) then
+            table.insert(inRound, player)
+            if player == carry.Leader then
+                leader = player
+            end
+        end
+    end
+    if carry.LeaderLeft or (carry.Leader ~= nil and leader == nil) or table.getn(inRound) < 2 then
+        local first = inRound[1]
+        inRound = {}
+        leader = nil
+        local start = 1
+        for position, player in ipairs(alive) do
+            if player == first then
+                start = position
+            end
+        end
+        for position = start, table.getn(alive) do
+            table.insert(inRound, alive[position])
+        end
+        for position = 1, start - 1 do
+            table.insert(inRound, alive[position])
+        end
+    end
+    if carry.Start >= 1 and carry.Start <= self.StartLocationRotation.Count then
+        vars.CurrentStartIndex = carry.Start
+    end
+    if carry.Wait >= 1 and carry.Wait <= self.WaitLocationRotation.Count then
+        vars.CurrentWaitIndex = carry.Wait
+    end
+    vars.RoundRestarted = carry.Restarted == true
+    vars.NonEliminatedPlayers = alive
+    vars.PlayersInRound = inRound
+    vars.RoundOrderIndex = 1
+    vars.RoundStartPlayerIndex = inRound[1] or -1
+    if leader ~= nil then
+        vars.RoundHasLeader = true
+        vars.RoundLeaderPlayerIndex = leader
+        vars.RoundBestScore = carry.LeaderScore
+    else
+        vars.RoundHasLeader = false
+        vars.RoundLeaderPlayerIndex = -1
+        vars.RoundBestScore = 0
+    end
+    vars.RoundOver = false
+    vars.ChallengeOver = table.getn(alive) < 2 or table.getn(inRound) < 2
+    vars.CalculateScores(self, vars)
+    vars.UpdateLeaderboardHUD(self, vars)
+end
+
+-- Community Edition: what that port's runtime.rs does around the source above.
+-- capture_one_up: the 1-Up's state as its vars hold it as setup_run begins (every player's letters and best score, the
+-- players still in the 1-Up and in the round from the next run's player on, the round's leader), as 0-based player
+-- indices; nil where the vars are not a 1-Up's between two runs, or are a team 1-Up's.
+function pc_one_up_capture(vars)
+    if vars.TeamsEnabled == true or vars.ChallengeOver == true or vars.RoundOver == true then
+        return nil
+    end
+    local count, rows = vars.NumCompetitors, vars.Competitor
+    local start, wait, nextRun = vars.CurrentStartIndex, vars.CurrentWaitIndex, vars.RoundOrderIndex
+    if type(count) ~= "number" or type(rows) ~= "table" or type(start) ~= "number" or type(wait) ~= "number" or type(nextRun) ~= "number" then
+        return nil
+    end
+    local function list(source)
+        if type(source) ~= "table" then
+            return nil
+        end
+        local out = {}
+        for position = 1, table.getn(source) do
+            local player = source[position]
+            if type(player) ~= "number" then
+                return nil
+            end
+            out[position] = player - 1
+        end
+        return out
+    end
+    local alive, inRound = list(vars.NonEliminatedPlayers), list(vars.PlayersInRound)
+    if alive == nil or inRound == nil then
+        return nil
+    end
+    local carry = { Start = start, Wait = wait, Restarted = vars.RoundRestarted == true, Players = {}, Alive = alive, InRound = {} }
+    for index = 1, count do
+        local row = rows[index]
+        if type(row) ~= "table" or type(row.NumLetters) ~= "number" then
+            return nil
+        end
+        local best = 0
+        if type(row.BestScore) == "number" then
+            best = row.BestScore
+        end
+        carry.Players[index] = { row.NumLetters, row.Eliminated == true or row.Disconnected == true, best, row.AttemptedChallenge == true }
+    end
+    local players = table.getn(inRound)
+    if nextRun < 1 or nextRun > players then
+        return nil
+    end
+    for position = nextRun, players do
+        carry.InRound[table.getn(carry.InRound) + 1] = inRound[position]
+    end
+    for position = 1, nextRun - 1 do
+        carry.InRound[table.getn(carry.InRound) + 1] = inRound[position]
+    end
+    if vars.RoundHasLeader == true then
+        local leader, score = vars.RoundLeaderPlayerIndex, vars.RoundBestScore
+        if type(leader) ~= "number" or type(score) ~= "number" then
+            return nil
+        end
+        carry.Leader = leader - 1
+        carry.LeaderScore = score
+    end
+    return carry
+end
+
+-- one_up_table: the carried state as pc_one_up_restore reads it. Online.TakeCarry gives the rows as a list
+-- ({ player, letters, eliminated, best, attempted }); here they are keyed by player (one who joined has none).
+function pc_one_up_table(carry)
+    local players = {}
+    for _, row in ipairs(carry.Rows) do
+        players[row[1]] = { Letters = row[2], Eliminated = row[3], Best = row[4], Attempted = row[5] }
+    end
+    carry.Players = players
+    return carry
+end
+
+-- one_up_join: setup_run's stateenter sets no run up while a player waits to join (Online.OneUpHold 2: the state goes to
+-- the server, where it is one; 1: held until the server loads the 1-Up again); a 1-Up that starts from a carried state
+-- skips its intro (nis_overview goes on to setup_challenge) and ends its first setup_round with that state in place. The
+-- Round Lock's setup_round wrapper, where there is one, runs inside.
+function h_join_CDDBC4FEB37B7AB5(self, message, vars, ...)
+    local hold = Online.OneUpHold()
+    if hold == 1 then
+        return
+    end
+    if hold == 2 then
+        local carry = pc_one_up_capture(vars)
+        if carry ~= nil and Online.OneUpCarry(carry) == true then
+            return
+        end
+    end
+    h_CDDBC4FEB37B7AB5(self, message, vars, ...)
+end
+
+function h_join_05E32F9BB8DEF2DD(self, message, vars, ...)
+    if Online.HasCarry() == true then
+        ChangeState("setup_challenge")
+    else
+        h_05E32F9BB8DEF2DD(self, message, vars, ...)
+    end
+end
+
+function h_join_3A771A0DE883277C(self, message, vars, ...)
+    local setupRound = rawget(_G, "h_lock_3A771A0DE883277C") or h_3A771A0DE883277C
+    local carry = Online.TakeCarry()
+    if type(carry) == "table" then
+        pc_one_up_setup_round(setupRound, self, message, vars, pc_one_up_table(carry))
+    else
+        setupRound(self, message, vars, ...)
+    end
+end
+)lua";
+
 // script_fixes.rs corrected(): prepare_follower's online follower search stops at the last follower.
 void correct_chunk(std::uint64_t handler, std::vector<std::uint8_t>& chunk) {
     if (handler != kSkatePrepareFollower) return;
@@ -1724,20 +1958,26 @@ ChallengeGraphCode skate2_port_graph(const Skate2OnlineChallenge& c, bool skate2
     return g;
 }
 
-std::optional<ChallengeGraphCode> one_up_online_graph(const ChallengeGraphCode& graph, bool* end_run, bool* round_lock) {
-    bool lock = false, run = false;
+std::optional<ChallengeGraphCode> one_up_online_graph(const ChallengeGraphCode& graph, bool* end_run, bool* round_lock, bool* join) {
+    bool lock = false, run = false, setup_run = false, overview = false;
     for (const auto& s : graph.states)
         for (const auto& h : s.handlers) {
             if (h.key == kSkate3OneUpSetupRound) lock = true;
             if (h.key == kSkate3OneUpEndRunTimer) run = true;
+            if (h.key == kSkate3OneUpSetupRun) setup_run = true;
+            if (h.key == kSkate3OneUpNisOverview) overview = true;
         }
+    const bool joins = lock && setup_run && overview; // ==== online 0.3.7 1-Up join ==== the three handlers the join wraps
     if (end_run) *end_run = run;
     if (round_lock) *round_lock = lock;
+    if (join) *join = joins;
     if (!lock && !run) return std::nullopt;
     Skate2OnlineChallenge shell;
     shell.graph = graph;
     if (run) shell.wrappers.push_back({kOneUpEndRunSource, "one_up_end_run", "h_run_", {kSkate3OneUpEndRunTimer}});
     if (lock) shell.wrappers.push_back({kRoundLockSource, "round_lock", "h_lock_", {kSkate3OneUpSetupRound}});
+    // after the Round Lock: setup_round's handler becomes the join's wrapper, which runs the lock's inside
+    if (joins) shell.wrappers.push_back({kOneUpJoinSource, "one_up_join", "h_join_", {kSkate3OneUpSetupRun, kSkate3OneUpNisOverview, kSkate3OneUpSetupRound}});
     return skate2_port_graph(shell, false);
 }
 
@@ -1763,18 +2003,82 @@ function pc_end_spot_battle_now(self, state, vars)
     return taken
 end
 )lua";
+// ==== QOL: the last run's two seconds ==== (skate2_challenge.hpp set_last_run_window; research/PARTY_PLAY.md section 29) TU3's
+// challenge_running timerexpired (h_6C94E9C37482DE81, RECOVERED from the headless trace): when the run timer runs out it removes the
+// timer, hides its HUD and the spot's indicator, then either starts ChallengeTimer.AddCountdownTimer(2.0) as vars.EndRunTimerID
+// (whose expiry fades out and ends the turn) or, on the challenge's last run, calls ChangeState("end_turn") at once. Here that
+// direct end waits 2.0 s on a timer of ours (vars.PcLastRunTimerID); its expiry ends the turn as the last run's own end does (no
+// fade: the result follows). The same for sequencecomplete (h_01A10F679F02A963: a Session Spot's last sequence). The game's own
+// window (EndRunTimerID's expiry) is passed through untouched; vars.EndRunTimerID is never cleared by TU3's graph (61 after a
+// three-run battle), so the wrapper does not test it for nil.
+const char* const kTu3LastRunWindowSource = R"lua(
+local function pc_last_run_window(handler, self, message, vars)
+    local changeState = ChangeState
+    ChangeState = function(state)
+        if state == "end_turn" then
+            if vars.PcLastRunTimerID == nil then
+                vars.PcLastRunTimerID = ChallengeTimer.AddCountdownTimer(2.0)
+            end
+        else
+            changeState(state)
+        end
+    end
+    handler(self, message, vars)
+    ChangeState = changeState
+end
+
+function h_lastrun_6C94E9C37482DE81(self, message, vars)
+    if vars.PcLastRunTimerID ~= nil and message.TimerID == vars.PcLastRunTimerID then
+        vars.PcLastRunTimerID = nil
+        ChangeState("end_turn")
+        return
+    end
+    if vars.EndRunTimerID ~= nil and message.TimerID == vars.EndRunTimerID then
+        h_6C94E9C37482DE81(self, message, vars)
+        return
+    end
+    pc_last_run_window(h_6C94E9C37482DE81, self, message, vars)
+end
+
+function h_lastrun_01A10F679F02A963(self, message, vars)
+    pc_last_run_window(h_01A10F679F02A963, self, message, vars)
+end
+)lua";
+namespace {
+std::atomic<bool>& last_run_window_on() { static std::atomic<bool> on{true}; return on; }
+bool graph_has(const ChallengeGraphCode& graph, std::uint64_t key) {
+    for (const auto& s : graph.states)
+        for (const auto& h : s.handlers)
+            if (h.key == key) return true;
+    return false;
+}
+// the wrapper over the handlers this graph has (nothing without the timerexpired one)
+std::optional<Skate2OnlineChallenge::Wrapper> last_run_wrapper(const ChallengeGraphCode& graph) {
+    if (!last_run_window_on() || !graph_has(graph, kSpotBattleTimerExpired)) return std::nullopt;
+    Skate2OnlineChallenge::Wrapper w{kTu3LastRunWindowSource, "spot_battle_last_run", "h_lastrun_", {kSpotBattleTimerExpired}};
+    if (graph_has(graph, kSpotBattleSequenceComplete)) w.handlers.push_back(kSpotBattleSequenceComplete);
+    return w;
+}
+} // namespace
+void set_last_run_window(bool on) { last_run_window_on() = on; }
+bool last_run_window() { return last_run_window_on(); }
+std::optional<ChallengeGraphCode> spot_battle_last_run_graph(const ChallengeGraphCode& graph) {
+    auto w = last_run_wrapper(graph);
+    if (!w) return std::nullopt;
+    Skate2OnlineChallenge shell;
+    shell.graph = graph;
+    shell.wrappers.push_back(std::move(*w));
+    return skate2_port_graph(shell, false);
+}
+
 std::optional<ChallengeGraphCode> spot_battle_online_graph(const ChallengeGraphCode& graph) {
-    for (const auto key : {kSpotBattleCountdownEnter, kSpotBattleSetupEnter, kSpotBattleResetEnter}) {
-        bool found = false;
-        for (const auto& s : graph.states)
-            for (const auto& h : s.handlers)
-                if (h.key == key) found = true;
-        if (!found) return std::nullopt;
-    }
+    for (const auto key : {kSpotBattleCountdownEnter, kSpotBattleSetupEnter, kSpotBattleResetEnter})
+        if (!graph_has(graph, key)) return std::nullopt;
     Skate2OnlineChallenge shell;
     shell.graph = graph;
     shell.wrappers.push_back({kSpotBattleJoinSource, "spot_battle_join", "h_join_", {kSpotBattleCountdownEnter, kSpotBattleSetupEnter, kSpotBattleResetEnter}});
     shell.wrappers.push_back({kTu3SpotBattleEndSource, "spot_battle_end_tu3", "h_end_", {}});
+    if (auto w = last_run_wrapper(graph)) shell.wrappers.push_back(std::move(*w)); // ==== QOL: the last run's two seconds ====
     return skate2_port_graph(shell, false);
 }
 

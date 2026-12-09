@@ -12,8 +12,11 @@ $addon = "$PSScriptRoot\skate3_cosmetic_tools"
 if (-not $Game) { $Game = "$repo\build\game\tools\deck_viewer\Release\skate3_deck_viewer.exe" }
 if (-not $Tool) { $Tool = "$repo\build\game\viewer\assets\Release\skate3_cosmetics_tool.exe" }
 if (-not $Blender) {
+    # the OLDEST Blender from 4.2 on: data/skaters.blend opens in the Blender that saved it and every later one, never an earlier one
+    # (2026-12-08: a kit built with 5.2 could not be opened by 4.2, the oldest the add-on supports)
     $Blender = Get-ChildItem "C:\Program Files\Blender Foundation\Blender *\blender.exe" -ErrorAction SilentlyContinue |
-               Sort-Object { [version]($_.Directory.Name -replace '[^0-9.]', '') } -Descending | Select-Object -First 1 -ExpandProperty FullName
+               Where-Object { [version]($_.Directory.Name -replace '[^0-9.]', '') -ge [version]'4.2' } |
+               Sort-Object { [version]($_.Directory.Name -replace '[^0-9.]', '') } | Select-Object -First 1 -ExpandProperty FullName
 }
 if (-not $Out) { $Out = "$repo\build\skate3_cosmetic_tools.zip" }
 foreach ($f in $Game, $Tool, $Blender) { if (-not (Test-Path $f)) { throw "not found: $f" } }

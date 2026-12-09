@@ -12,9 +12,10 @@ on or off in a separate menu if someone doesnt have the graphics overhaul on tho
 overhaul but no weather"): id `weather`, config.ini `[mods] weather` (on by default), modding/src/builtin_mods.cpp `Weather`. It was
 Graphics Overhaul > Sky & Fog before; the overhaul's presets no longer carry it.
 
-Game Settings > Mods > Weather: **Weather** (Clear, Sunny, Cloudy, Rain, Thunderstorm, Snow), **Weather Intensity** (1..10, 5 by
-default), **Random Weather** (Off) and **Random Every** (2 / 5 / 10 / 20 minutes, 5). Storage (local/mod-data/weather/storage.txt):
-`weather` (`clear` / `snow` / `rain` / `storm` / `cloudy` / `sunny`), `weather_intensity`, `random`, `random_minutes`.
+Game Settings > Mods > Weather: **Weather** (Clear, Sunny, Cloudy, After Rain, Rain, Thunderstorm, Snow), **Weather Intensity** (1..10,
+5 by default; **Wetness** in its place under After Rain, 1..10, 3 by default), **Random Weather** (Off) and **Random Every** (2 / 5 /
+10 / 20 minutes, 5). Storage (local/mod-data/weather/storage.txt): `weather` (`clear` / `snow` / `rain` / `storm` / `cloudy` / `sunny` /
+`after_rain`), `weather_intensity`, `wetness`, `random`, `random_minutes`.
 
 - **Needs the Graphics Overhaul.** With the overhaul off (or paused by Performance Mode) the Mods list shows the entry greyed out, as
   "Weather (Needs Graphics Overhaul)" (a label row: it cannot be highlighted or opened), and nothing is drawn: the overhaul's stop sets
@@ -22,9 +23,19 @@ default), **Random Weather** (Off) and **Random Every** (2 / 5 / 10 / 20 minutes
 - Kinds: render::weather_kind_* (render/host_sky.hpp) 0 clear, 1 snow, 2 rain, 3 storm, 4 cloudy, 5 sunny, 6 after rain.
   HostWeatherFrame::kind is only what falls (cloudy, sunny and after rain drop nothing).
 - **After Rain** (2026-12-06, user: "a new weather thats after rain where theres like some puddles on the ground n shi but its not
-  actually raining"): the ground wet to 0.5 + 0.3 x intensity (a downpour soaks to 0.7..1), so its puddles and reflections stay (no
-  rain rings: they follow how much falls); the rain's clouds breaking up (grey-white, broken 0.75 - 0.5 x intensity, the sun losing
-  25..70 %). No rain sound. Rain -> After Rain stops the rain and never dries the ground between. Storage `after_rain`.
+  actually raining"; reworked 2026-12-08, user: "the after rain is too much rain, have no clouds with the after rain and have
+  intermittant puddles, not like it is now like it should basically be fully dried up, actually add a slider of 'wetness' when after
+  rain is selected"): a clear sky (no clouds: the map's own sky and sun), the ground dried (no film of water: HostWeatherFrame::wet
+  goes to 0, drying in 90 s after rain) and only puddles left: HostWeatherFrame::puddles = the Wetness (0.1..1; in over 20 s, out in
+  2 minutes after a change away), ShadowUniform host_weather_extra.w. map.frag: water stands where the puddle field (wx_fbm at 0.16 /
+  m + 0.25 wx_noise at 1.3 / m, patches about 6 m across) passes 0.75 + 0.2 (1 - Wetness)^1.5 on flat open ground (normal y over
+  0.975, not under cover): about 2 / 5 / 9 / 20 % of it at Wetness 1 / 3 / 5 / 10 (the field's quantiles over a square kilometre,
+  ctest weather_system prints them); round each a damp edge (0.05 + 0.05 x Wetness of the field below it, soak 0.85 tapering out:
+  darker, the inner part still a reflecting film, matte further out); no rain rings (nothing falls), the water a still mirror.
+  Spray and foot splashes only in a puddle: WeatherSystem::puddle_field / puddle_at are the same numbers on the CPU (keep them in
+  step with map.frag), the wheels' flatness from the plane through three of them. The Weather Intensity row reads **Wetness** while
+  After Rain shows (HostSettingRow::title_now: one row, so the cursor stays; storage `wetness`); Random Weather's After Rain takes
+  the Wetness as it is; `--weather after_rain,N` sets the Wetness. No rain sound. Storage `after_rain`.
 - **Random Weather** (2026-12-05, user: "have a toggle that just every so often selects a random weather like clear and add
   cloudy/sunny" / "only do snow rarely"): picks another kind than now by the odds clear 21, cloudy 21, sunny 20, rain 15, after
   rain 10, storm 8, snow 5 (of 100; 2026-12-05 before After Rain: 24 / 24 / 22 / 16 / 9 / 5), at an intensity within 3 of the slider, for 0.6..1.4 x Random Every. Its state is the process's (Weather::roll()), so

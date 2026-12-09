@@ -16,7 +16,9 @@ endif()
 add_executable(skate3_deck_viewer main.cpp graph_skater.cpp air_trajectory.cpp grind_world.cpp grind_core.cpp grind_game.cpp
                grind_state.cpp living_world_data.cpp # living_world_data.cpp: ==== retail direct ==== the living world's district files from the world streams
                realistic_screen.cpp # ==== Realistic Mod ==== the mod's settings window (realistic_screen.hpp)
-               weather_sounds.cpp) # ==== weather ==== the thunder / rain recordings (weather_sounds.hpp)
+               weather_sounds.cpp # ==== weather ==== the thunder / rain recordings (weather_sounds.hpp)
+               plugin_host.cpp # ==== plugins ==== loading plugin mods (code from a .sce: plugin_host.hpp)
+               alloc_report.cpp) # ==== memory ==== SKATE3_ALLOC_REPORT_MB: the live big allocations by call stack
 if(MSVC)
   target_sources(skate3_deck_viewer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../long_paths/long_path_aware.manifest") # research/LONG_PATHS.md
 endif()
@@ -106,6 +108,35 @@ add_custom_command(
 add_custom_target(skate3_weather_pack DEPENDS "${CMAKE_BINARY_DIR}/Weather.sce")
 add_dependencies(skate3_weather_pack skate3_weather_shaders)
 add_dependencies(skate3_deck_viewer skate3_weather_pack) # (the playtest preset builds only the exe)
+# ==== christmas ==== The Christmas pack (research/modding/CHRISTMAS.md, docs/MODDING.md "Christmas"): a plain .sce mod (type "christmas")
+# with the decorations' models (assets/mods/christmas/mod/models: the tree, tools/christmas/convert_tree_glb.py; the bulb,
+# tools/christmas/make_bulb_glb.py) and where they stand (mod/placements.txt, the Decoration Editor's file). Assembled in
+# ${CMAKE_BINARY_DIR}/christmas_pack, zipped to ${CMAKE_BINARY_DIR}/Christmas.sce and copied beside the exe (christmas\christmas, which a
+# run without --christmas-dir reads), as the Weather pack.
+file(GLOB _christmas_models CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/mods/christmas/mod/models/*.glb")
+file(GLOB _christmas_textures CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/mods/christmas/mod/textures/*.png")
+set(_christmas_pack "${CMAKE_BINARY_DIR}/christmas_pack")
+set(_christmas_info "${CMAKE_SOURCE_DIR}/assets/mods/christmas/info.json" "${CMAKE_SOURCE_DIR}/assets/mods/christmas/thumb.png")
+set(_christmas_placements "${CMAKE_SOURCE_DIR}/assets/mods/christmas/mod/placements.txt")
+file(MAKE_DIRECTORY "${_christmas_pack}") # (the command's working folder: it must exist before the command runs)
+add_custom_command(
+  OUTPUT "${CMAKE_BINARY_DIR}/Christmas.sce"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${_christmas_pack}/mod/models"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_christmas_info} "${_christmas_pack}"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_christmas_models} "${_christmas_pack}/mod/models"
+  COMMAND "${CMAKE_COMMAND}" -E rm -f "${_christmas_pack}/mod/models/bulb.glb" # (1.0.0's bulb model: the bulbs are cards since 1.1.0)
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${_christmas_pack}/mod/textures"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_christmas_textures} "${_christmas_pack}/mod/textures"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_christmas_placements}" "${_christmas_pack}/mod/placements.txt"
+  COMMAND "${CMAKE_COMMAND}" -E rm -f "${CMAKE_BINARY_DIR}/Christmas.sce"
+  COMMAND "${CMAKE_COMMAND}" -E tar cf "${CMAKE_BINARY_DIR}/Christmas.sce" --format=zip info.json thumb.png mod
+  COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_christmas_pack}" "${_weather_exe_dir}/christmas/christmas"
+  WORKING_DIRECTORY "${_christmas_pack}"
+  DEPENDS ${_christmas_info} ${_christmas_models} ${_christmas_textures} "${_christmas_placements}"
+  COMMENT "The Christmas pack -> Christmas.sce"
+  VERBATIM)
+add_custom_target(skate3_christmas_pack DEPENDS "${CMAKE_BINARY_DIR}/Christmas.sce")
+add_dependencies(skate3_deck_viewer skate3_christmas_pack)
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_debug_viewer skate3_core skate3_anim_host skate3_pad_input skate3_modding Xinput9_1_0 winmm comctl32 shell32)
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_online_release) # ==== online ==== (online/, online_play.hpp)
 # ==== dev setup ==== the stock tree and profiles the game builds from the retail db.big / miscload.big (research/DEV_SETUP.md)
@@ -186,7 +217,7 @@ target_compile_definitions(skate3_discord_presence_tests PRIVATE UNICODE _UNICOD
 add_test(NAME discord_presence COMMAND skate3_discord_presence_tests)
 # ==== iso playtest ==== the pack on the end of skate 3.exe and its unpacking (playtest_layout.hpp); --where diagnoses a start.
 add_executable(skate3_playtest_layout_tests playtest_layout_tests.cpp)
-target_link_libraries(skate3_playtest_layout_tests PRIVATE skate3_assets)
+target_link_libraries(skate3_playtest_layout_tests PRIVATE skate3_assets skate3_xex)
 target_compile_definitions(skate3_playtest_layout_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 add_test(NAME playtest_layout COMMAND skate3_playtest_layout_tests)
 add_executable(skate3_grind_audio_probe grind_audio_probe.cpp)
@@ -403,6 +434,8 @@ endif()
 add_executable(skate3_dmo_marker_tests dmo_marker_tests.cpp) # ==== object dropper ==== the session marker's objects (dmo_marker.hpp)
 target_link_libraries(skate3_dmo_marker_tests PRIVATE skate3_assets skate3_core)
 add_test(NAME dmo_marker_units COMMAND skate3_dmo_marker_tests)
+add_executable(skate3_session_marker_tests session_marker_tests.cpp) # ==== session marker ==== the online lobby's own marker (LobbyMark)
+add_test(NAME session_marker_lobby COMMAND skate3_session_marker_tests)
 add_executable(skate3_offboard_pushing_tests offboard_pushing_tests.cpp)
 target_link_libraries(skate3_offboard_pushing_tests PRIVATE skate3_anim_host skate3_core)
 add_test(NAME offboard_pushing_units COMMAND skate3_offboard_pushing_tests)
@@ -544,7 +577,17 @@ if(TARGET skate3_missions)
     target_compile_options(skate3_custom_challenges_tests PRIVATE /bigobj)
   endif()
   add_test(NAME custom_challenges_rules COMMAND skate3_custom_challenges_tests)
+  # ==== online ==== the online free skate locations, Skate School and Skate 1's San Van among them, and their rows on the Online
+  # Challenge Map; with the game data, Skate School's start
+  add_executable(skate3_online_places_tests online_places_tests.cpp)
+  target_link_libraries(skate3_online_places_tests PRIVATE skate3_challenge skate3_missions skate3_assets skate3_debug_viewer skate3_anim_host skate3_online_release Xinput9_1_0)
+  target_compile_definitions(skate3_online_places_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  if(MSVC)
+    target_compile_options(skate3_online_places_tests PRIVATE /bigobj)
+  endif()
+  add_test(NAME online_places COMMAND skate3_online_places_tests)
   if(SKATE3_GAME_DATA_DIR AND EXISTS "${SKATE3_GAME_DATA_DIR}/big/db.big")
+    add_test(NAME online_places_retail COMMAND skate3_online_places_tests "${SKATE3_GAME_DATA_DIR}")
     add_test(NAME challenge_db_retail COMMAND skate3_challenge_db_check "${SKATE3_GAME_DATA_DIR}" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     # ==== career story ==== the first challenges of the career through the game-side flow (MissionHost + ChallengeBridge on the retail
     # state graph, objectives forced, the end dialog answered with Continue): each must end Owned

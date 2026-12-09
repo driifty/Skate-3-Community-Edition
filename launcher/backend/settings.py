@@ -14,6 +14,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "game": {"executable": "", "launch_arguments": ""},
     "active_profile": "default",
     "ui": {"mod_view": "grid", "geometry": "", "maximized": False, "developer_mode": False},
+    # backend/updater.py: Settings > Launch > Automatic updates (test folders: off, tools/make_test_folder.py); api_url only for tests
+    "updates": {"check_on_launch": True, "skipped_tag": "", "last_check": 0, "etag": "", "rate_limited_until": 0, "api_url": ""},
 }
 
 
