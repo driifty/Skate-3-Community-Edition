@@ -52,6 +52,7 @@ public:
     void set(Data d);                   // state 3 while shown when it changed
     const Data& data() const { return data_; } // ==== demo files v2 ==== the HUD a demo keeps (demo_hud.hpp)
     std::function<double()> leaderboard_height; // the leaderboard movie's _global.LeaderboardHUD_Height (0 without one)
+    std::function<int()> leaderboard_players;   // ==== HUD Style ==== Skate 2's dpo places itself by the leaderboard's player count
     AptValue global(std::string_view) override;
 protected:
     std::optional<AptValue> native(std::string_view object, std::string_view method, std::span<const AptValue> args) override;

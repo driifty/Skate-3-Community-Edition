@@ -78,18 +78,18 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 11 && all[0].id == "christmas" && all[1].id == "clean-replays" && all[2].id == "custom-font" &&
-                      all[3].id == "custom-logos" && all[4].id == "graphics-overhaul" && all[5].id == "hud-colours" &&
-                      all[6].id == "media-controls" && all[7].id == "movable-hud" && all[8].id == "party-play-plus" &&
-                      all[9].id == "realistic-mod" && all[10].id == "weather",
-                  "the game has eleven built-in mods (Regular Board Catch and the Skater Trail taken out 2026-12-08)");
+            check(all.size() == 12 && all[0].id == "christmas" && all[1].id == "clean-replays" && all[2].id == "custom-font" &&
+                      all[3].id == "custom-logos" && all[4].id == "graphics-overhaul" && all[5].id == "hud-colours" && all[6].id == "hud-style" &&
+                      all[7].id == "media-controls" && all[8].id == "movable-hud" && all[9].id == "party-play-plus" &&
+                      all[10].id == "realistic-mod" && all[11].id == "weather",
+                  "the game has twelve built-in mods (Regular Board Catch and the Skater Trail taken out 2026-12-08, HUD Style in 2026-12-09)");
             check(all[0].config_key == "christmas" && all[1].config_key == "clean_replays" && all[2].config_key == "custom_font" &&
                       all[3].config_key == "custom_logos" && all[4].config_key == "graphics_overhaul" && all[5].config_key == "hud_colours" &&
-                      all[6].config_key == "media_controls" && all[7].config_key == "movable_hud" && all[8].config_key == "party_play_plus" &&
-                      all[9].config_key == "realistic_mod" && all[10].config_key == "weather",
+                      all[6].config_key == "hud_style" && all[7].config_key == "media_controls" && all[8].config_key == "movable_hud" &&
+                      all[9].config_key == "party_play_plus" && all[10].config_key == "realistic_mod" && all[11].config_key == "weather",
                   "each has its on / off key for the launcher's config.ini");
             check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && all[4].default_on && all[5].default_on &&
-                      !all[6].default_on && all[7].default_on && all[8].default_on && !all[9].default_on && all[10].default_on,
+                      all[6].default_on && !all[7].default_on && all[8].default_on && all[9].default_on && !all[10].default_on && all[11].default_on,
                   "every mod starts on but Media Controls and the Realistic Mod");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
                   "--mod takes a mod's id or its config key, any case");
@@ -405,14 +405,14 @@ int main() {
             tick(90);
         };
 
-        // A mod's page, from the Mods list by its card's name (==== mods list ==== the host's cards; HUD Colours and Movable HUD are the
-        // rows of HUD Options' page).
+        // A mod's page, from the Mods list by its card's name (==== mods list ==== the host's cards; HUD Colours, HUD Style and Movable
+        // HUD are the rows of HUD Options' page).
         auto open_mod = [&](std::string_view name) {
             for (int k = 0; k < 4 && (options->is_open() || mods->is_open()); ++k) press(assets::FeInput::back);
             tick(60);
             host->open_screen("Mods");
             tick(120);
-            const bool grouped = name == "HUD Colours" || name == "Movable HUD";
+            const bool grouped = name == "HUD Colours" || name == "HUD Style" || name == "Movable HUD";
             const std::string_view card = grouped ? std::string_view("HUD Options") : name;
             const auto view = mods->mod_list();
             int index = -1;
@@ -422,7 +422,8 @@ int main() {
             if (mods->mod_list()->selected != index) throw std::runtime_error("the cursor did not reach " + std::string(card));
             press(assets::FeInput::select);
             tick(90);
-            if (grouped) { // HUD Options' page: HUD Colours, Movable HUD
+            if (grouped) { // HUD Options' page: HUD Colours, HUD Style, Movable HUD
+                if (name != "HUD Colours") press(assets::FeInput::down);
                 if (name == "Movable HUD") press(assets::FeInput::down);
                 press(assets::FeInput::select);
                 tick(90);
@@ -444,8 +445,9 @@ int main() {
         tick(120);
         check(mods->is_open() && !options->is_open(), "Options opens Mods directly via the pause menu");
         print_shown("in Mods");
-        check(has(u"HUD Options") && has(u"Graphics Overhaul") && has(u"Custom Logos") && !has(u"Clean Replays") && !has(u"HUD Colours"),
-              "Mods lists the mods by name (HUD Colours and Movable HUD as HUD Options; Clean Replays runs but is not listed)");
+        check(has(u"HUD Options") && has(u"Graphics Overhaul") && has(u"Custom Logos") && !has(u"Clean Replays") && !has(u"HUD Colours") &&
+                  !has(u"HUD Style"),
+              "Mods lists the mods by name (HUD Colours, HUD Style and Movable HUD as HUD Options; Clean Replays runs but is not listed)");
 
         press(assets::FeInput::back);
         tick(120);
@@ -1268,6 +1270,73 @@ int main() {
                 press(assets::FeInput::left);
                 tick();
                 check(!request().changes_anything() && !assets::custom_fonts(), "and back to the game's font for the rest");
+            }
+        }
+
+        // ==== HUD Style ==== (research/modding/HUD_STYLE.md) HUD Options > HUD Style: the HUD row (Skate 3 / Skate 2 / Skate 1) builds the
+        // HUD screens from that game's own movies (Skate 2's found as "skate 2 data\data" up the tree or SKATE2_DATA, Skate 1's from
+        // SKATE1_DATA: without them those checks are skipped); the menus stay Skate 3's.
+        {
+            const auto style_storage = [&] { return read(priv / "mod-data" / "hud-style" / "storage.txt"); };
+            const auto source = [&] { auto* hud = host->trick_display_screen(); return hud ? std::string(hud->source()) : std::string(); };
+            const auto draws = [&] { // the trick display with a trick up: something drawn
+                auto* hud = host->trick_display_screen();
+                if (!hud) return false;
+                assets::TrickDisplayInput in;
+                in.available = true; in.sequence_score = 37; in.line_score = 120; in.multiplier = 1.5f; in.line_time = 2.f; in.line_capacity = 6.f;
+                in.localized_trick_name = "Kickflip";
+                hud->publish(in, {.new_trick = true});
+                for (int i = 0; i < 40; ++i) hud->update(1. / 60.);
+                std::vector<render::UiVertex> v;
+                std::vector<render::UiBatch> b;
+                hud->render(v, b);
+                hud->publish({});
+                return !v.empty();
+            };
+            using G = assets::HudGame;
+            check(host->hud_game() == G::skate3 && source().ends_with("hud2/trickdisplay2.apt") && !source().starts_with("[Skate") && draws(),
+                  "HUD Style starts on Skate 3's HUD");
+            open_mod("HUD Style");
+            print_shown("in HUD Style");
+            check(has(u"HUD") && has(u"Skate 3") && has(u"The pause menu and the other menus stay Skate 3's"),
+                  "its page: HUD (Skate 3), the menus staying Skate 3's");
+            press(assets::FeInput::down); // HUD
+            press(assets::FeInput::right);
+            tick();
+            check(style_storage().find("game\ts:skate2") != std::string::npos && has(u"Skate 2"), "Right: Skate 2, saved");
+            if (assets::hud_game_available(G::skate2))
+                check(host->hud_game() == G::skate2 && source().starts_with("[Skate 2] ") && source().ends_with("hud2/trickdisplay2.apt") && draws() &&
+                          host->hud_central_screen() && host->hud_leaderboard_screen() && host->hud_countdown_screen(),
+                      "Skate 2's HUD: its trickdisplay2 runs and draws, the other HUD screens are there");
+            else check(host->hud_game() == G::skate3 && has(u"Needs your Skate 2 game files"), "without Skate 2's files: Skate 3's HUD, the page says so");
+            press(assets::FeInput::right);
+            tick();
+            check(style_storage().find("game\ts:skate1") != std::string::npos && has(u"Skate 1"), "Right: Skate 1, saved");
+            if (assets::hud_game_available(G::skate1))
+                check(host->hud_game() == G::skate1 && source().starts_with("[Skate 1] ") && source().ends_with("hudComponents/trickdisplay.apt") &&
+                          host->trick_display_screen()->skate1() && draws() && host->hud_timer_screen() && host->hud_timer_screen()->skate1(),
+                      "Skate 1's HUD: its trick display (hudComponents/trickdisplay) runs and draws, its timer is Skate 1's timerhud");
+            else std::cout << "    (no SKATE1_DATA: the Skate 1 checks are skipped)\n";
+            press(assets::FeInput::right);
+            tick();
+            check(style_storage().find("game\ts:skate3") != std::string::npos && host->hud_game() == G::skate3 && !source().starts_with("[Skate") && draws(),
+                  "Right again: back to Skate 3's own HUD");
+            if (assets::hud_game_available(G::skate2)) {
+                press(assets::FeInput::right); // Skate 2
+                tick();
+                mm.set_enabled("hud-style", false);
+                pump();
+                tick();
+                check(host->hud_game() == G::skate3 && !source().starts_with("[Skate"), "HUD Style off: Skate 3's HUD");
+                mm.set_enabled("hud-style", true);
+                pump();
+                tick();
+                check(host->hud_game() == G::skate2 && source().starts_with("[Skate 2] "), "on again: Skate 2's, as saved");
+                open_mod("HUD Style");
+                press(assets::FeInput::down);
+                press(assets::FeInput::left);
+                tick();
+                check(host->hud_game() == G::skate3 && style_storage().find("game\ts:skate3") != std::string::npos, "and back to Skate 3's for the rest");
             }
         }
 

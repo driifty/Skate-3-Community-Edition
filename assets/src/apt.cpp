@@ -245,6 +245,7 @@ constexpr std::string_view magic6 = "Apt Data:1:6:4\x1a\0";
         if (kind == 1) { c.kind = AptConstant::Kind::string; c.text = cr.string(value); }
         else if (kind == 6) { c.kind = AptConstant::Kind::number; c.number = std::bit_cast<float>(value); }
         else if (kind == 7) { c.kind = AptConstant::Kind::number; c.number = static_cast<std::int32_t>(value); }
+        else if (kind == 4) { c.kind = AptConstant::Kind::reg; c.number = static_cast<double>(value); } // ==== HUD Style ==== Skate 1
         out.constants.push_back(std::move(c));
     }
     out.bytes.assign(bytes.begin(), bytes.end());

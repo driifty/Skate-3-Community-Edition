@@ -363,6 +363,24 @@ FULL CHARACTERS: A WHOLE SKATER FROM A GLB, ITS OWN SKELETON, BODY MODS > CHARAC
   hand misses the held board (the board stays at the game's hand); Custom Meshes applies to looks received after it is switched.
 - State: committed on `full-characters` (user: "Commit and merge"); merged into CE main by the CE main session.
 
+HUD STYLE MOD (2026-12-09, branch `new-mods` after CE main b28c3e97, the CE New Mods session; user: "insode hud mods add a section to
+  switch between skate 3/2/1 uis, keep the pause menu skate 3 just the HUD"). Details: research/modding/HUD_STYLE.md, docs/MODDING.md
+  "HUD Style".
+- Builtin mod `hud-style` (config key hud_style, on; Skate 3 = no change), one of HUD Options' rows: HUD = Skate 3 / Skate 2 / Skate 1
+  (storage `game`). assets/hud_style (request, availability). PauseMenuHost: HUD screens built in build_hud_screens() (moved out of
+  build()), rebuilt by update_hud_style() from foreign_fe_movie() = the player's Skate 2 / Skate 1 data/fe/screens.big (sources
+  "[Skate 2] data/fe/..."), each element falling back to Skate 3's; replaced screens kept in retired_hud_.
+- Skate 2: same hud2 movies and controllers; trick display + both leaderboards + dpo answer Skate 2's natives. Skate 1: the trick
+  display (hudComponents/trickdisplay; TrickDisplayScreen skate1 mode: Show / UpdateDisplay / UpdateStance / ActivateTrickScoring at
+  a sequence's end) and the timer (hudComponents/timerhud; HudTimerScreen skate1 mode). The APT reader now knows const kind 4
+  (register): Skate 1's compiler pushes registers through the table.
+- Checks: mods_builtin (HUD Style block: Skate 2 / Skate 1 when their data is there), hidden runs (notes ce-new-mods\hs_shot.ps1).
+- Not done / known: Skate 1's other HUD parts (centre messages, leaderboard: drawn by Skate 1's hudbase) stay Skate 3's;
+  Skate 1's film strip uses a clip-depth mask the renderer does not do; no Skate 1 bail animation (the published state has no bail).
+- Checks run: ctest -E world_query_candidate 256/256; mods_check with SKATE1_DATA (Skate 2 and Skate 1 blocks pass); hidden runs:
+  free skate tricks and Party Play 1-Up / S.K.A.T.E. with each HUD; video in the CE notes folder ce-new-mods\hud_style_video.mp4.
+- State: committed on `new-mods` (not merged; CE main merges only on the user's word).
+
 CUSTOM FONT MOD (2026-12-08, branch `new-mods` after b388574e, the CE New Mods session; user: "new mod allow the user to swap in any
   font and font size they want, the font should bable to load from any font type eh ttf otf or any other common standards"; answers:
   every text, a fonts folder + drop on the game window, a separate title font, separate HUD and menu sizes).

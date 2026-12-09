@@ -43,6 +43,8 @@ constexpr Movie kMovies[] = {
     {"hud2/hudabd.apt", HudElement::skate_column},         {"hud2/homscoring.apt", HudElement::hom_score},
     {"hud2/hud_online_eventlog2.apt", HudElement::event_log}, {"hud2/hudonlinevoting.apt", HudElement::voting},
     {"main/chyron.apt", HudElement::music_display},
+    {"hudcomponents/trickdisplay.apt", HudElement::trick_display}, // ==== HUD Style ==== Skate 1's trick display and timer
+    {"hudcomponents/timerhud.apt", HudElement::timer},
 };
 
 struct State {

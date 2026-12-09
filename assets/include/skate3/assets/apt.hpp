@@ -53,7 +53,9 @@ struct AptImport { std::string file, name; std::uint32_t character_id{}; };
 struct AptExport { std::string name; std::uint32_t character_id{}; };
 // One entry of the .const item table that DefineDictionary/Push operands index.
 struct AptConstant {
-    enum class Kind { other, string, number } kind{};
+    // ==== HUD Style ==== reg: kind 4, a register (`number` = its index): Skate 1's compiler pushes registers through the table
+    // (Push [(4, 1)] = register 1); Skate 2's and Skate 3's use PushRegister and have none
+    enum class Kind { other, string, number, reg } kind{};
     std::string text;
     double number{};
 };

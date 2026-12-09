@@ -15,6 +15,7 @@
 #include "skate3/assets/custom_fonts.hpp"
 #include "skate3/assets/font_raster.hpp"
 #include "skate3/assets/hud_layout.hpp"
+#include "skate3/assets/hud_style.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/io/long_path.hpp"
 #include "skate3/render/host_sky.hpp"
@@ -3092,6 +3093,53 @@ private:
     }
 };
 
+// ==== HUD Style ==== (assets/hud_style.hpp; research/modding/HUD_STYLE.md) Skate 3's, Skate 2's or Skate 1's HUD. User, 2026-12-09:
+// "insode hud mods add a section to switch between skate 3/2/1 uis, keep the pause menu skate 3 just the HUD". One of HUD Options'
+// mods (beside HUD Colours and Movable HUD). Storage: game ("skate3" / "skate2" / "skate1"). The other games' HUDs are read from the
+// player's own Skate 2 / Skate 1 game files (the launcher's settings: config.ini skate2_data / skate1_data); without them the row
+// still picks the game, the HUD stays Skate 3's and the page says what is missing.
+class HudStyle final : public Mod {
+public:
+    void start() override {
+        game_ = game_of(storage.text("game", "skate3"));
+        publish();
+        std::vector<assets::HostSettingRow> rows;
+        rows.push_back(selector_row("HUD", [] { return std::vector<std::string>{"Skate 3", "Skate 2", "Skate 1"}; },
+                                    [this] { return 4 - static_cast<int>(game_); },
+                                    [this](int i) {
+                                        game_ = static_cast<assets::HudGame>(std::clamp(4 - i, 1, 3));
+                                        storage.set("game", key_of(game_));
+                                        storage.save();
+                                        publish();
+                                    }));
+        assets::HostSettingRow status;
+        status.label = true;
+        status.title_now = [this]() -> std::string {
+            if (game_ == assets::HudGame::skate3) return "The pause menu and the other menus stay Skate 3's";
+            if (!assets::hud_game_available(game_))
+                return std::string("Needs your ") + assets::hud_game_name(game_) + " game files (the launcher's settings)";
+            if (game_ == assets::HudGame::skate1) return "Skate 1's trick display and timer; the rest stays Skate 3's";
+            return "Skate 2's HUD; parts it did not have stay Skate 3's";
+        };
+        status.title = status.title_now();
+        rows.push_back(std::move(status));
+        screens.push_back(screen("hud-style", "HUD Style", std::move(rows)));
+    }
+    void stop() override { assets::set_hud_style(assets::HudGame::skate3); }
+
+private:
+    assets::HudGame game_ = assets::HudGame::skate3;
+    static assets::HudGame game_of(const std::string& text) {
+        if (text == "skate2") return assets::HudGame::skate2;
+        if (text == "skate1") return assets::HudGame::skate1;
+        return assets::HudGame::skate3;
+    }
+    static std::string key_of(assets::HudGame game) {
+        return game == assets::HudGame::skate2 ? "skate2" : game == assets::HudGame::skate1 ? "skate1" : "skate3";
+    }
+    void publish() const { assets::set_hud_style(game_); }
+};
+
 // ==== plugins ==== a mod from an installed pack (PackMod): its page is its own rows, each a choice between named values, the pick kept
 // in its storage (`<key>` = the 0-based index) and handed to the pack's code (PackMod::changed) at the start and on every change.
 class PackModRunner final : public Mod {
@@ -3165,6 +3213,11 @@ const std::vector<Entry>& entries() {
             make_mod<GraphicsOverhaul>);
         add("hud-colours", "hud_colours", "HUD Colours", "1.0.0",
             "Recolour the HUD and every menu: text colour, glow colour (a preset, or A to type a hex code) and glow strength (Game Settings > Mods > HUD Colours).", make_mod<HudColours>);
+        add("hud-style", "hud_style", "HUD Style", "1.0.0",
+            "Skate 3's, Skate 2's or Skate 1's HUD while you skate: Skate 2's whole HUD (trick display, timers, messages, leaderboard and "
+            "challenge HUD) or Skate 1's trick display and timer, read from your own Skate 2 / Skate 1 game files (set up in the "
+            "launcher). The pause menu and the other menus stay Skate 3's (Game Settings > Mods > HUD Options > HUD Style).",
+            make_mod<HudStyle>);
         add("media-controls", "media_controls", "Media Controls", "1.0.0",
             "The game's music controls play your own music: whatever plays in Windows (Spotify, a browser, any app your keyboard's media "
             "keys reach). In the LB quick menu D-pad Left goes back a track and D-pad Right skips to the next one, LB + A plays or "
@@ -3204,6 +3257,7 @@ const std::vector<Entry>& entries() {
             {"custom-logos", "Your own pictures and videos on shirts, decks and hats in Edit Skater."},
             {"graphics-overhaul", "Dynamic lighting and shadows, your own HDRI skies, street lamps at night, fog and bloom."},
             {"hud-colours", "Recolour the HUD and the menus."},
+            {"hud-style", "Skate 3's, Skate 2's or Skate 1's HUD while you skate; the menus stay Skate 3's."},
             {"media-controls", "The game's music controls play your own music, whatever plays in Windows."},
             {"movable-hud", "Move and size every part of the gameplay HUD, with layouts of your own."},
             {"party-play-plus", "Party Play for 1 to 4 players with your own skater: solo 1-Up, no 3-2-1, round reset."},
@@ -3363,10 +3417,11 @@ struct ModManager::Impl {
             if (id == "clean-replays") {
                 // ==== mods list ==== (user, 2026-12-08: "remove clean replays - remove doesnt need to exist, dont change any code just stop
                 // showing it") it runs as before (on unless config.ini says off), only not listed
-            } else if (id == "hud-colours" || id == "movable-hud") {
+            } else if (id == "hud-colours" || id == "hud-style" || id == "movable-hud") {
                 // ==== mods list ==== (user, 2026-12-08: "merge hud color and movable hud into 1 with a submenu to go between the mod called
                 // HUD options") one entry, HUD Options, where HUD Colours is in the list; its page has a row for each mod, opening that mod's
-                // own page as before (B from there comes back to HUD Options)
+                // own page as before (B from there comes back to HUD Options). ==== HUD Style ==== (user, 2026-12-09: "insode hud mods add
+                // a section to switch between skate 3/2/1 uis") the third.
                 assets::HostSettingRow row;
                 row.title = entry.title; // "HUD Colours", "Movable HUD (Off)"
                 row.opens = entry.opens;
@@ -3378,7 +3433,7 @@ struct ModManager::Impl {
                     group.title = "HUD Options";
                     group.opens = "core:mods/" + hud_options.id;
                     group.card.name = "HUD Options";
-                    group.card.description = "HUD Colours and Movable HUD: recolour the HUD and the menus, move and size every part of the HUD.";
+                    group.card.description = "HUD Colours, HUD Style and Movable HUD: recolour the HUD and the menus, Skate 3's, 2's or 1's HUD, move and size every part of the HUD.";
                     list.rows.push_back(std::move(group));
                 }
             } else list.rows.push_back(std::move(entry));
