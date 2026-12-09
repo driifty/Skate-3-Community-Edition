@@ -1,4 +1,4 @@
-# Custom Challenges and the Comp Sessions pack
+# Custom Challenges and the Smokey's Challenges pack
 
 User, 2026-12-09: "so back in the day smokey made a mod where custom session mods were a thing in this menu ... find them and add them as
 a optional mod thats packed a sce file, build the logic for custom challenges into the game as i think well make it possible for a user
@@ -24,7 +24,7 @@ deck heading -62.3: the row's pitch). Some copied rows are the locator's up row 
 whatever heading the row gives, as the game did (zero = 0 degrees); a few are garbage (1.2e26), and take the start's heading.
 
 `tools/comp_sessions/import_comp_menu.py` reads Program.cs (the cases) and Values.cs (the menu's lists and order) and writes
-`assets/mods/comp-sessions/mod/challenges.json`: 118 1-Up Replacer sessions (Super Eight 1-Up is in the menu but has no case) and 61
+`assets/mods/smokeys-challenges/mod/challenges.json`: 118 1-Up Replacer sessions (Super Eight 1-Up is in the menu but has no case) and 61
 Round Loader rounds. Worlds: the district (Skate 2's map and DLC worlds by stream), else the locator's world (the global_locators folder
 that holds it, or the retail 1-Ups' worlds from `challenge_lab --challenges`).
 
@@ -44,7 +44,7 @@ that holds it, or the retail 1-Ups' worlds from `challenge_lab --challenges`).
   (ModHost::challenge_packs).
 - launcher: `challenges` mods (backend/challenges.py): checked (mod/challenges.json, format 1; entries the game leaves out are
   warnings), copied into gamedata\challenges at each launch (a folder without the launcher's marker is left alone).
-- build: `Comp Sessions.sce` (target skate3_comp_sessions_pack) and `challenges\comp-sessions` beside the exe.
+- build: `Smokeys Challenges.sce` (target skate3_smokeys_challenges_pack) and `challenges\smokeys-challenges` beside the exe.
 
 A 1-Up record has no volumes (no ChallengeBoundary): the area is only the custom path's placeholder. The watch cameras
 (CameraLocations) stay the retail ones: the Party Play host does not use them.
@@ -60,7 +60,7 @@ a fixed 16 x 12 x 16 m box round the start for now (a size field would be the ed
 ## Checks
 
 - `challenge_packs` (tools/deck_viewer/challenge_packs_tests.cpp): the format's rules, the folders, shared ids, the locator rows, and
-  the Comp Sessions pack (179 1-Ups with turn times, 72 in Skate 2's worlds, 61 rounds).
+  the Smokey's Challenges pack (179 1-Ups with turn times, 72 in Skate 2's worlds, 61 rounds).
 - launcher `tests/test_challenges.py`.
 - `mods_builtin`: thirteen built-in mods, Custom Challenges among them.
 - Hidden Party Play runs (`--party-play cc_<id>:player,mike_carroll` on the session's map): Mini-Mega Redux in New San Van runs on the

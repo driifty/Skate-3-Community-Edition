@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // ==== custom challenges ==== challenge_packs.hpp: a pack's challenges.json (what is read, what is left out and why), the folders a game
-// reads packs from, ids two packs share, a spot as a locator, and the Comp Sessions pack the build makes (its 179 sessions).
-// Usage: skate3_challenge_packs_tests [assets/mods/comp-sessions]   (exit 0 when every check holds; prints "ALL PASSED")
+// reads packs from, ids two packs share, a spot as a locator, and the Smokey's Challenges pack the build makes (its 179 sessions).
+// Usage: skate3_challenge_packs_tests [assets/mods/smokeys-challenges]   (exit 0 when every check holds; prints "ALL PASSED")
 #include "challenge_packs.hpp"
 
 #include <cmath>
@@ -95,18 +95,18 @@ int main(int argc, char** argv) {
               "the folders: --challenges-dir's, else challenges beside the exe and local\\challenges");
         std::filesystem::remove_all(root);
     }
-    if (argc > 1) { // ---- the Comp Sessions pack ----
+    if (argc > 1) { // ---- the Smokey's Challenges pack ----
         std::string problem;
         const auto pack = cp::read(argv[1], problem);
         std::size_t s2 = 0, rounds = 0;
         if (pack)
             for (const auto& c : pack->challenges) {
                 if (c.world == "SanVanelona" || (c.world.starts_with("DLC_") && c.world != "DLC_DW_MegaCompund")) ++s2;
-                if (c.group == "Comp Sessions: Round Loader") ++rounds;
+                if (c.group == "Smokey's Challenges: Round Loader") ++rounds;
             }
-        check(pack && problem.empty() && pack->name == "Comp Sessions" && pack->challenges.size() == 179 && pack->problems.empty() &&
+        check(pack && problem.empty() && pack->name == "Smokey's Challenges" && pack->challenges.size() == 179 && pack->problems.empty() &&
                   std::all_of(pack->challenges.begin(), pack->challenges.end(), [](const cp::Challenge& c) { return c.type == 32 && c.time_limit; }),
-              "Comp Sessions: 179 1-Ups, each with its turn time, nothing left out");
+              "Smokey's Challenges: 179 1-Ups, each with its turn time, nothing left out");
         check(s2 == 72 && rounds == 61, "72 of them in Skate 2's worlds (San Vanelona and its DLC packs), 61 Round Loader rounds");
     }
     std::printf(failures ? "%d FAILED\n" : "ALL PASSED\n", failures);

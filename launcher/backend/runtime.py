@@ -87,7 +87,7 @@ class RuntimeManager:
         # its decorations: the enabled christmas mods (the trees' and bulbs' models, where they stand) copied into the christmas folder
         christmas_packs = [(m, installed[m].version) for m in profile.enabled_mods if m in installed and installed[m].type == CHRISTMAS_TYPE]
         christmas = sync_christmas(game_dir, self.paths.mods, christmas_packs)
-        # its challenge packs: the enabled challenges mods (Comp Sessions ...) copied into the challenges folder
+        # its challenge packs: the enabled challenges mods (Smokey's Challenges ...) copied into the challenges folder
         challenge_packs = [(m, installed[m].version) for m in profile.enabled_mods if m in installed and installed[m].type == CHALLENGES_TYPE]
         challenges = sync_challenges(game_dir, self.paths.mods, challenge_packs)
         # its plugin mods: the enabled plugin packs (signed code) copied into the plugins folder beside the exe

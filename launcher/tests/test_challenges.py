@@ -24,7 +24,7 @@ GOOD = {"format": 1, "groups": [{"title": "Street", "challenges": [
 
 
 def make_challenges_sce(path: Path, doc: object | None = GOOD, raw: bytes | None = None) -> Path:
-    info = {"id": "comp-sessions", "name": "Comp Sessions", "version": "1.0.0", "type": CHALLENGES_TYPE, "author": "test",
+    info = {"id": "smokeys-challenges", "name": "Smokey's Challenges", "version": "1.0.0", "type": CHALLENGES_TYPE, "author": "test",
             "description": "sessions"}
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("info.json", json.dumps(info))
@@ -39,12 +39,12 @@ def make_challenges_sce(path: Path, doc: object | None = GOOD, raw: bytes | None
 
 
 def test_a_challenges_package_installs(services: Services, tmp_path: Path) -> None:
-    package = make_challenges_sce(tmp_path / "Comp Sessions.sce")
+    package = make_challenges_sce(tmp_path / "Smokeys Challenges.sce")
     inspection = inspect_package(package)
     assert inspection.metadata.type == CHALLENGES_TYPE and inspection.warnings == []
     metadata = services.mods.install(package)
-    assert metadata.id == "comp-sessions" and metadata.type == CHALLENGES_TYPE
-    assert json.loads((services.paths.mods / "comp-sessions" / "mod" / "challenges.json").read_text(encoding="utf-8")) == GOOD
+    assert metadata.id == "smokeys-challenges" and metadata.type == CHALLENGES_TYPE
+    assert json.loads((services.paths.mods / "smokeys-challenges" / "mod" / "challenges.json").read_text(encoding="utf-8")) == GOOD
 
 
 def test_entries_the_game_cannot_play_are_warnings() -> None:
@@ -81,18 +81,18 @@ def test_a_launch_puts_the_enabled_pack_in_the_games_challenges_folder(tmp_path:
     (game / "gamedata").mkdir(parents=True)
     (game / "skate 3.exe").write_bytes(b"MZ")
     mods = tmp_path / "mods"
-    (mods / "comp-sessions" / "mod").mkdir(parents=True)
-    (mods / "comp-sessions" / "info.json").write_text(json.dumps({"id": "comp-sessions", "type": CHALLENGES_TYPE, "version": "1.0.0"}), encoding="utf-8")
-    (mods / "comp-sessions" / "mod" / "challenges.json").write_text(json.dumps(GOOD), encoding="utf-8")
+    (mods / "smokeys-challenges" / "mod").mkdir(parents=True)
+    (mods / "smokeys-challenges" / "info.json").write_text(json.dumps({"id": "smokeys-challenges", "type": CHALLENGES_TYPE, "version": "1.0.0"}), encoding="utf-8")
+    (mods / "smokeys-challenges" / "mod" / "challenges.json").write_text(json.dumps(GOOD), encoding="utf-8")
     folder = challenges_folder(game)
     assert folder == game / "gamedata" / "challenges"
     # the player's own pack there (an in-game editor's) is never touched
     (folder / "my-challenges").mkdir(parents=True)
     (folder / "my-challenges" / "info.json").write_text("{}", encoding="utf-8")
-    synced = sync_challenges(game, mods, [("comp-sessions", "1.0.0")])
-    assert list(synced.staged) == ["comp-sessions"]
-    assert json.loads((folder / "comp-sessions" / "mod" / "challenges.json").read_text(encoding="utf-8")) == GOOD
-    assert (folder / "comp-sessions" / MANAGED_MARKER).is_file()
+    synced = sync_challenges(game, mods, [("smokeys-challenges", "1.0.0")])
+    assert list(synced.staged) == ["smokeys-challenges"]
+    assert json.loads((folder / "smokeys-challenges" / "mod" / "challenges.json").read_text(encoding="utf-8")) == GOOD
+    assert (folder / "smokeys-challenges" / MANAGED_MARKER).is_file()
     sync_challenges(game, mods, [])
-    assert not (folder / "comp-sessions").exists()
+    assert not (folder / "smokeys-challenges").exists()
     assert (folder / "my-challenges" / "info.json").is_file()

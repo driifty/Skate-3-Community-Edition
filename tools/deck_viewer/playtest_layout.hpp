@@ -645,7 +645,7 @@ inline std::vector<std::string> arguments(const Layout& l, int argc, char** argv
                                   // launcher/backend/christmas.py; christmas_pack.hpp): the trees' and bulbs' models, where they stand
                                   "--christmas-dir", u8(l.gamedata / "christmas"),
                                   // ==== custom challenges ==== challenge packs (plain .sce mods the launcher keeps there,
-                                  // launcher/backend/challenges.py; challenge_packs.hpp): Comp Sessions
+                                  // launcher/backend/challenges.py; challenge_packs.hpp): Smokey's Challenges
                                   "--challenges-dir", u8(l.gamedata / "challenges"),
                                   // ==== plugins ==== plugin mods (signed code in a .sce the launcher keeps there,
                                   // launcher/backend/plugins.py; plugin_host.hpp): First Person Bhop

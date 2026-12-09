@@ -11,7 +11,7 @@
 //                           "start": {"position": [x, y, z], "heading": degrees}, "wait": {...}}]}]}
 //
 // The launcher copies each enabled pack into gamedata\challenges\<id>; the playtest layout passes that folder as --challenges-dir (a
-// checkout's game: `challenges` beside the exe, where the build puts Comp Sessions, and local\challenges). The game reads every folder
+// checkout's game: `challenges` beside the exe, where the build puts Smokey's Challenges, and local\challenges). The game reads every folder
 // there whose info.json says "challenges" (an in-game editor's own challenges can be such a folder too: the format is the one it would
 // write). A challenge runs as a custom map's box does (party_play_host.hpp Host::Custom, custom_party_play.hpp): the first placed retail
 // game of its type with its start (every round's StartLocationRotation spot) and waiting spot (WaitLocationRotation) over the retail
@@ -58,7 +58,7 @@ struct Pack {
 };
 
 // The folders a game looks in: the ones it was given (--challenges-dir; the playtest layout passes gamedata\challenges), else
-// `challenges` beside the exe (where the build copies Comp Sessions) and local\challenges.
+// `challenges` beside the exe (where the build copies Smokey's Challenges) and local\challenges.
 inline std::vector<std::filesystem::path> roots(const std::vector<std::filesystem::path>& given, const std::filesystem::path& exe_dir) {
     if (!given.empty()) return given;
     std::vector<std::filesystem::path> r;
@@ -194,7 +194,7 @@ inline std::vector<Pack> load(const std::vector<std::filesystem::path>& folders,
             out.push_back(std::move(*pack));
         }
     }
-    if (log && out.empty()) std::cout << "CHALLENGES no challenge packs (install one, e.g. Comp Sessions.sce, in the launcher)\n";
+    if (log && out.empty()) std::cout << "CHALLENGES no challenge packs (install one, e.g. Smokeys Challenges.sce, in the launcher)\n";
     return out;
 }
 

@@ -14,7 +14,7 @@ carry over.
 | --- | --- | --- | --- |
 | Christmas | `christmas` | `christmas` | Christmas trees and strings of hanging lights around the world, from the Christmas pack (`Christmas.sce`): its models and where each decoration stands. On or off. See [Christmas](#christmas). |
 | Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
-| Custom Challenges | `custom-challenges` | `custom_challenges` | The challenges of the challenge packs you install (a `challenges` .sce in the launcher, e.g. `Comp Sessions.sce`: the comp menu's 1-Up sessions by Smokey and Wispp) in SinglePlayer > Party Play, each pack's games under its name, played on the game's own rules at their spots with their turn times. Off: Party Play lists only the game's own challenges. See [Custom Challenges](#custom-challenges). |
+| Custom Challenges | `custom-challenges` | `custom_challenges` | The challenges of the challenge packs you install (a `challenges` .sce in the launcher, e.g. `Smokeys Challenges.sce`: the comp menu's 1-Up sessions by Smokey and Wispp) in SinglePlayer > Party Play, each pack's games under its name, played on the game's own rules at their spots with their turn times. Off: Party Play lists only the game's own challenges. See [Custom Challenges](#custom-challenges). |
 | Custom Font | `custom-font` | `custom_font` | Any font for the game's text: menus, the HUD, popups and the names over skaters. Drop a `.ttf`, `.otf`, `.ttc`, `.otc`, `.woff` or `.woff2` file on the game window (it is copied into the fonts folder and becomes the body font) or put it in `gamedata\fonts`. Its page picks a Body Font, a Title Font (the big headings: Same as Body, Game Font or another font) and the HUD and menu text sizes (50 % to 150 %). With the Game Font and 100 % it changes nothing. See [Custom Font](#custom-font). |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. The pictures are also tattoos (Body Modification > Upper / Lower Body Tattoo > Custom Tattoos; a picture dropped there opens that list). Adds Control Settings > Mouse Lock. |
 | Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections (with a real sea at the harbours: waves, sun glitter, foam along the walls and round the pilings, light rippling on the pier's underside), skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Its Water page can turn its water off entirely (Water Shader) for the game's own. |
@@ -792,11 +792,11 @@ nothing.
 
 Game Settings > Mods > Custom Challenges (`custom-challenges`, on by default; without a challenge pack it changes nothing). Each installed
 challenge pack's games are in SinglePlayer > Party Play, in their event's list (the 1-Ups in 1-Up) under the pack's group headings
-("Comp Sessions: Skate 3 Custom 1-Ups" ...), and the Game row's filter sorts them by world (Skate 2's worlds or Skate 3's). Picking one
+("Smokey's Challenges: Skate 3 Custom 1-Ups" ...), and the Game row's filter sorts them by world (Skate 2's worlds or Skate 3's). Picking one
 travels to its world at its spot; the game is the game's own of its kind (its rules, scoring and HUD) with the pack's spot for every
 round, the pack's waiting spot for the players not skating, and the pack's turn time. The mod's page lists the installed packs.
 
-**Comp Sessions** (`Comp Sessions.sce`) is the comp menu's sessions (S3Native by Smokey and Wispp; the sessions are the Skate 3 comp
+**Smokey's Challenges** (`Smokeys Challenges.sce`) is the comp menu's sessions (S3Native by Smokey and Wispp; the sessions are the Skate 3 comp
 community's): its 1-Up Replacer's 118 sessions (Skate 2 Official, Skate 2 Official Vert, Skate It Official, Skate 2 Custom, Skate 3
 Custom, Skate 2 Custom Vert and Skate 3 Custom Vert 1-Ups) and its Round Loader's 61 rounds of the retail 1-Ups, each a 1-Up at its spot
 with its turn time. The Skate 2 sessions need your Skate 2 game files and its DLC worlds (the launcher's settings); the Danny Way,
@@ -806,7 +806,7 @@ Sanitarium, Maloof NYC and Art Gallery rounds need those Skate 3 packs.
 
 A plain .sce mod of type `challenges`. Install it in the launcher and keep it enabled; at each launch the launcher copies it into
 `gamedata\challenges` (a folder placed there by hand is left alone: every folder there whose info.json says `"type": "challenges"` is
-read). A checkout's game reads `challenges` beside the exe (the build puts Comp Sessions there) and `local\challenges`, or
+read). A checkout's game reads `challenges` beside the exe (the build puts Smokey's Challenges there) and `local\challenges`, or
 `--challenges-dir DIR`.
 
     info.json ("type": "challenges"), thumb.png

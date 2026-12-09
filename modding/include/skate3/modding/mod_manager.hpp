@@ -63,7 +63,7 @@ struct ModHost {
     // The decorations of the world the player is in, drawn until the next call (nullptr: none). Cheap to call again with the same
     // pointer: the game rebuilds its geometry only for a new one.
     std::function<void(std::shared_ptr<const christmas::World>)> show_decorations;
-    // ==== custom challenges ==== (docs/MODDING.md "Custom Challenges") the installed challenge packs, one line each ("Comp Sessions
+    // ==== custom challenges ==== (docs/MODDING.md "Custom Challenges") the installed challenge packs, one line each ("Smokey's Challenges
     // 1.0.0: 179 challenges"), and the folder they are read from
     std::function<std::vector<std::string>()> challenge_packs;
     std::function<std::string()> challenge_packs_folder;

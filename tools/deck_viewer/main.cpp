@@ -476,7 +476,7 @@ static void career_story_save_team(skate3::viewer::host::RetailCareer& career){
 #include "party_play_host.hpp" // ==== Party Play ==== TU3's party rounds (research/PARTY_PLAY.md)
 #include "scoring_boxes.hpp" // ==== Better Party Play ==== "Scoring Boxes"
 #include "custom_party_play.hpp" // HOST: a custom map's challenge boxes as Party Play and online games
-#include "challenge_packs_party.hpp" // ==== custom challenges ==== the challenge packs' games (Comp Sessions ...)
+#include "challenge_packs_party.hpp" // ==== custom challenges ==== the challenge packs' games (Smokey's Challenges ...)
 #include "online_challenge.hpp" // ==== online ==== an online challenge round: the same graphs on every player's facts
 #include "online_scenes.hpp"    // ==== online ==== the scenes a Skate 2 port game plays at a Skate 3 spot
 #include "nis_show.hpp"         // ==== online ==== such a scene on show (camera, grade, banner): display only
@@ -5410,7 +5410,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
 #if defined(SKATE3_HAS_MISSIONS)
             if(menu&&!menu->party_play_locations&&options.game_big_dir) // ==== Party Play ==== the setup's locations from the game data
                 menu->party_play_locations=[big=*options.game_big_dir,blender=blender_path,party_menu=menu.get(),challenge_roots=viewer::challenge_packs::roots(challenges_dirs,playtest_layout::executable_path().parent_path()),mods=mod_launcher]{auto lists=party_play::locations(big);
-                    // ==== custom challenges ==== the challenge packs' games (Comp Sessions ...), each in its type's list under its pack's group
+                    // ==== custom challenges ==== the challenge packs' games (Smokey's Challenges ...), each in its type's list under its pack's group
                     if(custom_challenges_on(mods)){static bool logged=false;
                         for(auto& [list,row]:viewer::challenge_packs::locations(viewer::challenge_packs::load(challenge_roots,!std::exchange(logged,true))))lists[static_cast<std::size_t>(list)].push_back(std::move(row));}
                     // ==== Skate 2 Party Play ==== Skate 2's own online games at San Vanelona's spots, each in its kind's list (skate2_party_play.hpp),

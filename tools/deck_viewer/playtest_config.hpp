@@ -372,7 +372,7 @@ inline const char* default_text =
     "# HUD Style: Skate 3's, Skate 2's or Skate 1's HUD while you skate (Game Settings > Mods > HUD Options > HUD Style; Skate 3's\n"
     "# until you pick another). Skate 2 / Skate 1 need their game files (skate2_data / skate1_data). The menus stay Skate 3's.\n"
     "hud_style = on\n"
-    "# Custom Challenges: the challenge packs' games in Party Play (Comp Sessions.sce: the comp menu's 1-Up sessions); install a\n"
+    "# Custom Challenges: the challenge packs' games in Party Play (Smokeys Challenges.sce: the comp menu's 1-Up sessions); install a\n"
     "# challenges .sce in the launcher. Off: Party Play lists only the game's own challenges.\n"
     "custom_challenges = on\n"
     "\n"

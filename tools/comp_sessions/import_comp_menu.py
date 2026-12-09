@@ -9,7 +9,7 @@ spawns (28 bytes each: the locator's forward row (x, y, z, 0) then its position)
 the menu's lists and their order) and writes the sessions as a challenges.json the game reads: each a 1-Up with its world, turn time,
 start and waiting spot (position, heading = atan2 of the forward row's x and z, degrees).
 
-    python tools/comp_sessions/import_comp_menu.py <S3Native folder> assets/mods/comp-sessions/mod/challenges.json
+    python tools/comp_sessions/import_comp_menu.py <S3Native folder> assets/mods/smokeys-challenges/mod/challenges.json
 """
 import json
 import math
