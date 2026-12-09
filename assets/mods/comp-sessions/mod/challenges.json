@@ -1,0 +1,4168 @@
+{
+ "format": 1,
+ "about": "The comp menu's 1-Up sessions (S3Native by Smokey and Wispp; sessions by the Skate 3 comp community), imported by tools/comp_sessions/import_comp_menu.py.",
+ "groups": [
+  {
+   "title": "Skate 2 Official 1-Ups",
+   "challenges": [
+    {
+     "id": "s2_alphabet_1_up",
+     "title": "Alphabet 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 12.0,
+     "start": {
+      "position": [
+       1225.875,
+       75.825,
+       -156.557
+      ],
+      "heading": -72.65
+     },
+     "wait": {
+      "position": [
+       1235.426,
+       75.825,
+       -126.992
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2_central_fountain_1_up",
+     "title": "Central Fountain 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       1102.877,
+       -14.113,
+       752.479
+      ],
+      "heading": 153.43
+     },
+     "wait": {
+      "position": [
+       1079.838,
+       -14.297,
+       743.105
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2_getting_technical_1_up",
+     "title": "Getting Technical 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 45.0,
+     "start": {
+      "position": [
+       1300.689,
+       -5.739,
+       708.372
+      ],
+      "heading": 60.26
+     },
+     "wait": {
+      "position": [
+       1277.143,
+       -7.513,
+       714.341
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2_lunch_bank_1_up",
+     "title": "Lunch Bank 1-Up",
+     "type": "1up",
+     "world": "DLC_School",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       -1128.535,
+       401.01,
+       1014.849
+      ],
+      "heading": 26.57
+     },
+     "wait": {
+      "position": [
+       -1115.585,
+       401.087,
+       989.675
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2_mini_mega_redux_1_up",
+     "title": "Mini-Mega Redux 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 15.0,
+     "start": {
+      "position": [
+       1165.265,
+       86.645,
+       -372.433
+      ],
+      "heading": -45.0
+     },
+     "wait": {
+      "position": [
+       1163.863,
+       86.647,
+       -381.816
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2_snake_session_1_up",
+     "title": "Snake Session 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 45.0,
+     "start": {
+      "position": [
+       197.207,
+       42.07,
+       -297.407
+      ],
+      "heading": -22.11
+     },
+     "wait": {
+      "position": [
+       220.059,
+       41.63,
+       -303.73
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2_swiss_cheese_moon_1_up",
+     "title": "Swiss Cheese Moon 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       706.322,
+       -51.699,
+       1248.55
+      ],
+      "heading": 34.51
+     },
+     "wait": {
+      "position": [
+       696.945,
+       -61.434,
+       1275.651
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2_wedges_and_ledges_1_up",
+     "title": "Wedges and Ledges 1-Up",
+     "type": "1up",
+     "world": "DLC_Community_Center",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       2151.917,
+       377.902,
+       1735.852
+      ],
+      "heading": 0.0
+     },
+     "wait": {
+      "position": [
+       2175.666,
+       378.402,
+       1803.425
+      ],
+      "heading": -135.0
+     }
+    }
+   ]
+  },
+  {
+   "title": "Skate 2 Official Vert 1-Ups",
+   "challenges": [
+    {
+     "id": "s2v_community_pool_1_up",
+     "title": "Community Pool 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       1233.248,
+       108.501,
+       -648.13
+      ],
+      "heading": 104.04
+     },
+     "wait": {
+      "position": [
+       1269.841,
+       108.953,
+       -658.972
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2v_fun_track_1_up",
+     "title": "Fun Track 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 35.0,
+     "start": {
+      "position": [
+       1195.415,
+       208.499,
+       -1216.35
+      ],
+      "heading": 45.0
+     },
+     "wait": {
+      "position": [
+       1191.151,
+       209.255,
+       -1203.321
+      ],
+      "heading": 45.0
+     }
+    },
+    {
+     "id": "s2v_megaramp_1_up",
+     "title": "Megaramp 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 17.0,
+     "start": {
+      "position": [
+       1144.729,
+       206.648,
+       -1153.221
+      ],
+      "heading": 45.0
+     },
+     "wait": {
+      "position": [
+       1163.665,
+       206.91,
+       -1154.611
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2v_motel_pool_1_up",
+     "title": "Motel Pool 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       798.995,
+       48.094,
+       -429.166
+      ],
+      "heading": 75.96
+     },
+     "wait": {
+      "position": [
+       826.113,
+       48.354,
+       -430.116
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2v_navarrette_s_spot_1_up",
+     "title": "Navarrette's Spot 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 45.0,
+     "start": {
+      "position": [
+       868.219,
+       52.556,
+       -458.839
+      ],
+      "heading": 90.0
+     },
+     "wait": {
+      "position": [
+       871.905,
+       52.556,
+       -465.471
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2v_permission_pool_1_up",
+     "title": "Permission Pool 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       1332.315,
+       95.16,
+       -480.51
+      ],
+      "heading": -36.87
+     },
+     "wait": {
+      "position": [
+       1332.676,
+       95.16,
+       -471.562
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2v_poop_deck_pool_1_up",
+     "title": "Poop Deck Pool 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       941.726,
+       -50.171,
+       1352.773
+      ],
+      "heading": -135.0
+     },
+     "wait": {
+      "position": [
+       876.617,
+       -56.098,
+       1314.222
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2v_poolside_kill_1_up",
+     "title": "Poolside Kill 1-Up",
+     "type": "1up",
+     "world": "DLC_Community_Center",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       2122.663,
+       378.817,
+       1977.048
+      ],
+      "heading": 180.0
+     },
+     "wait": {
+      "position": [
+       2115.001,
+       377.423,
+       1942.391
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2v_stadium_1_up",
+     "title": "Stadium 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 17.0,
+     "start": {
+      "position": [
+       -37.131,
+       43.306,
+       -1971.839
+      ],
+      "heading": -146.31
+     },
+     "wait": {
+      "position": [
+       -36.1,
+       18.681,
+       -2008.419
+      ],
+      "heading": -146.31
+     }
+    },
+    {
+     "id": "s2v_stink_pit_1_up",
+     "title": "Stink Pit 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 25.0,
+     "start": {
+      "position": [
+       21.913,
+       -23.566,
+       81.187
+      ],
+      "heading": 180.0
+     },
+     "wait": {
+      "position": [
+       37.401,
+       -25.064,
+       82.468
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2v_why_is_this_here_1_up",
+     "title": "Why is this here? 1-Up",
+     "type": "1up",
+     "world": "DLC_School",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       -1263.978,
+       402.651,
+       931.516
+      ],
+      "heading": 9.75
+     },
+     "wait": {
+      "position": [
+       -1243.859,
+       402.651,
+       937.945
+      ],
+      "heading": -135.0
+     }
+    }
+   ]
+  },
+  {
+   "title": "Skate It Official 1-Ups",
+   "challenges": [
+    {
+     "id": "si_rio_riot_street_1_up",
+     "title": "Rio Riot Street 1-Up",
+     "type": "1up",
+     "world": "DIST_BlackBoxPark",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -48.377,
+       -26.919,
+       -39.953
+      ],
+      "heading": 41.37
+     },
+     "wait": {
+      "position": [
+       -20.291,
+       -29.635,
+       77.557
+      ],
+      "heading": 41.37
+     }
+    }
+   ]
+  },
+  {
+   "title": "Skate It Official Vert 1-Ups",
+   "challenges": [
+    {
+     "id": "siv_rio_riot_mega_1_up",
+     "title": "Rio Riot Mega 1-Up",
+     "type": "1up",
+     "world": "DIST_BlackBoxPark",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -0.381,
+       0.287,
+       2.063
+      ],
+      "heading": -3.5
+     },
+     "wait": {
+      "position": [
+       -20.291,
+       -29.635,
+       77.557
+      ],
+      "heading": -3.5
+     }
+    }
+   ]
+  },
+  {
+   "title": "Skate 2 Custom 1-Ups",
+   "challenges": [
+    {
+     "id": "s2c_20_love_1_up",
+     "title": "20 Love 1-Up",
+     "type": "1up",
+     "world": "DLC_Community_Center",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       2254.64,
+       377.842,
+       1982.121
+      ],
+      "heading": 178.46
+     },
+     "wait": {
+      "position": [
+       2237.566,
+       376.291,
+       1984.33
+      ],
+      "heading": 178.46
+     }
+    },
+    {
+     "id": "s2c_auto_shop_1_up",
+     "title": "Auto Shop 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       1506.383,
+       110.689,
+       -726.591
+      ],
+      "heading": 35.94
+     },
+     "wait": {
+      "position": [
+       1485.695,
+       109.948,
+       -749.803
+      ],
+      "heading": 35.94
+     }
+    },
+    {
+     "id": "s2c_back_to_school_1_up",
+     "title": "Back To School 1-Up",
+     "type": "1up",
+     "world": "DLC_School",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -1314.621,
+       411.884,
+       1027.864
+      ],
+      "heading": 47.55
+     },
+     "wait": {
+      "position": [
+       -1296.059,
+       412.547,
+       1038.713
+      ],
+      "heading": -123.41
+     }
+    },
+    {
+     "id": "s2c_bank_statement_1_up",
+     "title": "Bank Statement 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       1326.198,
+       33.232,
+       244.37
+      ],
+      "heading": 57.18
+     },
+     "wait": {
+      "position": [
+       1366.804,
+       33.345,
+       223.269
+      ],
+      "heading": 57.18
+     }
+    },
+    {
+     "id": "s2c_boneless_1_up",
+     "title": "Boneless 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       872.062,
+       42.051,
+       -180.848
+      ],
+      "heading": -95.85
+     },
+     "wait": {
+      "position": [
+       771.218,
+       32.298,
+       -187.559
+      ],
+      "heading": -95.85
+     }
+    },
+    {
+     "id": "s2c_break_thru_1_up",
+     "title": "Break-Thru 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       1274.918,
+       91.349,
+       -351.59
+      ],
+      "heading": -63.5
+     },
+     "wait": {
+      "position": [
+       1250.732,
+       90.392,
+       -349.323
+      ],
+      "heading": -63.5
+     }
+    },
+    {
+     "id": "s2c_bull_run_1_up",
+     "title": "Bull Run 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       1189.316,
+       -24.735,
+       964.158
+      ],
+      "heading": -121.44
+     },
+     "wait": {
+      "position": [
+       1119.885,
+       -33.384,
+       911.867
+      ],
+      "heading": -121.44
+     }
+    },
+    {
+     "id": "s2c_byn_alley_1_up",
+     "title": "Byn Alley 1-Up",
+     "type": "1up",
+     "world": "DLC_Parkade",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -343.176,
+       -48.281,
+       2342.85
+      ],
+      "heading": -1.75
+     },
+     "wait": {
+      "position": [
+       -336.409,
+       -48.664,
+       2393.259
+      ],
+      "heading": -1.75
+     }
+    },
+    {
+     "id": "s2c_community_1_up",
+     "title": "Community 1-Up",
+     "type": "1up",
+     "world": "DLC_Community_Center",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       2212.558,
+       378.808,
+       1763.347
+      ],
+      "heading": -90.0
+     },
+     "wait": {
+      "position": [
+       2180.558,
+       378.808,
+       1763.347
+      ],
+      "heading": -90.0
+     }
+    },
+    {
+     "id": "s2c_don_t_turn_around_1_up",
+     "title": "Don't Turn Around 1-Up",
+     "type": "1up",
+     "world": "DLC_Community_Center",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       2101.375,
+       388.333,
+       1509.884
+      ],
+      "heading": -0.69
+     },
+     "wait": {
+      "position": [
+       2103.872,
+       387.49,
+       1524.061
+      ],
+      "heading": -0.69
+     }
+    },
+    {
+     "id": "s2c_drop_inn_1_up",
+     "title": "Drop Inn 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       1549.235,
+       107.99,
+       -605.959
+      ],
+      "heading": -51.78
+     },
+     "wait": {
+      "position": [
+       1540.282,
+       110.472,
+       -615.888
+      ],
+      "heading": -51.78
+     }
+    },
+    {
+     "id": "s2c_droughted_1_up",
+     "title": "Droughted 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       1032.51,
+       57.885,
+       -259.542
+      ],
+      "heading": -36.73
+     },
+     "wait": {
+      "position": [
+       978.937,
+       47.639,
+       -167.426
+      ],
+      "heading": -36.73
+     }
+    },
+    {
+     "id": "s2c_edge_water_1_up",
+     "title": "Edge Water 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       464.121,
+       -41.808,
+       1261.542
+      ],
+      "heading": -3.65
+     },
+     "wait": {
+      "position": [
+       455.218,
+       -43.208,
+       1258.345
+      ],
+      "heading": -3.65
+     }
+    },
+    {
+     "id": "s2c_elementary_1_up",
+     "title": "Elementary 1-Up",
+     "type": "1up",
+     "world": "DLC_School",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -1035.417,
+       402.783,
+       976.688
+      ],
+      "heading": -90.0
+     },
+     "wait": {
+      "position": [
+       -993.709,
+       498.783,
+       976.688
+      ],
+      "heading": -90.0
+     }
+    },
+    {
+     "id": "s2c_fantasy_1_up",
+     "title": "Fantasy 1-Up",
+     "type": "1up",
+     "world": "DLC_Rob_Fantasy_Plaza",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -1758.243,
+       666.907,
+       -1634.888
+      ],
+      "heading": -90.0
+     },
+     "wait": {
+      "position": [
+       -1742.696,
+       666.91,
+       -1636.062
+      ],
+      "heading": -90.0
+     }
+    },
+    {
+     "id": "s2c_fun_run_1_up",
+     "title": "Fun Run 1-Up",
+     "type": "1up",
+     "world": "DLC_School",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -1223.331,
+       408.202,
+       866.254
+      ],
+      "heading": 38.35
+     },
+     "wait": {
+      "position": [
+       -1217.533,
+       406.969,
+       861.389
+      ],
+      "heading": 38.35
+     }
+    },
+    {
+     "id": "s2c_gray_tube_1_up",
+     "title": "Gray Tube 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       1035.277,
+       191.621,
+       -1045.439
+      ],
+      "heading": -0.42
+     },
+     "wait": {
+      "position": [
+       1170.91,
+       154.838,
+       -938.434
+      ],
+      "heading": -0.42
+     }
+    },
+    {
+     "id": "s2c_gvr_1_up",
+     "title": "GvR 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       538.08,
+       -54.723,
+       1133.201
+      ],
+      "heading": -90.39
+     },
+     "wait": {
+      "position": [
+       541.23,
+       -55.044,
+       1153.065
+      ],
+      "heading": -90.39
+     }
+    },
+    {
+     "id": "s2c_hidden_snake_1_up",
+     "title": "Hidden Snake 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 25.0,
+     "start": {
+      "position": [
+       689.922,
+       176.477,
+       -950.989
+      ],
+      "heading": -120.4
+     },
+     "wait": {
+      "position": [
+       676.217,
+       175.129,
+       -941.772
+      ],
+      "heading": -120.4
+     }
+    },
+    {
+     "id": "s2c_lakeside_1_up",
+     "title": "Lakeside 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       680.415,
+       -47.793,
+       445.732
+      ],
+      "heading": 3.61
+     },
+     "wait": {
+      "position": [
+       679.903,
+       -48.403,
+       438.338
+      ],
+      "heading": 3.61
+     }
+    },
+    {
+     "id": "s2c_lighthouse_1_up",
+     "title": "Lighthouse 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       1003.679,
+       -45.544,
+       846.917
+      ],
+      "heading": 0.41
+     },
+     "wait": {
+      "position": [
+       1003.977,
+       -48.134,
+       838.319
+      ],
+      "heading": 0.41
+     }
+    },
+    {
+     "id": "s2c_matrix_exit_1_up",
+     "title": "Matrix Exit 1-Up",
+     "type": "1up",
+     "world": "DLC_Parkade",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -435.393,
+       -38.352,
+       2137.115
+      ],
+      "heading": -5.01
+     },
+     "wait": {
+      "position": [
+       -418.204,
+       -43.514,
+       2155.18
+      ],
+      "heading": -5.01
+     }
+    },
+    {
+     "id": "s2c_matrix_park_1_up",
+     "title": "Matrix Park 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       420.966,
+       -33.252,
+       510.893
+      ],
+      "heading": 86.04
+     },
+     "wait": {
+      "position": [
+       444.552,
+       -34.371,
+       506.695
+      ],
+      "heading": 86.04
+     }
+    },
+    {
+     "id": "s2c_monster_park_1_up",
+     "title": "Monster Park 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       470.638,
+       -38.947,
+       956.482
+      ],
+      "heading": 88.98
+     },
+     "wait": {
+      "position": [
+       454.119,
+       -39.892,
+       957.201
+      ],
+      "heading": 88.98
+     }
+    },
+    {
+     "id": "s2c_no_escape_1_up",
+     "title": "No Escape 1-Up",
+     "type": "1up",
+     "world": "DLC_Rob_Fantasy_Plaza",
+     "time_limit": 10.0,
+     "start": {
+      "position": [
+       -1845.901,
+       641.304,
+       -1487.436
+      ],
+      "heading": -2.98
+     },
+     "wait": {
+      "position": [
+       -1845.948,
+       635.456,
+       -1494.035
+      ],
+      "heading": -2.98
+     }
+    },
+    {
+     "id": "s2c_parkade_1_up",
+     "title": "Parkade 1-Up",
+     "type": "1up",
+     "world": "DLC_Parkade",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -292.291,
+       -43.611,
+       2535.779
+      ],
+      "heading": -90.0
+     },
+     "wait": {
+      "position": [
+       -292.291,
+       -47.611,
+       2535.779
+      ],
+      "heading": -90.0
+     }
+    },
+    {
+     "id": "s2c_san_van_library_1_up",
+     "title": "San Van Library 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       18.73,
+       -31.855,
+       806.813
+      ],
+      "heading": 132.54
+     },
+     "wait": {
+      "position": [
+       12.576,
+       -30.876,
+       812.909
+      ],
+      "heading": 132.54
+     }
+    },
+    {
+     "id": "s2c_san_van_river_1_up",
+     "title": "San Van River 1-Up",
+     "type": "1up",
+     "world": "DLC_Rob_Fantasy_Plaza",
+     "time_limit": 40.0,
+     "start": {
+      "position": [
+       -1868.536,
+       638.573,
+       -1507.178
+      ],
+      "heading": 170.22
+     },
+     "wait": {
+      "position": [
+       -1867.927,
+       643.279,
+       -1531.338
+      ],
+      "heading": 170.22
+     }
+    },
+    {
+     "id": "s2c_scoreboard_1_up",
+     "title": "Scoreboard 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 15.0,
+     "start": {
+      "position": [
+       249.02,
+       24.646,
+       1273.463
+      ],
+      "heading": -42.61
+     },
+     "wait": {
+      "position": [
+       144.827,
+       -53.047,
+       1445.486
+      ],
+      "heading": -42.61
+     }
+    },
+    {
+     "id": "s2c_slappy_s_ramp_1_up",
+     "title": "Slappy's Ramp 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       1694.014,
+       112.61,
+       -537.617
+      ],
+      "heading": -54.99
+     },
+     "wait": {
+      "position": [
+       1699.912,
+       108.636,
+       -542.467
+      ],
+      "heading": -54.99
+     }
+    },
+    {
+     "id": "s2c_tunnel_strait_1_up",
+     "title": "Tunnel Strait 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       834.962,
+       35.505,
+       -49.106
+      ],
+      "heading": -126.83
+     },
+     "wait": {
+      "position": [
+       728.75,
+       25.43,
+       -98.414
+      ],
+      "heading": -126.83
+     }
+    },
+    {
+     "id": "s2c_the_strip_1_up",
+     "title": "The Strip 1-Up",
+     "type": "1up",
+     "world": "DLC_Community_Center",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       2543.632,
+       368.959,
+       1677.546
+      ],
+      "heading": -37.29
+     },
+     "wait": {
+      "position": [
+       2472.389,
+       361.393,
+       1753.58
+      ],
+      "heading": -37.29
+     }
+    },
+    {
+     "id": "s2c_walk_n_park_1_up",
+     "title": "Walk 'N Park 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       907.817,
+       16.949,
+       176.101
+      ],
+      "heading": -92.56
+     },
+     "wait": {
+      "position": [
+       887.418,
+       13.633,
+       184.11
+      ],
+      "heading": -92.56
+     }
+    },
+    {
+     "id": "s2c_we_re_working_on_it_1_up",
+     "title": "We're Working On It 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       776.433,
+       161.229,
+       -879.014
+      ],
+      "heading": -46.8
+     },
+     "wait": {
+      "position": [
+       694.308,
+       139.322,
+       -775.999
+      ],
+      "heading": -46.8
+     }
+    },
+    {
+     "id": "s2c_wunderland_1_up",
+     "title": "Wunderland 1-Up",
+     "type": "1up",
+     "world": "DLC_Rob_Fantasy_Plaza",
+     "time_limit": 15.0,
+     "start": {
+      "position": [
+       -1922.821,
+       665.75,
+       -1519.832
+      ],
+      "heading": -179.45
+     },
+     "wait": {
+      "position": [
+       -1927.081,
+       663.874,
+       -1534.726
+      ],
+      "heading": -179.45
+     }
+    }
+   ]
+  },
+  {
+   "title": "Skate 3 Custom 1-Ups",
+   "challenges": [
+    {
+     "id": "s3c_80085_1_up",
+     "title": "80085 1-Up",
+     "type": "1up",
+     "world": "DIST_SkateSchool",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       461.878,
+       -46.543,
+       -376.864
+      ],
+      "heading": -40.39
+     },
+     "wait": {
+      "position": [
+       432.775,
+       -41.281,
+       -397.986
+      ],
+      "heading": -40.39
+     }
+    },
+    {
+     "id": "s3c_ale_outskirts_1_up",
+     "title": "Ale Outskirts 1-Up",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -66.349,
+       14.683,
+       558.523
+      ],
+      "heading": -55.11
+     },
+     "wait": {
+      "position": [
+       -76.606,
+       13.317,
+       571.7
+      ],
+      "heading": -55.11
+     }
+    },
+    {
+     "id": "s3c_airball_1_up",
+     "title": "Airball 1-Up",
+     "type": "1up",
+     "world": "DIST_AGPark",
+     "time_limit": 12.0,
+     "start": {
+      "position": [
+       -223.644,
+       50.527,
+       -710.01
+      ],
+      "heading": -172.58
+     },
+     "wait": {
+      "position": [
+       -217.841,
+       50.57,
+       -711.559
+      ],
+      "heading": -172.58
+     }
+    },
+    {
+     "id": "s3c_arbor_hill_1_up",
+     "title": "Arbor Hill 1-Up",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       147.3,
+       66.182,
+       -179.416
+      ],
+      "heading": -119.9
+     },
+     "wait": {
+      "position": [
+       151.384,
+       66.233,
+       -184.668
+      ],
+      "heading": -119.9
+     }
+    },
+    {
+     "id": "s3c_around_the_palm_1_up",
+     "title": "Around The Palm 1-Up",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -433.235,
+       15.338,
+       566.255
+      ],
+      "heading": 137.59
+     },
+     "wait": {
+      "position": [
+       -419.562,
+       13.652,
+       550.408
+      ],
+      "heading": 137.59
+     }
+    },
+    {
+     "id": "s3c_berm_turn_1_up",
+     "title": "Berm Turn 1-Up",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -157.723,
+       94.359,
+       -393.431
+      ],
+      "heading": 93.51
+     },
+     "wait": {
+      "position": [
+       -155.446,
+       94.272,
+       -388.202
+      ],
+      "heading": 93.51
+     }
+    },
+    {
+     "id": "s3c_big_ass_wall_1_up",
+     "title": "Big Ass Wall 1-Up",
+     "type": "1up",
+     "world": "DIST_AGPark",
+     "time_limit": 15.0,
+     "start": {
+      "position": [
+       -24.326,
+       103.626,
+       -469.409
+      ],
+      "heading": 45.84
+     },
+     "wait": {
+      "position": [
+       -16.67,
+       104.282,
+       -455.041
+      ],
+      "heading": -40.39
+     }
+    },
+    {
+     "id": "s3c_car_park_1_up",
+     "title": "Car Park 1-Up",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       276.369,
+       49.831,
+       50.964
+      ],
+      "heading": 91.25
+     },
+     "wait": {
+      "position": [
+       267.312,
+       49.351,
+       57.492
+      ],
+      "heading": 91.25
+     }
+    },
+    {
+     "id": "s3c_carver_don_plaque_1_up",
+     "title": "Carver Don Plaque 1-Up",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -151.054,
+       16.715,
+       936.621
+      ],
+      "heading": 90.33
+     },
+     "wait": {
+      "position": [
+       -160.374,
+       30.877,
+       933.357
+      ],
+      "heading": 90.33
+     }
+    },
+    {
+     "id": "s3c_coyner_s_corner_1_up",
+     "title": "Coyner's Corner 1-Up",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       90.456,
+       66.485,
+       -290.807
+      ],
+      "heading": -31.85
+     },
+     "wait": {
+      "position": [
+       90.375,
+       66.443,
+       -294.834
+      ],
+      "heading": -31.85
+     }
+    },
+    {
+     "id": "s3c_daly_slope_1_up",
+     "title": "Daly Slope 1-Up",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       322.525,
+       62.161,
+       83.032
+      ],
+      "heading": 56.55
+     },
+     "wait": {
+      "position": [
+       318.248,
+       65.81,
+       66.061
+      ],
+      "heading": 56.55
+     }
+    },
+    {
+     "id": "s3c_drainage_ditch_1_up",
+     "title": "Drainage Ditch 1-Up",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       13.056,
+       157.617,
+       -727.53
+      ],
+      "heading": 1.5
+     },
+     "wait": {
+      "position": [
+       44.781,
+       157.02,
+       -730.445
+      ],
+      "heading": 95.55
+     }
+    },
+    {
+     "id": "s3c_eighth_dimension_1_up",
+     "title": "Eighth Dimension 1-Up",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       150.335,
+       55.491,
+       -22.14
+      ],
+      "heading": -176.96
+     },
+     "wait": {
+      "position": [
+       150.403,
+       55.312,
+       -16.021
+      ],
+      "heading": -176.96
+     }
+    },
+    {
+     "id": "s3c_get_fucked_1_up",
+     "title": "GET FUCKED!!! 1-Up",
+     "type": "1up",
+     "world": "DIST_SkateSchool",
+     "time_limit": 5.0,
+     "start": {
+      "position": [
+       -170.168,
+       -3.984,
+       -303.209
+      ],
+      "heading": -150.25
+     },
+     "wait": {
+      "position": [
+       -170.024,
+       -3.99,
+       -315.964
+      ],
+      "heading": -150.25
+     }
+    },
+    {
+     "id": "s3c_ghetto_spot_1_up",
+     "title": "Ghetto Spot 1-Up",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -532.224,
+       6.503,
+       -297.079
+      ],
+      "heading": 91.61
+     },
+     "wait": {
+      "position": [
+       -531.353,
+       6.583,
+       -311.378
+      ],
+      "heading": 91.61
+     }
+    },
+    {
+     "id": "s3c_hallway_1_up",
+     "title": "Hallway 1-Up",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       227.589,
+       34.724,
+       -99.47
+      ],
+      "heading": 90.47
+     },
+     "wait": {
+      "position": [
+       220.931,
+       35.316,
+       -98.588
+      ],
+      "heading": 90.47
+     }
+    },
+    {
+     "id": "s3c_library_entrance_1_up",
+     "title": "Library Entrance 1-Up",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       231.52,
+       99.46,
+       -438.259
+      ],
+      "heading": -39.76
+     },
+     "wait": {
+      "position": [
+       227.553,
+       99.536,
+       -442.643
+      ],
+      "heading": -39.76
+     }
+    },
+    {
+     "id": "s3c_mega_marathon_1_up",
+     "title": "Mega Marathon 1-Up",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 600.0,
+     "start": {
+      "position": [
+       343.444,
+       142.051,
+       -729.05
+      ],
+      "heading": 91.01
+     },
+     "wait": {
+      "position": [
+       339.432,
+       135.207,
+       -719.788
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s3c_mini_mega_undo_1_up",
+     "title": "Mini-Mega Undo 1-Up",
+     "type": "1up",
+     "world": "DIST_AGPark",
+     "time_limit": 15.0,
+     "start": {
+      "position": [
+       -24.672,
+       104.534,
+       -446.171
+      ],
+      "heading": 27.94
+     },
+     "wait": {
+      "position": [
+       -37.011,
+       103.705,
+       -446.399
+      ],
+      "heading": 27.94
+     }
+    },
+    {
+     "id": "s3c_old_factory_roofs_1_up",
+     "title": "Old Factory Roofs 1-Up",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       200.526,
+       39.741,
+       -100.561
+      ],
+      "heading": 13.94
+     },
+     "wait": {
+      "position": [
+       205.351,
+       35.085,
+       -94.031
+      ],
+      "heading": 13.94
+     }
+    },
+    {
+     "id": "s3c_out_town_1_up",
+     "title": "Out Town 1-Up",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       271.797,
+       86.263,
+       -407.771
+      ],
+      "heading": 24.06
+     },
+     "wait": {
+      "position": [
+       273.438,
+       84.974,
+       -410.081
+      ],
+      "heading": 24.06
+     }
+    },
+    {
+     "id": "s3c_path_of_marraffa_1_up",
+     "title": "Path of Marraffa 1-Up",
+     "type": "1up",
+     "world": "DIST_AGPark",
+     "time_limit": 25.0,
+     "start": {
+      "position": [
+       281.749,
+       47.097,
+       -162.629
+      ],
+      "heading": -89.48
+     },
+     "wait": {
+      "position": [
+       286.822,
+       44.892,
+       -148.011
+      ],
+      "heading": -0.74
+     }
+    },
+    {
+     "id": "s3c_pavilion_sets_1_up",
+     "title": "Pavilion Sets 1-Up",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       171.01,
+       61.128,
+       -96.008
+      ],
+      "heading": -1.32
+     },
+     "wait": {
+      "position": [
+       180.415,
+       59.981,
+       -68.211
+      ],
+      "heading": -1.32
+     }
+    },
+    {
+     "id": "s3c_red_tube_1_up",
+     "title": "Red Tube 1-Up",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 23.0,
+     "start": {
+      "position": [
+       324.673,
+       96.911,
+       -526.894
+      ],
+      "heading": -93.48
+     },
+     "wait": {
+      "position": [
+       398.972,
+       100.225,
+       -537.219
+      ],
+      "heading": -93.48
+     }
+    },
+    {
+     "id": "s3c_regs_1_up",
+     "title": "Regs 1-Up",
+     "type": "1up",
+     "world": "DIST_AGPark",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       121.699,
+       46.415,
+       -55.758
+      ],
+      "heading": -9.56
+     },
+     "wait": {
+      "position": [
+       115.955,
+       53.497,
+       -34.274
+      ],
+      "heading": 135.25
+     }
+    },
+    {
+     "id": "s3c_regular_observe_this_1_up",
+     "title": "Regular Observe This 1-Up",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -472.985,
+       223.83,
+       -802.513
+      ],
+      "heading": -38.43
+     },
+     "wait": {
+      "position": [
+       -494.084,
+       251.767,
+       -830.895
+      ],
+      "heading": -38.43
+     }
+    },
+    {
+     "id": "s3c_rippon_1_up",
+     "title": "Rippon 1-Up",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       256.847,
+       27.048,
+       527.596
+      ],
+      "heading": -42.43
+     },
+     "wait": {
+      "position": [
+       276.252,
+       26.519,
+       507.951
+      ],
+      "heading": -42.43
+     }
+    },
+    {
+     "id": "s3c_scaffolding_1_up",
+     "title": "Scaffolding 1-Up",
+     "type": "1up",
+     "world": "DIST_SanitariumDLC",
+     "time_limit": 10.0,
+     "start": {
+      "position": [
+       94.286,
+       21.986,
+       47.668
+      ],
+      "heading": 89.95
+     },
+     "wait": {
+      "position": [
+       95.193,
+       16.768,
+       47.569
+      ],
+      "heading": 89.95
+     }
+    },
+    {
+     "id": "s3c_ship_wreck_1_up",
+     "title": "Ship Wreck 1-Up",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 15.0,
+     "start": {
+      "position": [
+       -672.176,
+       9.526,
+       -220.042
+      ],
+      "heading": -3.01
+     },
+     "wait": {
+      "position": [
+       -644.912,
+       2.432,
+       -194.812
+      ],
+      "heading": -3.01
+     }
+    },
+    {
+     "id": "s3c_solitude_1_up",
+     "title": "Solitude 1-Up",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       -240.837,
+       47.947,
+       -201.582
+      ],
+      "heading": -2.27
+     },
+     "wait": {
+      "position": [
+       -227.321,
+       49.034,
+       -182.064
+      ],
+      "heading": -2.27
+     }
+    },
+    {
+     "id": "s3c_split_ends_1_up",
+     "title": "Split Ends 1-Up",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       780.528,
+       142.997,
+       -420.305
+      ],
+      "heading": -89.55
+     },
+     "wait": {
+      "position": [
+       785.252,
+       146.794,
+       -419.999
+      ],
+      "heading": -89.55
+     }
+    },
+    {
+     "id": "s3c_the_drop_1_up",
+     "title": "The Drop 1-Up",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 7.5,
+     "start": {
+      "position": [
+       228.007,
+       168.93,
+       -716.886
+      ],
+      "heading": 50.52
+     },
+     "wait": {
+      "position": [
+       267.101,
+       91.468,
+       -672.783
+      ],
+      "heading": 50.52
+     }
+    },
+    {
+     "id": "s3c_the_shark_1_up",
+     "title": "The Shark 1-Up",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       362.678,
+       95.62,
+       -57.835
+      ],
+      "heading": -88.98
+     },
+     "wait": {
+      "position": [
+       311.995,
+       75.538,
+       -59.756
+      ],
+      "heading": 22.26
+     }
+    },
+    {
+     "id": "s3c_the_slums_1_up",
+     "title": "The Slums 1-Up",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -203.429,
+       61.522,
+       -130.91
+      ],
+      "heading": 87.73
+     },
+     "wait": {
+      "position": [
+       -227.321,
+       49.034,
+       -182.064
+      ],
+      "heading": 87.73
+     }
+    },
+    {
+     "id": "s3c_thrilled_1_up",
+     "title": "Thrilled 1-Up",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       746.902,
+       132.029,
+       -381.486
+      ],
+      "heading": -46.53
+     },
+     "wait": {
+      "position": [
+       769.167,
+       134.934,
+       -406.489
+      ],
+      "heading": -46.53
+     }
+    },
+    {
+     "id": "s3c_time_crunch_1_up",
+     "title": "Time Crunch 1-Up",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       161.534,
+       65.327,
+       -178.434
+      ],
+      "heading": -93.96
+     },
+     "wait": {
+      "position": [
+       171.843,
+       64.329,
+       -178.732
+      ],
+      "heading": -93.96
+     }
+    },
+    {
+     "id": "s3c_true_3rd_round_1_up",
+     "title": "True 3rd Round 1-Up",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -517.118,
+       225.005,
+       -830.813
+      ],
+      "heading": 90.69
+     },
+     "wait": {
+      "position": [
+       -494.084,
+       251.767,
+       -830.895
+      ],
+      "heading": 90.69
+     }
+    }
+   ]
+  },
+  {
+   "title": "Skate 2 Custom Vert 1-Ups",
+   "challenges": [
+    {
+     "id": "s2cv_asymmetric_1_up",
+     "title": "Asymmetric 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       1092.499,
+       30.956,
+       14.224
+      ],
+      "heading": -89.13
+     },
+     "wait": {
+      "position": [
+       1065.905,
+       29.953,
+       23.034
+      ],
+      "heading": -89.13
+     }
+    },
+    {
+     "id": "s2cv_battery_bowl_1_up",
+     "title": "Battery Bowl 1-Up",
+     "type": "1up",
+     "world": "DLC_Community_Center",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       2204.645,
+       377.791,
+       1916.769
+      ],
+      "heading": -91.87
+     },
+     "wait": {
+      "position": [
+       2167.445,
+       378.343,
+       1916.833
+      ],
+      "heading": 87.48
+     }
+    },
+    {
+     "id": "s2cv_big_spill_1_up",
+     "title": "Big Spill 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 15.0,
+     "start": {
+      "position": [
+       962.52,
+       99.611,
+       -674.788
+      ],
+      "heading": -6.83
+     },
+     "wait": {
+      "position": [
+       995.825,
+       59.546,
+       -542.383
+      ],
+      "heading": -6.83
+     }
+    },
+    {
+     "id": "s2cv_bone_zone_1_up",
+     "title": "Bone Zone 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 33.0,
+     "start": {
+      "position": [
+       773.176,
+       51.288,
+       -183.158
+      ],
+      "heading": 169.49
+     },
+     "wait": {
+      "position": [
+       783.356,
+       49.274,
+       -179.983
+      ],
+      "heading": 169.49
+     }
+    },
+    {
+     "id": "s2cv_crack_pipe_1_up",
+     "title": "Crack Pipe 1-Up",
+     "type": "1up",
+     "world": "DLC_Community_Center",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       2295.178,
+       382.272,
+       1775.397
+      ],
+      "heading": 178.46
+     },
+     "wait": {
+      "position": [
+       2277.493,
+       377.791,
+       1769.709
+      ],
+      "heading": 178.46
+     }
+    },
+    {
+     "id": "s2cv_everyone_1_up",
+     "title": "evEryone 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 13.0,
+     "start": {
+      "position": [
+       974.604,
+       185.965,
+       -897.685
+      ],
+      "heading": -44.37
+     },
+     "wait": {
+      "position": [
+       973.122,
+       185.253,
+       -889.331
+      ],
+      "heading": -44.37
+     }
+    },
+    {
+     "id": "s2cv_hideki_drop_1_up",
+     "title": "Hideki Drop 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 15.0,
+     "start": {
+      "position": [
+       741.31,
+       -10.604,
+       1188.175
+      ],
+      "heading": -141.48
+     },
+     "wait": {
+      "position": [
+       735.907,
+       -7.445,
+       1186.628
+      ],
+      "heading": -141.48
+     }
+    },
+    {
+     "id": "s2cv_lindley_tower_1_up",
+     "title": "Lindley Tower 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 15.0,
+     "start": {
+      "position": [
+       637.541,
+       -17.717,
+       1154.495
+      ],
+      "heading": -2.41
+     },
+     "wait": {
+      "position": [
+       638.598,
+       -18.463,
+       1139.859
+      ],
+      "heading": -2.41
+     }
+    },
+    {
+     "id": "s2cv_mega_ramp_1_up",
+     "title": "Mega Ramp 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 17.0,
+     "start": {
+      "position": [
+       5.044,
+       43.667,
+       -2018.172
+      ],
+      "heading": -92.27
+     },
+     "wait": {
+      "position": [
+       -36.1,
+       18.681,
+       -2008.419
+      ],
+      "heading": -92.27
+     }
+    },
+    {
+     "id": "s2cv_middle_pipe_1_up",
+     "title": "Middle Pipe 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       857.191,
+       127.82,
+       -713.222
+      ],
+      "heading": 110.0
+     },
+     "wait": {
+      "position": [
+       851.559,
+       127.82,
+       -710.697
+      ],
+      "heading": 110.0
+     }
+    },
+    {
+     "id": "s2cv_side_ramp_1_up",
+     "title": "Side Ramp 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 17.0,
+     "start": {
+      "position": [
+       -123.445,
+       42.059,
+       -1969.531
+      ],
+      "heading": 145.96
+     },
+     "wait": {
+      "position": [
+       -36.1,
+       18.681,
+       -2008.419
+      ],
+      "heading": 145.96
+     }
+    },
+    {
+     "id": "s2cv_skylight_1_up",
+     "title": "Skylight 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 33.0,
+     "start": {
+      "position": [
+       1636.62,
+       113.52,
+       -465.411
+      ],
+      "heading": 127.71
+     },
+     "wait": {
+      "position": [
+       1653.591,
+       107.465,
+       -478.936
+      ],
+      "heading": 127.71
+     }
+    },
+    {
+     "id": "s2cv_spill_pipe_1_up",
+     "title": "Spill Pipe 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 33.0,
+     "start": {
+      "position": [
+       944.167,
+       -40.998,
+       695.716
+      ],
+      "heading": 88.02
+     },
+     "wait": {
+      "position": [
+       961.088,
+       -42.612,
+       683.727
+      ],
+      "heading": 88.02
+     }
+    },
+    {
+     "id": "s2cv_sv_dam_1_up",
+     "title": "SV Dam 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       726.301,
+       230.138,
+       -1326.298
+      ],
+      "heading": 14.04
+     },
+     "wait": {
+      "position": [
+       717.443,
+       231.14,
+       -1334.808
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s2cv_tech_ramp_1_up",
+     "title": "Tech Ramp 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 17.0,
+     "start": {
+      "position": [
+       1.016,
+       34.631,
+       -2028.639
+      ],
+      "heading": -92.31
+     },
+     "wait": {
+      "position": [
+       -36.1,
+       18.681,
+       -2008.419
+      ],
+      "heading": -92.31
+     }
+    },
+    {
+     "id": "s2cv_the_fountain_1_up",
+     "title": "The Fountain 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 30.0,
+     "start": {
+      "position": [
+       1516.499,
+       53.781,
+       354.374
+      ],
+      "heading": 166.66
+     },
+     "wait": {
+      "position": [
+       1508.502,
+       35.067,
+       345.103
+      ],
+      "heading": -171.36
+     }
+    },
+    {
+     "id": "s2cv_way_2_fast_1_up",
+     "title": "Way 2 Fast 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       1080.446,
+       10.788,
+       489.362
+      ],
+      "heading": -111.43
+     },
+     "wait": {
+      "position": [
+       993.193,
+       -40.052,
+       588.801
+      ],
+      "heading": -111.43
+     }
+    },
+    {
+     "id": "s2cv_whiffed_1_up",
+     "title": "Whiffed 1-Up",
+     "type": "1up",
+     "world": "SanVanelona",
+     "time_limit": 16.0,
+     "start": {
+      "position": [
+       783.973,
+       56.158,
+       -175.389
+      ],
+      "heading": -98.59
+     },
+     "wait": {
+      "position": [
+       767.022,
+       49.274,
+       -171.949
+      ],
+      "heading": -115.04
+     }
+    }
+   ]
+  },
+  {
+   "title": "Skate 3 Custom Vert 1-Ups",
+   "challenges": [
+    {
+     "id": "s3cv_megapark_1_up",
+     "title": "Megapark 1-Up",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 22.0,
+     "start": {
+      "position": [
+       343.444,
+       142.051,
+       -729.05
+      ],
+      "heading": 91.01
+     },
+     "wait": {
+      "position": [
+       339.432,
+       135.207,
+       -719.788
+      ],
+      "heading": -135.0
+     }
+    },
+    {
+     "id": "s3cv_maloof_vert_1_up",
+     "title": "Maloof Vert 1-Up",
+     "type": "1up",
+     "world": "DIST_MaloofMoneyCup",
+     "time_limit": 35.0,
+     "start": {
+      "position": [
+       -8.568,
+       18.394,
+       94.749
+      ],
+      "heading": -178.92
+     },
+     "wait": {
+      "position": [
+       -8.241,
+       17.497,
+       102.081
+      ],
+      "heading": -178.92
+     }
+    },
+    {
+     "id": "s3cv_old_pool_1_up",
+     "title": "Old Pool 1-Up",
+     "type": "1up",
+     "world": "DIST_AGPark",
+     "time_limit": 25.0,
+     "start": {
+      "position": [
+       -139.04,
+       68.075,
+       -220.453
+      ],
+      "heading": 91.72
+     },
+     "wait": {
+      "position": [
+       -121.94,
+       72.177,
+       -229.36
+      ],
+      "heading": 76.22
+     }
+    },
+    {
+     "id": "s3cv_other_pool_1_up",
+     "title": "Other Pool 1-Up",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 25.0,
+     "start": {
+      "position": [
+       -18.79,
+       41.804,
+       239.709
+      ],
+      "heading": -141.26
+     },
+     "wait": {
+      "position": [
+       -15.508,
+       36.489,
+       221.278
+      ],
+      "heading": -141.26
+     }
+    },
+    {
+     "id": "s3cv_secret_bowl_1_up",
+     "title": "Secret Bowl 1-Up",
+     "type": "1up",
+     "world": "DLC_DW_MegaCompund",
+     "time_limit": 15.0,
+     "start": {
+      "position": [
+       56.737,
+       13.193,
+       -138.343
+      ],
+      "heading": 90.72
+     },
+     "wait": {
+      "position": [
+       134.344,
+       -20.269,
+       -147.817
+      ],
+      "heading": -163.02
+     }
+    },
+    {
+     "id": "s3cv_the_mini_ditch_1_up",
+     "title": "The Mini-Ditch 1-Up",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -61.345,
+       187.397,
+       -925.005
+      ],
+      "heading": 21.12
+     },
+     "wait": {
+      "position": [
+       -78.382,
+       177.859,
+       -880.301
+      ],
+      "heading": 129.26
+     }
+    },
+    {
+     "id": "s3cv_the_tanker_1_up",
+     "title": "The Tanker 1-Up",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 38.0,
+     "start": {
+      "position": [
+       -441.818,
+       23.445,
+       27.0
+      ],
+      "heading": -129.38
+     },
+     "wait": {
+      "position": [
+       -438.751,
+       23.065,
+       29.28
+      ],
+      "heading": -129.38
+     }
+    }
+   ]
+  },
+  {
+   "title": "Round Loader",
+   "challenges": [
+    {
+     "id": "round_aletown_1st",
+     "title": "Aletown 1st",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -129.752,
+       13.019,
+       408.331
+      ],
+      "heading": -92.4
+     },
+     "wait": {
+      "position": [
+       -154.322,
+       13.128,
+       424.052
+      ],
+      "heading": -17.86
+     }
+    },
+    {
+     "id": "round_aletown_2nd",
+     "title": "Aletown 2nd",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -261.152,
+       6.025,
+       486.484
+      ],
+      "heading": -3.66
+     },
+     "wait": {
+      "position": [
+       -154.457,
+       13.079,
+       423.991
+      ],
+      "heading": 166.39
+     }
+    },
+    {
+     "id": "round_aletown_3rd",
+     "title": "Aletown 3rd",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -75.738,
+       13.019,
+       506.86
+      ],
+      "heading": -57.99
+     },
+     "wait": {
+      "position": [
+       -154.457,
+       13.079,
+       423.991
+      ],
+      "heading": -11.37
+     }
+    },
+    {
+     "id": "round_art_it_up_1st",
+     "title": "Art it Up 1st",
+     "type": "1up",
+     "world": "DIST_AGPark",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -76.462,
+       49.066,
+       25.666
+      ],
+      "heading": 39.71
+     },
+     "wait": {
+      "position": [
+       -75.54,
+       49.482,
+       33.536
+      ],
+      "heading": 135.17
+     }
+    },
+    {
+     "id": "round_art_it_up_2nd",
+     "title": "Art it Up 2nd",
+     "type": "1up",
+     "world": "DIST_AGPark",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       26.853,
+       42.563,
+       46.703
+      ],
+      "heading": 43.1
+     },
+     "wait": {
+      "position": [
+       25.74,
+       43.393,
+       51.757
+      ],
+      "heading": -11.29
+     }
+    },
+    {
+     "id": "round_art_it_up_3rd",
+     "title": "Art it Up 3rd",
+     "type": "1up",
+     "world": "DIST_AGPark",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -21.379,
+       51.769,
+       -34.009
+      ],
+      "heading": 28.48
+     },
+     "wait": {
+      "position": [
+       -24.117,
+       51.709,
+       -26.884
+      ],
+      "heading": -169.46
+     }
+    },
+    {
+     "id": "round_haystings_1st",
+     "title": "Haystings 1st",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -104.565,
+       1.146,
+       -150.075
+      ],
+      "heading": -92.45
+     },
+     "wait": {
+      "position": [
+       -121.705,
+       2.102,
+       -94.916
+      ],
+      "heading": -161.36
+     }
+    },
+    {
+     "id": "round_haystings_2nd",
+     "title": "Haystings 2nd",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -100.796,
+       3.198,
+       29.806
+      ],
+      "heading": -167.69
+     },
+     "wait": {
+      "position": [
+       -111.667,
+       4.068,
+       29.656
+      ],
+      "heading": 0.07
+     }
+    },
+    {
+     "id": "round_haystings_3rd",
+     "title": "Haystings 3rd",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -47.23,
+       -1.854,
+       54.224
+      ],
+      "heading": -90.96
+     },
+     "wait": {
+      "position": [
+       -53.204,
+       -1.606,
+       68.95
+      ],
+      "heading": 88.67
+     }
+    },
+    {
+     "id": "round_benny_fairfax_1st",
+     "title": "Benny Fairfax 1st",
+     "type": "1up",
+     "world": "DIST_SkateSchool",
+     "time_limit": 22.0,
+     "start": {
+      "position": [
+       287.663,
+       1.439,
+       5.123
+      ],
+      "heading": 87.4
+     },
+     "wait": {
+      "position": [
+       283.78,
+       1.945,
+       3.234
+      ],
+      "heading": 89.35
+     }
+    },
+    {
+     "id": "round_benny_fairfax_2nd",
+     "title": "Benny Fairfax 2nd",
+     "type": "1up",
+     "world": "DIST_SkateSchool",
+     "time_limit": 22.0,
+     "start": {
+      "position": [
+       216.498,
+       0.387,
+       267.295
+      ],
+      "heading": 57.84
+     },
+     "wait": {
+      "position": [
+       219.538,
+       1.123,
+       258.152
+      ],
+      "heading": 45.66
+     }
+    },
+    {
+     "id": "round_benny_fairfax_3rd",
+     "title": "Benny Fairfax 3rd",
+     "type": "1up",
+     "world": "DIST_SkateSchool",
+     "time_limit": 22.0,
+     "start": {
+      "position": [
+       -62.315,
+       0.387,
+       45.154
+      ],
+      "heading": -47.86
+     },
+     "wait": {
+      "position": [
+       -55.639,
+       1.174,
+       46.031
+      ],
+      "heading": -123.16
+     }
+    },
+    {
+     "id": "round_benny_fairfax_4th",
+     "title": "Benny Fairfax 4th",
+     "type": "1up",
+     "world": "DIST_SkateSchool",
+     "time_limit": 22.0,
+     "start": {
+      "position": [
+       -76.047,
+       0.387,
+       2.456
+      ],
+      "heading": -91.17
+     },
+     "wait": {
+      "position": [
+       -72.548,
+       0.982,
+       -0.039
+      ],
+      "heading": -160.72
+     }
+    },
+    {
+     "id": "round_benny_fairfax_5th",
+     "title": "Benny Fairfax 5th",
+     "type": "1up",
+     "world": "DIST_SkateSchool",
+     "time_limit": 22.0,
+     "start": {
+      "position": [
+       -53.578,
+       1.437,
+       -93.608
+      ],
+      "heading": 42.13
+     },
+     "wait": {
+      "position": [
+       -68.906,
+       0.819,
+       -75.746
+      ],
+      "heading": 139.87
+     }
+    },
+    {
+     "id": "round_black_box_1st",
+     "title": "Black Box 1st",
+     "type": "1up",
+     "world": "DIST_BlackBoxPark",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       16.559,
+       3.534,
+       -27.088
+      ],
+      "heading": -2.91
+     },
+     "wait": {
+      "position": [
+       -0.751,
+       4.351,
+       44.307
+      ],
+      "heading": 2.15
+     }
+    },
+    {
+     "id": "round_black_box_2nd",
+     "title": "Black Box 2nd",
+     "type": "1up",
+     "world": "DIST_BlackBoxPark",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -4.367,
+       7.105,
+       80.947
+      ],
+      "heading": -162.42
+     },
+     "wait": {
+      "position": [
+       16.995,
+       4.164,
+       53.919
+      ],
+      "heading": 179.15
+     }
+    },
+    {
+     "id": "round_black_box_3rd",
+     "title": "Black Box 3rd",
+     "type": "1up",
+     "world": "DIST_BlackBoxPark",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -10.129,
+       7.419,
+       40.568
+      ],
+      "heading": 86.57
+     },
+     "wait": {
+      "position": [
+       60.922,
+       3.249,
+       29.449
+      ],
+      "heading": 85.8
+     }
+    },
+    {
+     "id": "round_chan_center_1st",
+     "title": "Chan Center 1st",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       328.393,
+       70.315,
+       -358.112
+      ],
+      "heading": -2.58
+     },
+     "wait": {
+      "position": [
+       336.379,
+       71.436,
+       -347.099
+      ],
+      "heading": -140.01
+     }
+    },
+    {
+     "id": "round_chan_center_2nd",
+     "title": "Chan Center 2nd",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       431.447,
+       79.415,
+       -147.292
+      ],
+      "heading": -46.75
+     },
+     "wait": {
+      "position": [
+       382.926,
+       80.057,
+       -116.019
+      ],
+      "heading": 101.59
+     }
+    },
+    {
+     "id": "round_chan_center_3rd",
+     "title": "Chan Center 3rd",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       381.924,
+       79.415,
+       -110.956
+      ],
+      "heading": -48.8
+     },
+     "wait": {
+      "position": [
+       376.123,
+       80.88,
+       -118.892
+      ],
+      "heading": 3.23
+     }
+    },
+    {
+     "id": "round_chris_cole_1st",
+     "title": "Chris Cole 1st",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -306.673,
+       16.616,
+       432.031
+      ],
+      "heading": -165.87
+     },
+     "wait": {
+      "position": [
+       -318.167,
+       19.329,
+       389.35
+      ],
+      "heading": -128.12
+     }
+    },
+    {
+     "id": "round_chris_cole_2nd",
+     "title": "Chris Cole 2nd",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -449.132,
+       14.32,
+       377.232
+      ],
+      "heading": -3.08
+     },
+     "wait": {
+      "position": [
+       -416.546,
+       14.041,
+       423.56
+      ],
+      "heading": 29.89
+     }
+    },
+    {
+     "id": "round_chris_cole_3rd",
+     "title": "Chris Cole 3rd",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -383.733,
+       14.753,
+       613.562
+      ],
+      "heading": -177.56
+     },
+     "wait": {
+      "position": [
+       -409.431,
+       15.562,
+       606.469
+      ],
+      "heading": -160.65
+     }
+    },
+    {
+     "id": "round_hawaii_1st",
+     "title": "Hawaii 1st",
+     "type": "1up",
+     "world": "DLC_DW_MegaCompund",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       66.738,
+       9.777,
+       -19.999
+      ],
+      "heading": 0.24
+     },
+     "wait": {
+      "position": [
+       -5.373,
+       40.392,
+       74.096
+      ],
+      "heading": -180.0
+     }
+    },
+    {
+     "id": "round_hawaii_2nd",
+     "title": "Hawaii 2nd",
+     "type": "1up",
+     "world": "DLC_DW_MegaCompund",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       116.315,
+       4.75,
+       -217.311
+      ],
+      "heading": 63.09
+     },
+     "wait": {
+      "position": [
+       148.809,
+       -1.216,
+       -194.244
+      ],
+      "heading": -180.0
+     }
+    },
+    {
+     "id": "round_hawaii_3rd",
+     "title": "Hawaii 3rd",
+     "type": "1up",
+     "world": "DLC_DW_MegaCompund",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       195.747,
+       -18.48,
+       -19.523
+      ],
+      "heading": 0.85
+     },
+     "wait": {
+      "position": [
+       201.954,
+       -18.481,
+       -19.644
+      ],
+      "heading": 0.85
+     }
+    },
+    {
+     "id": "round_hawaii_4th",
+     "title": "Hawaii 4th",
+     "type": "1up",
+     "world": "DLC_DW_MegaCompund",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -7.873,
+       40.392,
+       66.096
+      ],
+      "heading": -180.0
+     },
+     "wait": {
+      "position": [
+       -5.373,
+       40.392,
+       74.096
+      ],
+      "heading": -180.0
+     }
+    },
+    {
+     "id": "round_hawaii_5th",
+     "title": "Hawaii 5th",
+     "type": "1up",
+     "world": "DLC_DW_MegaCompund",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       285.729,
+       4.053,
+       -22.529
+      ],
+      "heading": -1.25
+     },
+     "wait": {
+      "position": [
+       306.328,
+       2.913,
+       1.864
+      ],
+      "heading": -1.25
+     }
+    },
+    {
+     "id": "round_joey_brezinski_1st",
+     "title": "Joey Brezinski 1st",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       245.091,
+       52.347,
+       -37.487
+      ],
+      "heading": -86.17
+     },
+     "wait": {
+      "position": [
+       124.466,
+       46.874,
+       -90.67
+      ],
+      "heading": -152.61
+     }
+    },
+    {
+     "id": "round_joey_brezinski_2nd",
+     "title": "Joey Brezinski 2nd",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       113.345,
+       46.816,
+       -60.152
+      ],
+      "heading": 91.78
+     },
+     "wait": {
+      "position": [
+       124.466,
+       46.874,
+       -90.67
+      ],
+      "heading": -152.61
+     }
+    },
+    {
+     "id": "round_joey_brezinski_3rd",
+     "title": "Joey Brezinski 3rd",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       216.44,
+       54.891,
+       -94.59
+      ],
+      "heading": -87.96
+     },
+     "wait": {
+      "position": [
+       124.466,
+       46.874,
+       -90.67
+      ],
+      "heading": -152.61
+     }
+    },
+    {
+     "id": "round_john_cardiel_1st",
+     "title": "John Cardiel 1st",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       162.084,
+       21.204,
+       263.996
+      ],
+      "heading": -64.84
+     },
+     "wait": {
+      "position": [
+       118.085,
+       22.133,
+       267.972
+      ],
+      "heading": -116.13
+     }
+    },
+    {
+     "id": "round_john_cardiel_2nd",
+     "title": "John Cardiel 2nd",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -79.332,
+       40.433,
+       97.619
+      ],
+      "heading": -65.68
+     },
+     "wait": {
+      "position": [
+       -86.847,
+       40.987,
+       114.451
+      ],
+      "heading": 72.57
+     }
+    },
+    {
+     "id": "round_john_cardiel_3rd",
+     "title": "John Cardiel 3rd",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -37.825,
+       36.489,
+       179.838
+      ],
+      "heading": -28.18
+     },
+     "wait": {
+      "position": [
+       -43.302,
+       36.861,
+       179.706
+      ],
+      "heading": -178.45
+     }
+    },
+    {
+     "id": "round_library_1st",
+     "title": "Library 1st",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       212.608,
+       68.386,
+       -329.914
+      ],
+      "heading": -75.29
+     },
+     "wait": {
+      "position": [
+       179.3,
+       71.531,
+       -342.864
+      ],
+      "heading": -72.83
+     }
+    },
+    {
+     "id": "round_library_2nd",
+     "title": "Library 2nd",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       178.306,
+       70.386,
+       -345.894
+      ],
+      "heading": -166.04
+     },
+     "wait": {
+      "position": [
+       182.052,
+       68.96,
+       -401.465
+      ],
+      "heading": -31.39
+     }
+    },
+    {
+     "id": "round_library_3rd",
+     "title": "Library 3rd",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       295.696,
+       74.388,
+       -423.824
+      ],
+      "heading": -67.93
+     },
+     "wait": {
+      "position": [
+       284.291,
+       74.84,
+       -410.014
+      ],
+      "heading": 145.26
+     }
+    },
+    {
+     "id": "round_maloof_ny_1st",
+     "title": "Maloof NY 1st",
+     "type": "1up",
+     "world": "DIST_MaloofMoneyCupDLC",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -129.954,
+       1.856,
+       -119.19
+      ],
+      "heading": -2.56
+     },
+     "wait": {
+      "position": [
+       -116.384,
+       2.151,
+       -117.436
+      ],
+      "heading": -91.1
+     }
+    },
+    {
+     "id": "round_maloof_ny_2nd",
+     "title": "Maloof NY 2nd",
+     "type": "1up",
+     "world": "DIST_MaloofMoneyCupDLC",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -126.076,
+       1.858,
+       -141.367
+      ],
+      "heading": -2.83
+     },
+     "wait": {
+      "position": [
+       -118.734,
+       2.268,
+       -141.409
+      ],
+      "heading": -88.41
+     }
+    },
+    {
+     "id": "round_maloof_ny_3rd",
+     "title": "Maloof NY 3rd",
+     "type": "1up",
+     "world": "DIST_MaloofMoneyCupDLC",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -126.076,
+       3.35,
+       -162.181
+      ],
+      "heading": 11.1
+     },
+     "wait": {
+      "position": [
+       -99.607,
+       2.239,
+       -140.893
+      ],
+      "heading": -87.92
+     }
+    },
+    {
+     "id": "round_observe_this_1st",
+     "title": "Observe This! 1st",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -468.968,
+       222.969,
+       -804.723
+      ],
+      "heading": 153.18
+     },
+     "wait": {
+      "position": [
+       -497.422,
+       224.049,
+       -834.401
+      ],
+      "heading": 53.37
+     }
+    },
+    {
+     "id": "round_observe_this_2nd",
+     "title": "Observe This! 2nd",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -465.09,
+       223.719,
+       -826.959
+      ],
+      "heading": -172.61
+     },
+     "wait": {
+      "position": [
+       -497.422,
+       224.049,
+       -834.401
+      ],
+      "heading": 53.37
+     }
+    },
+    {
+     "id": "round_observe_this_3rd",
+     "title": "Observe This! 3rd",
+     "type": "1up",
+     "world": "DIST_University",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -465.09,
+       223.719,
+       -826.959
+      ],
+      "heading": -172.61
+     },
+     "wait": {
+      "position": [
+       -497.422,
+       224.049,
+       -834.401
+      ],
+      "heading": 53.37
+     }
+    },
+    {
+     "id": "round_park_n_play_1st",
+     "title": "Park N' Play 1st",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       391.609,
+       72.461,
+       -11.702
+      ],
+      "heading": -2.5
+     },
+     "wait": {
+      "position": [
+       396.602,
+       73.595,
+       19.994
+      ],
+      "heading": 76.14
+     }
+    },
+    {
+     "id": "round_park_n_play_2nd",
+     "title": "Park N' Play 2nd",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       282.402,
+       73.128,
+       4.515
+      ],
+      "heading": 87.29
+     },
+     "wait": {
+      "position": [
+       393.871,
+       69.104,
+       76.094
+      ],
+      "heading": 74.15
+     }
+    },
+    {
+     "id": "round_park_n_play_3rd",
+     "title": "Park N' Play 3rd",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       291.166,
+       68.544,
+       94.543
+      ],
+      "heading": 87.17
+     },
+     "wait": {
+      "position": [
+       396.602,
+       73.595,
+       19.994
+      ],
+      "heading": 76.14
+     }
+    },
+    {
+     "id": "round_quarry_1st",
+     "title": "Quarry 1st",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       30.429,
+       9.85,
+       81.92
+      ],
+      "heading": -81.05
+     },
+     "wait": {
+      "position": [
+       34.465,
+       10.402,
+       86.658
+      ],
+      "heading": -97.04
+     }
+    },
+    {
+     "id": "round_quarry_2nd",
+     "title": "Quarry 2nd",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       162.509,
+       8.585,
+       37.27
+      ],
+      "heading": 123.69
+     },
+     "wait": {
+      "position": [
+       173.569,
+       4.246,
+       35.832
+      ],
+      "heading": -51.07
+     }
+    },
+    {
+     "id": "round_quarry_3rd",
+     "title": "Quarry 3rd",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       365.381,
+       64.965,
+       -8.013
+      ],
+      "heading": -83.75
+     },
+     "wait": {
+      "position": [
+       370.55,
+       65.089,
+       -19.675
+      ],
+      "heading": 104.91
+     }
+    },
+    {
+     "id": "round_sanatori_1st",
+     "title": "Sanatori 1st",
+     "type": "1up",
+     "world": "DIST_SanitariumDLC",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       16.057,
+       4.691,
+       -50.833
+      ],
+      "heading": -2.5
+     },
+     "wait": {
+      "position": [
+       11.632,
+       4.691,
+       -45.204
+      ],
+      "heading": -91.78
+     }
+    },
+    {
+     "id": "round_sanatori_2nd",
+     "title": "Sanatori 2nd",
+     "type": "1up",
+     "world": "DIST_SanitariumDLC",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       130.403,
+       3.893,
+       -41.359
+      ],
+      "heading": -3.17
+     },
+     "wait": {
+      "position": [
+       143.873,
+       4.04,
+       -26.568
+      ],
+      "heading": -117.18
+     }
+    },
+    {
+     "id": "round_sanatori_3rd",
+     "title": "Sanatori 3rd",
+     "type": "1up",
+     "world": "DIST_SanitariumDLC",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       25.385,
+       3.893,
+       -231.636
+      ],
+      "heading": 87.35
+     },
+     "wait": {
+      "position": [
+       41.634,
+       4.141,
+       -240.24
+      ],
+      "heading": -28.47
+     }
+    },
+    {
+     "id": "round_spillage_1st",
+     "title": "Spillage 1st",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       320.544,
+       91.437,
+       -495.771
+      ],
+      "heading": -92.6
+     },
+     "wait": {
+      "position": [
+       325.328,
+       92.202,
+       -494.408
+      ],
+      "heading": -87.0
+     }
+    },
+    {
+     "id": "round_spillage_2nd",
+     "title": "Spillage 2nd",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -90.929,
+       33.913,
+       -509.64
+      ],
+      "heading": -101.78
+     },
+     "wait": {
+      "position": [
+       -88.346,
+       34.385,
+       -509.195
+      ],
+      "heading": -93.71
+     }
+    },
+    {
+     "id": "round_spillage_3rd",
+     "title": "Spillage 3rd",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -333.69,
+       14.503,
+       -452.253
+      ],
+      "heading": -47.81
+     },
+     "wait": {
+      "position": [
+       -332.245,
+       14.766,
+       -456.443
+      ],
+      "heading": -43.64
+     }
+    },
+    {
+     "id": "round_streets_1st",
+     "title": "Streets 1st",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -42.359,
+       12.334,
+       -399.349
+      ],
+      "heading": -82.96
+     },
+     "wait": {
+      "position": [
+       -51.434,
+       11.9,
+       -389.792
+      ],
+      "heading": 91.16
+     }
+    },
+    {
+     "id": "round_streets_2nd",
+     "title": "Streets 2nd",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -44.716,
+       12.39,
+       -323.569
+      ],
+      "heading": -76.06
+     },
+     "wait": {
+      "position": [
+       -49.632,
+       11.651,
+       -308.248
+      ],
+      "heading": -134.4
+     }
+    },
+    {
+     "id": "round_streets_3rd",
+     "title": "Streets 3rd",
+     "type": "1up",
+     "world": "DIST_Industrial",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -86.223,
+       12.837,
+       -363.177
+      ],
+      "heading": -81.86
+     },
+     "wait": {
+      "position": [
+       -98.849,
+       12.046,
+       -371.467
+      ],
+      "heading": -29.27
+     }
+    },
+    {
+     "id": "round_tresoutta_1st",
+     "title": "Tresoutta 1st",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -89.622,
+       31.092,
+       274.257
+      ],
+      "heading": -90.0
+     },
+     "wait": {
+      "position": [
+       -177.331,
+       27.545,
+       308.797
+      ],
+      "heading": -144.4
+     }
+    },
+    {
+     "id": "round_tresoutta_2nd",
+     "title": "Tresoutta 2nd",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -95.031,
+       31.5,
+       329.137
+      ],
+      "heading": 177.21
+     },
+     "wait": {
+      "position": [
+       -78.812,
+       30.937,
+       319.519
+      ],
+      "heading": -93.19
+     }
+    },
+    {
+     "id": "round_tresoutta_3rd",
+     "title": "Tresoutta 3rd",
+     "type": "1up",
+     "world": "DIST_DownTown",
+     "time_limit": 20.0,
+     "start": {
+      "position": [
+       -218.533,
+       30.98,
+       235.855
+      ],
+      "heading": 2.2
+     },
+     "wait": {
+      "position": [
+       -177.331,
+       27.545,
+       308.797
+      ],
+      "heading": -144.4
+     }
+    }
+   ]
+  }
+ ]
+}

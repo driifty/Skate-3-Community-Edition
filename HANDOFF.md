@@ -458,6 +458,22 @@ FULL CHARACTERS: A WHOLE SKATER FROM A GLB, ITS OWN SKELETON, BODY MODS > CHARAC
   hand misses the held board (the board stays at the game's hand); Custom Meshes applies to looks received after it is switched.
 - State: committed on `full-characters` (user: "Commit and merge"); merged into CE main by the CE main session.
 
+CUSTOM CHALLENGES + COMP SESSIONS PACK (2026-12-09, branch `new-mods` after CE main 22e4687c, the CE New Mods session; user: "smokey made a
+  mod where custom session mods were a thing in this menu ... add them as a optional mod thats packed a sce file, build the logic for
+  custom challenges into the game as i think well make it possible for a user to make a custom challenge ingame ... make a test build").
+  Details: research/modding/CUSTOM_CHALLENGES.md, docs/MODDING.md "Custom Challenges" / "Challenge packs".
+- Source: `Native build\comp menu fixed maybe\S3Native` (Smokey + Wispp's comp menu, C# memory trainer). Its 1-Up Replacer / Round
+  Loader wrote a district, turn time, start locator and three spawns (forward row + position) over Joey Brezinski's 1-Up.
+  tools/comp_sessions/import_comp_menu.py turns them into assets/mods/comp-sessions/mod/challenges.json (179 1-Ups).
+- Game: challenge packs (type "challenges", tools/deck_viewer/challenge_packs.hpp + _party.hpp) run as Host::Custom games (the
+  custom maps' path) in Party Play; rows under each pack's group on the Party Play map (Kind::pack); --challenges-dir (playtest:
+  gamedata\challenges); built-in mod `custom-challenges` (config custom_challenges, on). Build: Comp Sessions.sce + challenges\ beside
+  the exe. Launcher: backend/challenges.py (check + sync), tests/test_challenges.py.
+- Checks: ctest challenge_packs, mods_builtin (13 mods); launcher 261 tests; hidden Party Play runs of Mini-Mega Redux (New San Van),
+  Car Park (Downtown garage), Community (Skate 2 Community Center DLC).
+- Not done: the in-game editor (the format is ready for it); online play of pack games; the picked row's travel was not driven
+  through the Party Play menu in a hidden run (the runs start on the session's map with --party-play).
+
 HUD STYLE MOD (2026-12-09, branch `new-mods` after CE main b28c3e97, the CE New Mods session; user: "insode hud mods add a section to
   switch between skate 3/2/1 uis, keep the pause menu skate 3 just the HUD"). Details: research/modding/HUD_STYLE.md, docs/MODDING.md
   "HUD Style".

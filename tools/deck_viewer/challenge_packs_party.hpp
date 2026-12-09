@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+// ==== custom challenges ==== a challenge pack's games in Party Play (challenge_packs.hpp: the packs; party_play_host.hpp: the host).
+#include "challenge_packs.hpp"
+#include "party_play_host.hpp"
+#include <skate3/assets/party_play_setup.hpp>
+
+#include <cstdio>
+#include <utility>
+#include <vector>
+
+namespace skate3::viewer::challenge_packs {
+
+// A challenge as the game a Party Play host runs (Host::Custom: the retail game of its type with these spots over its own). The area
+// is a box round the start (a 1-Up has no volume; the other types' spot, as a custom map's box without one).
+inline ::party_play::Host::Custom custom_of(const Challenge& c) {
+    ::party_play::Host::Custom g;
+    g.id = c.id;
+    g.type = c.type;
+    g.title = c.title;
+    g.start = rows_of(c.start);
+    g.wait = rows_of(c.wait);
+    g.area = g.start;
+    g.half = {8.f, 6.f, 8.f};
+    if (c.time_limit) g.fields.emplace_back("TimeLimit", ::party_play::V::number(*c.time_limit));
+    return g;
+}
+inline std::vector<::party_play::Host::Custom> customs_of(const std::vector<Pack>& packs) {
+    std::vector<::party_play::Host::Custom> out;
+    for (const auto& p : packs) for (const auto& c : p.challenges) out.push_back(custom_of(c));
+    return out;
+}
+// The challenges as rows of the setup's lists: (list, row). world_title = the group (the Party Play map's header for them).
+inline std::vector<std::pair<int, skate3::assets::PartyPlaySetupScreen::Location>> locations(const std::vector<Pack>& packs) {
+    std::vector<std::pair<int, skate3::assets::PartyPlaySetupScreen::Location>> out;
+    for (const auto& p : packs)
+        for (const auto& c : p.challenges) {
+            const int list = list_of(c.type);
+            if (list < 0) continue;
+            char at[96];
+            std::snprintf(at, sizeof at, "%.3f,%.3f,%.3f", c.start.position[0], c.start.position[1], c.start.position[2]);
+            skate3::assets::PartyPlaySetupScreen::Location row;
+            row.challenge = c.id;
+            row.title = "#" + c.title;
+            row.world = c.world;
+            row.start = at;
+            row.arrival_heading = c.start.heading * 3.14159265f / 180.f;
+            row.world_title = c.group;
+            out.push_back({list, std::move(row)});
+        }
+    return out;
+}
+
+} // namespace skate3::viewer::challenge_packs

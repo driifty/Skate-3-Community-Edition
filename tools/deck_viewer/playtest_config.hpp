@@ -215,9 +215,9 @@ struct Config {
 };
 
 // ==== mods ==== the [mods] keys: one per mod built into the game (skate3::modding::builtin_mods' config_key).
-inline constexpr std::array<std::string_view, 12> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
+inline constexpr std::array<std::string_view, 13> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
                                                            "party_play_plus", "media_controls", "realistic_mod", "weather", "christmas",
-                                                           "movable_hud", "custom_font", "hud_style"};
+                                                           "movable_hud", "custom_font", "hud_style", "custom_challenges"};
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
 inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min = -20.f, speed_wobble_start_max = 50.f, speed_camera_shake_max = 5.f;
@@ -372,6 +372,9 @@ inline const char* default_text =
     "# HUD Style: Skate 3's, Skate 2's or Skate 1's HUD while you skate (Game Settings > Mods > HUD Options > HUD Style; Skate 3's\n"
     "# until you pick another). Skate 2 / Skate 1 need their game files (skate2_data / skate1_data). The menus stay Skate 3's.\n"
     "hud_style = on\n"
+    "# Custom Challenges: the challenge packs' games in Party Play (Comp Sessions.sce: the comp menu's 1-Up sessions); install a\n"
+    "# challenges .sce in the launcher. Off: Party Play lists only the game's own challenges.\n"
+    "custom_challenges = on\n"
     "\n"
     "# Custom maps: every .blend file in the maps folder is a map. The game reads them with Blender (blender.org). Leave\n"
     "# this empty to let the game find Blender, or give the path to blender.exe.\n"

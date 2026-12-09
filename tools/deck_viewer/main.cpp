@@ -476,6 +476,7 @@ static void career_story_save_team(skate3::viewer::host::RetailCareer& career){
 #include "party_play_host.hpp" // ==== Party Play ==== TU3's party rounds (research/PARTY_PLAY.md)
 #include "scoring_boxes.hpp" // ==== Better Party Play ==== "Scoring Boxes"
 #include "custom_party_play.hpp" // HOST: a custom map's challenge boxes as Party Play and online games
+#include "challenge_packs_party.hpp" // ==== custom challenges ==== the challenge packs' games (Comp Sessions ...)
 #include "online_challenge.hpp" // ==== online ==== an online challenge round: the same graphs on every player's facts
 #include "online_scenes.hpp"    // ==== online ==== the scenes a Skate 2 port game plays at a Skate 3 spot
 #include "nis_show.hpp"         // ==== online ==== such a scene on show (camera, grade, banner): display only
@@ -2980,6 +2981,11 @@ std::map<std::string,bool> g_session_mods;
 playtest_config::Config g_session_config;
 // ==== Better Party Play ==== the built-in mod's switch where the game reads it (the party scene's set-up runs before the mod manager):
 // the choice made in the game this launch, else config.ini [mods] / --mod, else on (its default).
+// ==== custom challenges ==== the built-in Custom Challenges mod's switch (challenge_packs.hpp): this launch's choice, else config.ini, else on
+static bool custom_challenges_on(const std::map<std::string,bool>& launcher){
+    if(const auto s=g_session_mods.find("custom-challenges");s!=g_session_mods.end())return s->second;
+    if(const auto l=launcher.find("custom-challenges");l!=launcher.end())return l->second;
+    return true;}
 static bool party_play_plus_on(const std::map<std::string,bool>& launcher){
     if(const auto s=g_session_mods.find("party-play-plus");s!=g_session_mods.end())return s->second;
     if(const auto l=launcher.find("party-play-plus");l!=launcher.end())return l->second;
@@ -3119,6 +3125,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         std::optional<std::pair<int,float>> weather_arg;
         std::vector<std::filesystem::path> weather_dirs; // --weather-dir DIR: where the Weather pack is (weather_pack.hpp; the playtest layout passes gamedata\weather)
         std::vector<std::filesystem::path> christmas_dirs; // --christmas-dir DIR: where the Christmas pack is (christmas_pack.hpp; the playtest layout passes gamedata\christmas)
+        std::vector<std::filesystem::path> challenges_dirs; // ==== custom challenges ==== --challenges-dir DIR: challenge packs (challenge_packs.hpp; the playtest layout passes gamedata\challenges)
         std::vector<std::filesystem::path> plugin_dirs; // ==== plugins ==== --plugins-dir DIR: where plugin mods are (plugin_host.hpp; the playtest layout passes gamedata\plugins)
         struct WeatherStrikeArg{float at=0.f,distance=1500.f,degrees=0.f;};std::optional<WeatherStrikeArg> weather_strike_arg;
         bool online_speed=false; // ==== playtest ==== config.ini online_speed (on when the file has no such key) / --online-speed (playtest_config.hpp)
@@ -3902,6 +3909,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 weather_arg=std::pair{k,std::clamp(level,1.f,10.f)/10.f};continue;}
             if(arg=="--weather-dir"&&i+1<argc){weather_dirs.emplace_back(argv[++i]);continue;} // ==== weather ==== the Weather pack's folder
             if(arg=="--christmas-dir"&&i+1<argc){christmas_dirs.emplace_back(argv[++i]);continue;} // ==== christmas ==== the Christmas pack's folder
+            if(arg=="--challenges-dir"&&i+1<argc){challenges_dirs.emplace_back(argv[++i]);continue;} // ==== custom challenges ==== a folder of challenge packs
             if(arg=="--plugins-dir"&&i+1<argc){plugin_dirs.emplace_back(argv[++i]);continue;} // ==== plugins ==== a folder of plugin mods
             if(arg=="--fonts-dir"&&i+1<argc){assets::set_fonts_dir(argv[++i]);continue;} // ==== Custom Font ==== the fonts folder the mod lists (playtest: gamedata\fonts)
             if(arg=="--weather-strike"&&i+1<argc){ // ==== weather ==== SECONDS[,METRES[,DEGREES]]
@@ -5401,7 +5409,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(menu)menu->set_called_skaters(lw_skate_with); // ==== Call Skater ==== spawned rows
 #if defined(SKATE3_HAS_MISSIONS)
             if(menu&&!menu->party_play_locations&&options.game_big_dir) // ==== Party Play ==== the setup's locations from the game data
-                menu->party_play_locations=[big=*options.game_big_dir,blender=blender_path,party_menu=menu.get()]{auto lists=party_play::locations(big);
+                menu->party_play_locations=[big=*options.game_big_dir,blender=blender_path,party_menu=menu.get(),challenge_roots=viewer::challenge_packs::roots(challenges_dirs,playtest_layout::executable_path().parent_path()),mods=mod_launcher]{auto lists=party_play::locations(big);
+                    // ==== custom challenges ==== the challenge packs' games (Comp Sessions ...), each in its type's list under its pack's group
+                    if(custom_challenges_on(mods)){static bool logged=false;
+                        for(auto& [list,row]:viewer::challenge_packs::locations(viewer::challenge_packs::load(challenge_roots,!std::exchange(logged,true))))lists[static_cast<std::size_t>(list)].push_back(std::move(row));}
                     // ==== Skate 2 Party Play ==== Skate 2's own online games at San Vanelona's spots, each in its kind's list (skate2_party_play.hpp),
                     // titled from Skate 2's string tables (the localizer's last fallback; else the place's words)
                     try{party_play::skate2::append_locations(lists,[party_menu](const std::string& id){return party_menu->localize_utf8(id);});}
@@ -6397,6 +6408,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                               }};
         // ==== christmas ==== (docs/MODDING.md "Christmas")
         mod_host.pack_placements = [] { const auto& pack = viewer::christmas_pack::load({}); return pack ? pack->placements : std::string(); };
+        // ==== custom challenges ==== the Custom Challenges mod's page: the packs installed (challenge_packs.hpp)
+        mod_host.challenge_packs = [roots = viewer::challenge_packs::roots(challenges_dirs, playtest_layout::executable_path().parent_path())] {
+            std::vector<std::string> out;
+            for (const auto& p : viewer::challenge_packs::load(roots, false))
+                out.push_back(p.name + (p.version.empty() ? std::string() : " " + p.version) + ": " + std::to_string(p.challenges.size()) + " challenges");
+            return out;
+        };
+        mod_host.challenge_packs_folder = [roots = viewer::challenge_packs::roots(challenges_dirs, playtest_layout::executable_path().parent_path())] {
+            return roots.empty() ? std::string() : roots.front().string();
+        };
         mod_host.show_decorations = [&](std::shared_ptr<const skate3::modding::christmas::World> world) {
             if (world == christmas_shown) return;
             christmas_shown = world;
@@ -17954,6 +17975,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     party->ready_1up=viewer::host::PauseMenuHost::party_flag("press_a",true)&&viewer::host::PauseMenuHost::party_flag("ready_1up",true);
                     if(party->better)party->names=viewer::host::PauseMenuHost::party_names(); // ==== Better Party Play ==== the mod page's Names
                     if(custom_map)party->customs=party_play::custom_games(custom_map->file,custom_map->name); // ==== custom maps ==== its challenge boxes
+                    if(std::string_view(party_play_arg).starts_with(viewer::challenge_packs::kPrefix)) // ==== custom challenges ==== a pack's game
+                        for(auto& g:viewer::challenge_packs::customs_of(viewer::challenge_packs::load(viewer::challenge_packs::roots(challenges_dirs,playtest_layout::executable_path().parent_path()),false)))party->customs.push_back(std::move(g));
                     if(party_prepared.valid())started=party->start(party_prepared.get(),challenge,pros);
                     else{std::vector<std::filesystem::path> packs;try{packs=assets::find_dlc_bigs();}catch(const std::exception&){}
                         const auto big=*options.game_big_dir;started=party->start(big/"db.big",packs,big.parent_path()/"content",challenge,pros);}
@@ -22149,6 +22172,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(party_at.world.starts_with("custom:")||party_at.world==assets::kSkate1WorldStem)return viewer::host::PauseMenuHost::PartyMapPlace{};
                         if(party_at.world==assets::kSkate2WorldStem||!mission_host)return viewer::host::PauseMenuHost::default_party_place(party_at);
                         const auto party_p=mission_host->party_place(party_at.challenge,party_at.world,party_at.start);
+                        if(party_at.challenge.starts_with(viewer::challenge_packs::kPrefix)) // ==== custom challenges ==== its pack's line, its place on the map
+                            return viewer::host::PauseMenuHost::PartyMapPlace{viewer::host::PauseMenuHost::default_party_place(party_at).description,party_p.map_offset};
                         return viewer::host::PauseMenuHost::PartyMapPlace{party_p.description,party_p.map_offset};};
                     // ==== EA Nation sign-in ==== the Online Challenge Map row opens its screen signed in only; signed out it signs
                     // in first ("OnlineChallengeMapSignIn" below). A game without online (a hidden run without --online) opens it.

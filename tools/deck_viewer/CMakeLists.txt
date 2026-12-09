@@ -137,6 +137,28 @@ add_custom_command(
   VERBATIM)
 add_custom_target(skate3_christmas_pack DEPENDS "${CMAKE_BINARY_DIR}/Christmas.sce")
 add_dependencies(skate3_deck_viewer skate3_christmas_pack)
+# ==== custom challenges ==== The Comp Sessions pack (research/modding/CUSTOM_CHALLENGES.md, docs/MODDING.md "Custom Challenges"): a plain
+# .sce mod (type "challenges") with the comp menu's 1-Up sessions (assets/mods/comp-sessions/mod/challenges.json, made by
+# tools/comp_sessions/import_comp_menu.py). Zipped to ${CMAKE_BINARY_DIR}/Comp Sessions.sce and copied beside the exe
+# (challenges\comp-sessions, which a run without --challenges-dir reads), as the Christmas pack.
+set(_comp_sessions_pack "${CMAKE_BINARY_DIR}/comp_sessions_pack")
+set(_comp_sessions_info "${CMAKE_SOURCE_DIR}/assets/mods/comp-sessions/info.json" "${CMAKE_SOURCE_DIR}/assets/mods/comp-sessions/thumb.png")
+set(_comp_sessions_data "${CMAKE_SOURCE_DIR}/assets/mods/comp-sessions/mod/challenges.json")
+file(MAKE_DIRECTORY "${_comp_sessions_pack}")
+add_custom_command(
+  OUTPUT "${CMAKE_BINARY_DIR}/Comp Sessions.sce"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${_comp_sessions_pack}/mod"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_comp_sessions_info} "${_comp_sessions_pack}"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_comp_sessions_data}" "${_comp_sessions_pack}/mod/challenges.json"
+  COMMAND "${CMAKE_COMMAND}" -E rm -f "${CMAKE_BINARY_DIR}/Comp Sessions.sce"
+  COMMAND "${CMAKE_COMMAND}" -E tar cf "${CMAKE_BINARY_DIR}/Comp Sessions.sce" --format=zip info.json thumb.png mod
+  COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_comp_sessions_pack}" "${_weather_exe_dir}/challenges/comp-sessions"
+  WORKING_DIRECTORY "${_comp_sessions_pack}"
+  DEPENDS ${_comp_sessions_info} "${_comp_sessions_data}"
+  COMMENT "The Comp Sessions pack -> Comp Sessions.sce"
+  VERBATIM)
+add_custom_target(skate3_comp_sessions_pack DEPENDS "${CMAKE_BINARY_DIR}/Comp Sessions.sce")
+add_dependencies(skate3_deck_viewer skate3_comp_sessions_pack)
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_debug_viewer skate3_core skate3_anim_host skate3_pad_input skate3_modding Xinput9_1_0 winmm comctl32 shell32)
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_online_release) # ==== online ==== (online/, online_play.hpp)
 # ==== dev setup ==== the stock tree and profiles the game builds from the retail db.big / miscload.big (research/DEV_SETUP.md)
@@ -321,6 +343,13 @@ target_link_libraries(skate3_other_settings_tests PRIVATE skate3_assets)
 add_test(NAME other_settings COMMAND skate3_other_settings_tests)
 # ==== Party Play setup ==== the one settings page after the Challenge Map pick (assets party_play_setup.hpp): rows, cursor, limits,
 # Start, Better Party Play's saved keys, the picks kept for Change Settings.
+# ==== custom challenges ==== challenge_packs.hpp: the packs' challenges.json, their folders, and the Comp Sessions pack's 179 sessions
+add_executable(skate3_challenge_packs_tests challenge_packs_tests.cpp)
+target_compile_features(skate3_challenge_packs_tests PRIVATE cxx_std_20)
+target_link_libraries(skate3_challenge_packs_tests PRIVATE skate3_replay_studio skate3_assets)
+target_compile_definitions(skate3_challenge_packs_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+add_test(NAME challenge_packs COMMAND skate3_challenge_packs_tests "${CMAKE_SOURCE_DIR}/assets/mods/comp-sessions")
+set_tests_properties(challenge_packs PROPERTIES PASS_REGULAR_EXPRESSION "ALL PASSED")
 add_executable(skate3_party_play_setup_tests party_play_setup_tests.cpp)
 target_compile_features(skate3_party_play_setup_tests PRIVATE cxx_std_20)
 target_link_libraries(skate3_party_play_setup_tests PRIVATE skate3_assets)

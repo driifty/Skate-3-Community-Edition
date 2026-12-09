@@ -1491,9 +1491,11 @@ public:
             category.children.push_back(header(title));
             category.listed+=static_cast<int>(rows.size());
             for(auto& r:rows)category.children.push_back(std::move(r.item));};
-        enum class Kind{game,skate2,skate1,custom};
-        const auto kind_of=[](const assets::PartyPlaySetupScreen::Location& at){
-            return at.world.starts_with("custom:")?Kind::custom:at.world=="SanVanelona"||assets::find_skate2_dlc_world(at.world)?Kind::skate2 // ==== skate 2 dlc ====
+        enum class Kind{game,skate2,skate1,custom,pack};
+        // ==== custom challenges ==== a challenge pack's game (challenge_packs.hpp: "cc_" ids): under its pack's group, in any world
+        const auto skate2_world=[](const std::string& world){return world=="SanVanelona"||assets::find_skate2_dlc_world(world)!=nullptr;};
+        const auto kind_of=[&](const assets::PartyPlaySetupScreen::Location& at){
+            return at.challenge.starts_with("cc_")?Kind::pack:at.world.starts_with("custom:")?Kind::custom:skate2_world(at.world)?Kind::skate2 // ==== skate 2 dlc ====
                 :at.world=="SanVanelonaSkate1"?Kind::skate1:Kind::game;};
         // Versus: Unranked's types in retail's order: the setup's event, the row's label and helper, the type's own heading
         struct Type{int event;std::string_view label,helper,heading;};
@@ -1506,7 +1508,9 @@ public:
         std::size_t total=0,customs=0;
         // ==== game filter ==== (as the Online Challenge Map's, mission_host.hpp online_game_filter) the games of these lists: 1 Skate 1
         // (San Van), 2 Skate 2 (New San Van), 3 Skate 3, 4 custom maps; the Game row lists one of them (party_game_filter_)
-        const auto game_of=[&](const assets::PartyPlaySetupScreen::Location& at){const auto k=kind_of(at);return k==Kind::custom?4:k==Kind::skate2?2:k==Kind::skate1?1:3;};
+        const auto game_of=[&](const assets::PartyPlaySetupScreen::Location& at){const auto k=kind_of(at);
+            if(k==Kind::pack)return skate2_world(at.world)?2:3; // ==== custom challenges ==== the game of its world
+            return k==Kind::custom?4:k==Kind::skate2?2:k==Kind::skate1?1:3;};
         party_filter_games_={0};
         for(const int game:{1,2,3,4})
             if(std::any_of(lists.begin(),lists.end(),[&](const auto& l){return std::any_of(l.begin(),l.end(),[&](const auto& at){return game_of(at)==game;});}))party_filter_games_.push_back(game);
@@ -1528,6 +1532,7 @@ public:
                 std::vector<Row> rows,session_rows,skate2_rows,skate1_rows;
                 std::map<std::string,std::vector<Row>> dlc_rows; // ==== skate 2 dlc ==== a DLC world's title: its rows
                 std::map<std::string,std::pair<std::vector<Row>,std::vector<Row>>> custom_rows; // a custom map's title: its boxes, its Session Spots
+                std::vector<std::pair<std::string,std::vector<Row>>> pack_rows; // ==== custom challenges ==== a pack group's header: its rows (file order)
                 const auto& list=lists[static_cast<std::size_t>(type.event)];
                 for(std::size_t i=0;i<list.size();++i){
                     if(filter!=0&&game_of(list[i])!=filter)continue;
@@ -1539,6 +1544,10 @@ public:
                         if(list[i].world!="SanVanelona"){dlc_rows[list[i].world_title.empty()?list[i].world:list[i].world_title].push_back(row_of(type.event,i));break;}
                         skate2_rows.push_back(row_of(type.event,i));break;
                     case Kind::skate1:skate1_rows.push_back(row_of(type.event,i));break;
+                    case Kind::pack:{ // ==== custom challenges ====
+                        auto group=std::find_if(pack_rows.begin(),pack_rows.end(),[&](const auto& g){return g.first==list[i].world_title;});
+                        if(group==pack_rows.end())group=pack_rows.insert(pack_rows.end(),{list[i].world_title,{}});
+                        group->second.push_back(row_of(type.event,i));break;}
                     case Kind::game:(list[i].session_spot?session_rows:rows).push_back(row_of(type.event,i));break;}
                     ++total;
                 }
@@ -1548,6 +1557,7 @@ public:
                 for(auto& [title,dlc]:dlc_rows)part(category,"#"+title,std::move(dlc)); // ==== skate 2 dlc ====
                 part(category,"San Van",std::move(skate1_rows));
                 for(auto& [map,boxes]:custom_rows){part(category,"#"+map,std::move(boxes.first));part(category,"#"+map+" Session Spots",std::move(boxes.second));}
+                for(auto& [group,group_rows]:pack_rows)part(category,"#"+group,std::move(group_rows)); // ==== custom challenges ====
                 if(list.empty())continue; // (a type with no place in any game; one the filter leaves empty stays at its row)
                 if(category.children.size()==places_from){Item none;none.text=u16("No "+game_name(filter)+" games of this type");none.selectable=false;none.can_travel=false;category.children.push_back(std::move(none));}
                 listing.items.push_back(std::move(category));
@@ -1573,6 +1583,7 @@ public:
     static PartyMapPlace default_party_place(const assets::PartyPlaySetupScreen::Location& at){
         PartyMapPlace out;
         if(at.world=="SanVanelona")out.description="Skate 2's own spot in "+(at.world_title.empty()?std::string("New San Van"):at.world_title)+"."; // ==== Skate 2 Party Play ====
+        if(at.challenge.starts_with("cc_"))out.description="From a challenge pack ("+at.world_title+"), played on the game's own rules at its spot."; // ==== custom challenges ====
         return out;}
     // A row picked on the Party Play map (PauseFrontEnd::party_pick): the setup page takes its challenge.
     bool take_party_pick(){

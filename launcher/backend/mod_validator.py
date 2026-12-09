@@ -18,6 +18,7 @@ from .replay_fx import REPLAY_FX_TYPE, check_replay_fx
 from .tas import TAS_TYPE, check_tas
 from .weather import WEATHER_TYPE, check_weather
 from .christmas import CHRISTMAS_TYPE, check_christmas
+from .challenges import CHALLENGES_TYPE, check_challenges
 from .plugins import PLUGIN_TYPE, check_plugin
 from .models import ModMetadata
 
@@ -26,7 +27,7 @@ MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_EXPANDED = 1024 * 1024 * 1024
 MAX_FILES = 10_000
 PACKAGE_SUFFIXES = (".sce", ".zip")  # an .sce is a ZIP; a .zip of the same layout installs the same way
-KNOWN_TYPES = {"wasm", "files", COSMETICS_TYPE, REPLAY_FX_TYPE, TAS_TYPE, WEATHER_TYPE, CHRISTMAS_TYPE, PLUGIN_TYPE}
+KNOWN_TYPES = {"wasm", "files", COSMETICS_TYPE, REPLAY_FX_TYPE, TAS_TYPE, WEATHER_TYPE, CHRISTMAS_TYPE, CHALLENGES_TYPE, PLUGIN_TYPE}
 
 
 @dataclass
@@ -140,6 +141,10 @@ def inspect_package(path: Path) -> PackageInspection:
         # the Christmas pack (backend/christmas.py): its two models glTF binaries, its placements readable
         with zipfile.ZipFile(path) as archive:
             warnings.extend(check_christmas(raw, names, archive.read).warnings)
+    elif metadata.type == CHALLENGES_TYPE:
+        # a challenge pack (backend/challenges.py): its mod/challenges.json, format 1, and what of it the game can play
+        with zipfile.ZipFile(path) as archive:
+            warnings.extend(check_challenges(raw, names, archive.read).warnings)
     elif metadata.type == PLUGIN_TYPE:
         # a plugin mod (backend/plugins.py): its code, an x64 DLL signed with the Community Edition release key
         with zipfile.ZipFile(path) as archive:
