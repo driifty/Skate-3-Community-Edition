@@ -211,6 +211,12 @@ add_test(NAME console_filter COMMAND skate3_console_filter_tests)
 add_executable(skate3_online_boundary_tests online_boundary_tests.cpp)
 target_compile_definitions(skate3_online_boundary_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 add_test(NAME online_boundary COMMAND skate3_online_boundary_tests)
+# The other players' boards roll their wheels (board_wheel_spin.hpp): the axes from the bundle, a roll of d turns d / r.
+add_executable(skate3_board_wheel_spin_tests board_wheel_spin_tests.cpp)
+if(MSVC)
+  target_compile_options(skate3_board_wheel_spin_tests PRIVATE /W4 /WX /permissive-)
+endif()
+add_test(NAME board_wheel_spin COMMAND skate3_board_wheel_spin_tests)
 # The Discord status (discord_presence.hpp): its JSON and the client against a stand-in Discord on a private pipe.
 add_executable(skate3_discord_presence_tests discord_presence_tests.cpp)
 target_compile_definitions(skate3_discord_presence_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)

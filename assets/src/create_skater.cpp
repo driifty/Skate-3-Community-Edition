@@ -2177,6 +2177,23 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
 std::string CasSession::profile_text(bool going_into_game) const { return record_profile_text(parts, attrib, built(going_into_game)); }
 // The same choice as CreateSkaterScreen::remove(outer_torso) (CASSimManager::RemovePart 0x825377E0): the first skinned torso of the
 // skater's gender, in the arm's skin tone and body; isTopless set; the shirt's graphic goes with the shirt.
+// ==== gender switch ==== (HOST) The board's part of a record put back from `from`: the deck, trucks and wheels (and anything worn with
+// them), their colours, the griptape's colour and picture, the board graphic (stamp key 2, zone slot 3) and the trucks' / wheels' feel.
+static void keep_board(Record& rec, const Record& from) {
+    for (const int slot : {skate_board, skate_truck, skate_wheel}) {
+        rec.installed[static_cast<std::size_t>(slot)] = from.installed[static_cast<std::size_t>(slot)];
+        rec.extras[static_cast<std::size_t>(slot)] = from.extras[static_cast<std::size_t>(slot)];
+    }
+    for (const int c : {11, truck_colour_slot, wheel_colour_slot, grip_colour_slot, grip_graphic_slot})
+        rec.colours[static_cast<std::size_t>(c)] = from.colours[static_cast<std::size_t>(c)];
+    std::erase_if(rec.stamps, [](const Record::Stamp& st) { return st.key == 2; });
+    for (const auto& st : from.stamps) if (st.key == 2) rec.stamps.push_back(st);
+    rec.locations[3] = from.locations[3];
+    rec.placements[3] = from.placements[3];
+    rec.truck = from.truck;
+    rec.wheel = from.wheel;
+}
+
 void CasSession::new_player(bool male) {
     auto& rec = record;
     rec.male = male;
@@ -3773,13 +3790,19 @@ int CreateSkaterScreen::colour_index(int option) const { // GetColourIndex 0x826
     // ==== face hair ==== brows without a colour of their own show the hair's
     const auto& chosen = s_.record.colours[static_cast<std::size_t>(slot == brow_colour_slot && s_.record.colours[brow_colour_slot].empty() ? 1 : slot)];
     for (std::size_t i = 0; i < colours.size(); ++i) if (colours[i].name == chosen) return static_cast<int>(i);
-    if (const auto rgb = hex_colour(chosen)) { // ==== hex colours ==== the nearest preset
+    if (const auto rgb = hex_colour(chosen)) { // ==== hex colours ==== the preset it is, else the nearest preset
+        // (user 2026-12-09: "in edit skater the preset colors gets stuck when selecting it seems to 3 at a time then get stuck") a
+        // preset picked for an item tinted whole is kept as its hex, and a preset brighter than white in a channel (the clothing
+        // yellow) is clamped there: compared with its own unclamped colour it was nearer another preset, so the next press picked it
+        // again. The preset whose hex this is comes first; the nearest is measured on the clamped colours, as the hex holds them.
+        for (std::size_t i = 0; i < colours.size(); ++i)
+            if (hex_colour_name(preset_rgb(colours[i].base, colours[i].swatch)) == chosen) return static_cast<int>(i);
         int best = 0;
         float best_d = 1e9f;
         for (std::size_t i = 0; i < colours.size(); ++i) {
             const auto c = preset_rgb(colours[i].base, colours[i].swatch); // as nearest_colour matches
             float d = 0.f;
-            for (std::size_t k = 0; k < 3; ++k) d += (c[k] - (*rgb)[k]) * (c[k] - (*rgb)[k]);
+            for (std::size_t k = 0; k < 3; ++k) { const float e = std::clamp(c[k], 0.f, 1.f) - (*rgb)[k]; d += e * e; }
             if (d < best_d) { best_d = d; best = static_cast<int>(i); }
         }
         return best;
@@ -4336,7 +4359,11 @@ void CreateSkaterScreen::step_value(int o, int dir) { // ReceiveInput 0x825FC7E8
             const int slot = colour_slot(o);
             const auto colours = s_.colours_for_zone(slot);
             if (slot < 0 || colours.empty()) break;
-            const int i = std::clamp(colour_index(o) + dir, 0, static_cast<int>(colours.size()) - 1);
+            // (HOST) with no swatch highlighted (an item tinted whole in its own colours, a colour off the sliders) the first press
+            // goes onto the row at the nearest swatch (the first when there is nothing to be near), not one past it
+            const int was = colour_index(o);
+            const int step = shown_colour_index(o) < 0 ? 0 : dir;
+            const int i = std::clamp(was + step, 0, static_cast<int>(colours.size()) - 1);
             const auto& pick = colours[static_cast<std::size_t>(i)];
             // ==== hex colours ==== (HOST) a preset for an item tinted whole is kept as its colour (hex): its zone default stays a
             // real pick
@@ -4431,6 +4458,8 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
             const std::size_t from = rec.male ? 0 : 1, to = 1 - from;
             s_.closet[from] = rec;
             const bool male = !rec.male;
+            const Record board = rec; // ==== gender switch ==== (HOST) the board stays (below)
+            const bool had_outfit = s_.closet[to].has_value();
             if (const auto& stored = s_.closet[to]) { // SwitchToOutfit: the outfit's look; truck / wheel / gestures / posture stay
                 rec.installed = stored->installed;
                 rec.extras = stored->extras; // ==== multi-select ==== (HOST)
@@ -4447,8 +4476,13 @@ void CreateSkaterScreen::select(int index) { // OnMenuSelect 0x825FE3C0
                 rec.male = male;
             } else {
                 s_.new_player(male);
-                s_.closet[to] = rec;
             }
+            // ==== gender switch ==== (HOST, user 2026-12-09: "switching genders resets trucks and wheels") The board is not the
+            // skater's: it stays as it was set up (the deck, trucks and wheels, their colours, the griptape, the board graphic and the
+            // trucks' / wheels' feel), where TU3's InitializePlayer gives the other gender's default board and an outfit stored in the
+            // closet the board it had then.
+            keep_board(rec, board);
+            if (!had_outfit) s_.closet[to] = rec;
             s_.preview = -1;
             changed();
             set_screen_state(top());
@@ -4968,15 +5002,18 @@ bool CreateSkaterScreen::on_input(FeInput in) { // ReceiveInput 0x825FC7E8
 void CreateSkaterScreen::analog(float left_x, float dpad_x, float left_trigger, float right_trigger, float left_y, float right_x,
                                 float right_y, float shoulders) { // OnUpdate 0x825FBAE8, once per 60 Hz FE tick (dT 16, no time scaling)
     if (!ready() || popup || (hex_popup && hex_popup->is_open())) { drag_row_ = -1; pointer_was_down_ = pointer_down_; return; }
-    if (mouse_sliders()) return; // ==== hex colours ==== (HOST) the mouse on a Colour slider's bar
-    if (colour_sliders(left_x, dpad_x)) return; // ==== hex colours ==== (HOST) the Colour sliders
-    if (s_.swapping()) return;
     // sub_82536818(0, +-trigger) -> handler 0x8253B618: turn += body rate * value, the rate being the cac_body field read by
-    // SetBodyState 0x82532800 (0.1 rad for every body)
+    // SetBodyState 0x82532800 (0.1 rad for every body). (HOST, user 2026-12-09: "in edit skater pretty much all the time you can
+    // rotate the player, sometimes in ours you cant") The turn comes first: before 2026-12-09 it came after the returns below, so
+    // the skater did not turn on a Colour slider row, while the mouse held a slider, or while a part was being rebuilt (every
+    // highlight in an item list rebuilds the skater).
     const auto* body = s_.attrib.by_key("cac_body", s_.body_key);
     const float rate = body ? field_float(s_.attrib, *body, "Hash_165367CDE7FF6727", .1f) : .1f;
     if (left_trigger >= .02f) s_.rotation += left_trigger * rate;
     if (right_trigger >= .02f) s_.rotation -= right_trigger * rate;
+    if (mouse_sliders()) return; // ==== hex colours ==== (HOST) the mouse on a Colour slider's bar
+    if (colour_sliders(left_x, dpad_x)) return; // ==== hex colours ==== (HOST) the Colour sliders
+    if (s_.swapping()) return;
     const int menu = top();
     if (menu == m_grip_adjust) { // ==== griptape ==== the same sticks; the board stands on its tail: up on the screen is along it
         const auto held = [](float v) { return std::abs(v) > .01f ? v : 0.f; };

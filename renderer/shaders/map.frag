@@ -146,6 +146,8 @@ layout(set = 1, binding = 0, std140) uniform ShadowFrame { // set 1: the frame b
     // in the snow's layer there is buried in it (host_snow_buries)
     vec4 host_snow_ground;    // xyz its normal (unit, up), w d: the ground is n . x = d
     vec4 host_snow_reach;     // xy round world X / Z, z within (m), w 1 = known
+    vec4 host_other_decks[24]; // ==== online ==== the other players' boards' f_Deck_Matrix rows, 3 a board (vk_renderer.cpp)
+    uvec4 host_other_deck_count; // x how many
 } s3_frame;
 
 // ==== skate 2 world ==== Skate 2's per-vertex fog (the Rust port's compute_fog_factor, environment_shading.rs): f = clamp(distance x
@@ -438,12 +440,21 @@ float s3_environment_csm(vec3 p) {
 // postfx_deck_AO: saturate(board(uv) + |h| * params.z + colour.w); uv from the
 // board-space x/z, h = board-space y. The stencil mask of characters is the
 // caller's world-only condition.
-vec3 s3_deck_occlusion(vec3 p) {
+vec3 s3_deck_occlusion_of(vec4 r0, vec4 r1, vec4 r2, vec3 p) {
     const vec4 P = vec4(p, 1.0);
-    const vec3 local = vec3(dot(s3_frame.deck_row[0], P), dot(s3_frame.deck_row[1], P), dot(s3_frame.deck_row[2], P));
+    const vec3 local = vec3(dot(r0, P), dot(r1, P), dot(r2, P));
     const vec2 tc = vec2(local.x, local.z) * s3_frame.deck_params.xy + 0.5;
     const vec3 board = textureLod(sampler2D(board_occlusion, board_sampler), tc, 0.0).xyz;
     return clamp(board + abs(local.y) * s3_frame.deck_params.z + s3_frame.deck_colour.w, 0.0, 1.0);
+}
+// ==== online ==== (HOST) the other players' boards shade the floor as the player's does (each the same postfx_deck_AO; together
+// multiplied: an occluder each)
+vec3 s3_deck_occlusion(vec3 p) {
+    vec3 shade = s3_deck_occlusion_of(s3_frame.deck_row[0], s3_frame.deck_row[1], s3_frame.deck_row[2], p);
+    const uint others = min(s3_frame.host_other_deck_count.x, 8u);
+    for (uint d = 0u; d < others; ++d)
+        shade *= s3_deck_occlusion_of(s3_frame.host_other_decks[d * 3u], s3_frame.host_other_decks[d * 3u + 1u], s3_frame.host_other_decks[d * 3u + 2u], p);
+    return shade;
 }
 // The game's scene tone chain applied after exposure to every lit material
 // (reference recomp scene_common.hlsli ToneOut, ported from the retail pixel

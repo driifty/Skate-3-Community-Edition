@@ -315,6 +315,9 @@ public:
     // GetMatrixPrevious 827E1E30: research/park_editor/remaining.md 6.2.5). Call after set_gameplay_camera, which clears it; frames
     // without one fall back to the previous drawn frame (HOST).
     void set_gameplay_camera_previous(const render::FreeFlyCamera&);
+    // ==== online ==== (HOST) the other players' boards this frame (their world matrices, board-root bind space -> world): each shades
+    // the floor under it as the player's board does (the deck occlusion). Used for the frame they are set in and the next one only.
+    void set_other_decks(std::vector<render::Mat4> boards);
     void set_board_steering(std::array<float,2> radians); // presentation copy of host drive inputs
     // Deck wobble sample (skeleton_output/wobble.rs): rolls the drawn deck about its
     // forward axis, moves it along the rolled up axis, and feeds board.rs truck tilt.
@@ -344,6 +347,10 @@ public:
     std::vector<render::Mat4> extra_actor_inverse_bind(std::size_t instance) const;
     // The bundle's bounds in its own (bind) space: minimum x, y, z, then maximum (a living-world vehicle's collision box).
     std::array<float, 6> extra_actor_bind_bounds(std::size_t instance) const;
+    // ==== online ==== (board_wheel_spin.hpp) a bundle's bounds per pose slot (a rigid bundle's bodies; a skinned bundle's joints, each
+    // vertex in the joint that weighs most on it): minimum x, y, z, then maximum, in its own space. A slot with no vertices has
+    // minimum > maximum.
+    std::vector<std::array<float, 6>> extra_actor_body_bounds(std::size_t instance) const;
     void set_extra_actor_poses(std::size_t instance, std::vector<render::Mat4> poses);
     // Its look: the colourise mask colours (i_colorize_red / i_colorize_blue) and the opacity. Instances of one bundle
     // share a look; the default is the identity (red, blue, opaque). Ignored while the instance has no pose (not drawn), so a
