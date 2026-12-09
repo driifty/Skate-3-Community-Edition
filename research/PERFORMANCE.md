@@ -483,3 +483,30 @@ User: "ram usage is high asf like 10gb if thats needed then explain why otherwis
   stack, printed every `SKATE3_ALLOC_REPORT_SECONDS` (20) as ALLOC_REPORT lines. Function names need the exe's own PDB: Release
   builds write none, so link the measuring exe with the environment variable `LINK=/DEBUG:FULL` (a stale skate 3.pdb gives wrong
   names; /OPT:ICF still folds a few). The `LOADING cpu` / `LOADING gpu phase` lines now end with private_mb / peak_working_set_mb.
+
+## 13. Graphics Overhaul: what each part costs, and the lamps by day (2026-12-09, branch `gfx-plus`)
+
+User: "how can we improve the graphics overhaul while keeping performance good". THIS PC's GPU is an RTX 3070 (the `device=` line),
+not the 4070 Ti SUPER of section 2. Hidden, 2560x1440, uncapped, `--no-aa --mod weather=off`, University spawn, the user's own
+`graphics-overhaul/storage.txt` (Dynamic Lighting, heavy fog, citrus_orchard_puresky sky at Sky Brightness -1, lamps Auto, bloom 7),
+SKATE3_GPU_PASSES medians, base pipeline set (MAP_VARIANT off=0x0), one setting changed per run:
+
+| run | GPU ms | world pass (5-6) |
+|---|---|---|
+| overhaul off | 3.01 | 2.52 |
+| the user's settings (two runs) | 6.59 / 6.86 | 5.47 / 5.65 |
+| street lamps Off | 4.14 | 3.29 |
+| retail sky | 4.02 | 3.17 |
+| Dynamic Lighting off | 5.87 | 4.81 |
+| fog Off | 6.25 | 5.14 |
+| Live Reflections off | 6.21 | 5.29 |
+| Dynamic Shadows off | 6.40 | 5.28 |
+| Subsurface Skin off | 6.85 | 5.68 |
+| MSAA 4x | 7.10 | 5.77 |
+
+The lamps changed 0 pixels there (paused screenshots, lamps Auto vs Off). Cause: Auto lamps were sent while median x scale <= 0.1751,
+and Sky Brightness -1 puts every custom sky at exactly 0.175 (the automatic level 0.35, halved), where host_lamp_strength() is
+exactly 0. Now sent only while the shader's level is below 0.5 - 1e-6 (vk_renderer.cpp `night_lit`). Old vs new: 0 px in six paused
+scenes (University day / dusk / night / lamps On, DownTown day / night); University 6.06-6.61 -> 3.89-4.02 ms, DownTown 3.0-3.4 ->
+2.7-3.2 ms. Scratch tools: gorun.sh / summ.py / pix.sh in the session scratchpad (not kept).
+

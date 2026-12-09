@@ -1,3 +1,19 @@
+GRAPHICS OVERHAUL: STREET LAMPS NO LONGER SHADED IN DAYLIGHT (2026-12-09, branch `gfx-plus` from main 4d186435, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-gfx (.deps / local are junctions: rmdir them, never a recursive delete); user: "i got some tokens to burn
+  how can we improve the graphics overhaul while keeping performance good"; offered a ranked list, the user picked only the lamp fix).
+  Details: research/PERFORMANCE.md section 13.
+- Measured first (hidden, 2560x1440, THIS PC = RTX 3070, University spawn, the user's own overhaul storage (heavy fog, Dynamic Lighting,
+  citrus_orchard sky at Sky Brightness -1), no AA, base pipeline set): GPU 3.0 ms overhaul off -> 6.6-6.9 on. Street lamps 2.6 ms,
+  Dynamic Lighting 0.7-1.0, Live Reflections 0.4-0.6, heavy fog 0.35-0.6, shadows 0.2-0.45, Subsurface Skin ~0; MSAA 4x +0.5.
+- Cause: vk_renderer.cpp sent Auto lamps while sky median x scale <= 0.1751; every custom sky at Sky Brightness -1 sits at exactly 0.175
+  (automatic 0.35 halved), where map.frag host_lamp_strength() is exactly 0: every lamp shaded on every pixel, 0 px of change.
+- Fix: `night_lit` = the shader's level clamp(median x scale / 0.35, 0.02, 1) < 0.5 - 1e-6 (smoothstep rounds to exactly 1 above ~0.49996).
+- Checked: paused 1440p screenshots old (shxsta build) vs new: 0 px in University day / dusk (-2) / night (-4) / lamps On and DownTown
+  day / night. Interleaved A/B: University 6.06-6.61 -> 3.89-4.02 ms GPU, DownTown 3.0-3.4 -> 2.7-3.2. ctest -E world_query_candidate
+  254/254 (build/game Release of the branch). Not tried by hand.
+- Offered, NOT picked (costs estimated, nothing built): FXAA (~0.15 ms; the user runs MSAA off), SSAO on retail maps (the Skater XL
+  pass, ~0.3-0.5 ms), sharpening + colour presets (~0.1 ms), sun rays, night lamp cost (~2.3 ms still), softer shadows.
+
 SCHIZO SHXSTA: THE SHXSTA CHEAT RANDOMISES BOARD FLIPS AND SHOWS A LABEL OVER THE HEAD (2026-12-09, branch `shxsta-schizo` from main
   fce2d337, worktree ..\.CLAUDE WORKSPACES\skate3-ce-shxsta (.deps / local are junctions: rmdir them, never a recursive delete); user:
   "change the shxsta cheat code to randomise the flip rotations and put a big label over the player character's head saying schizo
