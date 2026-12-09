@@ -41,8 +41,10 @@ public:
     Skate2Database& operator=(const Skate2Database&) = delete;
     struct Impl;
     const Impl& impl() const { return *impl_; }
+    int dlc_vaults() const { return dlc_vaults_; } // ==== skate 2 dlc ==== the DLC packs' vaults read (beside the base game's)
 private:
     std::unique_ptr<Impl> impl_;
+    int dlc_vaults_ = 0;
 };
 
 // The original offline Party Play Spot Battle roster, with all locations unlocked.

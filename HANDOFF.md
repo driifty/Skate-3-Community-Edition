@@ -1,3 +1,18 @@
+SKATE 2 DLC WORLDS AND CHALLENGES IN PARTY PLAY AND ONLINE (2026-12-09, branch `online-sync` from CE main 57724b8f, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "btw the skate 2 dlc maps and challenges dont show up in party play or online").
+  Details: research/SKATE2_WORLD.md section 7.
+- The user's Skate 2 packs (<Skate 2 data>/../dlc, BIGF): Community Center, Oliver Elementary, The Parkade, Rob Dyrdek's Fantasy
+  Plaza, Maloof Money Cup load as maps (assets skate2_dlc_worlds; debug_viewer DistrictStream::skate2_dlc: no hulls / proxy, own
+  start); Skate2Database reads the pack vaults; skate2_online_places finds their locations (DLC Sim.loc, pack global locators,
+  Place::world); online: map = the world, free skates as districts with All of ..., travel and arrival; map rows / parts a DLC world;
+  Party Play rows, map parts, spatial index, challenge sets from the packs; the packs' English strings.
+- Checks: hidden runs: Community Center and Maloof load (pictures); 36 DLC places, 25 online DLC challenges + 5 free skate worlds;
+  Party Play "Poolside Kill" runs on Community Center; online game created from University travelled there and arrived at its
+  locator; both maps list the DLC parts (screenshots). ctest -E world_query_candidate 255/255.
+- NOT RUN: a two-player online DLC round, against the Rust port, by hand. NOT DONE: DLC worlds' own sky / lighting, Maloof's
+  start (geometric), jams / best tricks.
+- State: committed on `online-sync`; NOT merged, NOT pushed.
+
 ONLINE: WHOLE-MAP FREE SKATES ("ALL OF INDUSTRIAL", "ALL OF NEW SAN VAN" ...) (2026-12-09, branch `online-sync` from CE main 57724b8f,
   worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "can you add a option as well in the freeskates to allow full
   maps/districts eg like skate 2 is a full map you can skate around all of it online same with like industrial district"). Details:

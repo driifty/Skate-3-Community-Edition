@@ -457,7 +457,7 @@ public:
                 challenge_.name = challenge;
                 challenge_.title_id = "#" + text;
                 challenge_.start_locator = skate2_game->location;
-                challenge_.world = std::string(sa::kSkate2WorldStem);
+                challenge_.world = skate2_game->world; // ==== skate 2 dlc ==== San Vanelona or the DLC world
                 log.push_back("PARTY_PLAY Skate 2 " + skate2_game->name + " \"" + text + "\" (Skate 2 type " + std::to_string(skate2_game->built->skate3.type) + "): " + rules +
                               "; Skate 2 missions.big " + std::to_string(index_.groups) + " groups, " + std::to_string(index_.volumes.size()) + " volumes, " +
                               std::to_string(index_.locations.size()) + " locators (" + std::to_string(skate2_game->spatial.global_locators) + " global, " +

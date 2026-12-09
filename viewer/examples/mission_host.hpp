@@ -786,7 +786,9 @@ public:
         // type), each with its English title (Skate 2's string tables) and its area (the BAM_Sim.loc location's Category: Waterfront,
         // Downtown ...). Rows "online:free:<name>" / "online:<name>" as the other rows.
         bool skate2_available=false;
-        struct Skate2Place{std::string name,title,area;int net_type=-1;};
+        // ==== skate 2 dlc ==== `world`: a DLC world's stream (empty: San Vanelona); its `area` is then the world's title, and its rows
+        // are a part / a Freeskate Locations row of their own under that title (the Skate 2 game of the filter)
+        struct Skate2Place{std::string name,title,area;int net_type=-1;std::string world;};
         std::vector<Skate2Place> skate2;
         // ==== Skate 1 Spot Battles ==== San Van: Skate 1's own Spot Battles (skate1_party_play.hpp) as online games between Community
         // Edition players, the San Van part of the Spot Battle listing. Rows "online:<name>" ("skate1_<id>").
@@ -941,7 +943,7 @@ public:
                 }
                 if(online.skate2_available&&shown(2)){ // ==== skate 2 world ==== New San Van's free skates: a Freeskate Locations row of their own
                     std::vector<const OnlineMap::Skate2Place*> places;
-                    for(const auto& p:online.skate2)if(p.net_type==8)places.push_back(&p);
+                    for(const auto& p:online.skate2)if(p.net_type==8&&p.world.empty())places.push_back(&p);
                     std::stable_sort(places.begin(),places.end(),[&](const auto* a,const auto* b){return by_title(text(a->title),text(b->title));});
                     Item district;district.text=text(std::string(kNewSanVan));district.helper=text("Skate 2's San Vanelona: free skate with Skate 2 PC port players");
                     if(auto whole=whole_row("whole_sanvanelona","map (Skate 2 PC port players are not in it)"))district.children.push_back(std::move(*whole));
@@ -952,6 +954,24 @@ public:
                         district.children.push_back(std::move(row));
                     }
                     if(!district.children.empty())listing.items.push_back(std::move(district));
+                    // ==== skate 2 dlc ==== each Skate 2 DLC world's free skates, a row of its own after New San Van (its whole-map place
+                    // first), by the world's title
+                    std::vector<std::pair<std::string,std::string>> dlc_worlds; // (stream, title)
+                    for(const auto& p:online.skate2)
+                        if(!p.world.empty()&&std::none_of(dlc_worlds.begin(),dlc_worlds.end(),[&](const auto& w){return w.first==p.world;}))dlc_worlds.push_back({p.world,p.area});
+                    std::stable_sort(dlc_worlds.begin(),dlc_worlds.end(),[&](const auto& a,const auto& b){return by_title(text(a.second),text(b.second));});
+                    for(const auto& [stream,title]:dlc_worlds){
+                        Item world;world.text=text(title);world.helper=text("Skate 2 DLC: free skate with Skate 2 PC port players who have the pack");
+                        if(auto whole=whole_row(stream,"map (Skate 2 PC port players are not in it)"))world.children.push_back(std::move(*whole));
+                        for(const auto& p:online.skate2){
+                            if(p.net_type!=8||p.world!=stream)continue;
+                            Item row;row.mission_id="online:free:"+p.name;row.text=text(p.title);
+                            row.description=text(title+" (Skate 2 DLC). An online free skate with Skate 2 PC port players who have the pack.");
+                            row.map_icon="teleport";place(row);
+                            world.children.push_back(std::move(row));
+                        }
+                        if(!world.children.empty())listing.items.push_back(std::move(world));
+                    }
                 }
                 if(shown(1)){ // ==== Skate 1 free skates ==== San Van's, after New San Van's
                     Item district;district.text=text(std::string(kSanVan));district.helper=text("Skate 1's San Vanelona: free skate with Community Edition players");
@@ -1022,14 +1042,23 @@ public:
                     }
                     { // ==== skate 2 world ==== New San Van: Skate 2's own challenges of this type
                         std::vector<Item> skate2_rows;
+                        std::vector<std::pair<std::string,std::vector<Item>>> dlc_parts; // ==== skate 2 dlc ==== (the world's title, its rows)
                         if(online.skate2_available)for(const auto& p:online.skate2){
                             if(p.net_type!=type.net_type||p.net_type==8)continue;
                             Item row;row.mission_id="online:"+p.name;row.text=text(p.title);
+                            if(!p.world.empty()){
+                                row.description=text(p.area+" (Skate 2 DLC). Skate 2's own challenge, shared with Skate 2 PC port players who have the pack.");
+                                place(row);
+                                auto at=std::find_if(dlc_parts.begin(),dlc_parts.end(),[&](const auto& d){return d.first==p.area;});
+                                if(at==dlc_parts.end()){dlc_parts.push_back({p.area,{}});at=std::prev(dlc_parts.end());}
+                                at->second.push_back(std::move(row));++places_all;continue;}
                             row.description=text(p.area+", New San Van (Skate 2). Skate 2's own challenge at this spot, shared with Skate 2 PC port players.");
                             place(row);skate2_rows.push_back(std::move(row));
                         }
                         places_all+=skate2_rows.size();
                         if(shown(2))part(category,std::string(kNewSanVan),std::move(skate2_rows));
+                        std::stable_sort(dlc_parts.begin(),dlc_parts.end(),[&](const auto& a,const auto& b){return by_title(text(a.first),text(b.first));});
+                        if(shown(2))for(auto& [dlc_title,dlc_rows]:dlc_parts)part(category,dlc_title,std::move(dlc_rows));
                     }
                     if(type.id=="spot"){ // ==== Skate 1 Spot Battles ==== San Van: Skate 1's own Spot Battles
                         std::vector<Item> skate1_rows;

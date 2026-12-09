@@ -1313,7 +1313,8 @@ public:
             for(auto& r:rows)category.children.push_back(std::move(r.item));};
         enum class Kind{game,skate2,skate1,custom};
         const auto kind_of=[](const assets::PartyPlaySetupScreen::Location& at){
-            return at.world.starts_with("custom:")?Kind::custom:at.world=="SanVanelona"?Kind::skate2:at.world=="SanVanelonaSkate1"?Kind::skate1:Kind::game;};
+            return at.world.starts_with("custom:")?Kind::custom:at.world=="SanVanelona"||assets::find_skate2_dlc_world(at.world)?Kind::skate2 // ==== skate 2 dlc ====
+                :at.world=="SanVanelonaSkate1"?Kind::skate1:Kind::game;};
         // Versus: Unranked's types in retail's order: the setup's event, the row's label and helper, the type's own heading
         struct Type{int event;std::string_view label,helper,heading;};
         static constexpr std::array<Type,4> types{{
@@ -1345,6 +1346,7 @@ public:
                 }
                 const std::size_t places_from=category.children.size();
                 std::vector<Row> rows,session_rows,skate2_rows,skate1_rows;
+                std::map<std::string,std::vector<Row>> dlc_rows; // ==== skate 2 dlc ==== a DLC world's title: its rows
                 std::map<std::string,std::pair<std::vector<Row>,std::vector<Row>>> custom_rows; // a custom map's title: its boxes, its Session Spots
                 const auto& list=lists[static_cast<std::size_t>(type.event)];
                 for(std::size_t i=0;i<list.size();++i){
@@ -1353,7 +1355,9 @@ public:
                     case Kind::custom:{ // ==== custom maps ==== in its type's list under its map's title (user 2026-12-09: no tab of their own)
                         ++customs;const std::string map=list[i].world_title.empty()?std::filesystem::path(list[i].world.substr(7)).stem().string():list[i].world_title;
                         (list[i].session_spot?custom_rows[map].second:custom_rows[map].first).push_back(row_of(type.event,i));break;}
-                    case Kind::skate2:skate2_rows.push_back(row_of(type.event,i));break;
+                    case Kind::skate2: // ==== skate 2 dlc ==== a DLC world's rows: a part of their own under the world's title
+                        if(list[i].world!="SanVanelona"){dlc_rows[list[i].world_title.empty()?list[i].world:list[i].world_title].push_back(row_of(type.event,i));break;}
+                        skate2_rows.push_back(row_of(type.event,i));break;
                     case Kind::skate1:skate1_rows.push_back(row_of(type.event,i));break;
                     case Kind::game:(list[i].session_spot?session_rows:rows).push_back(row_of(type.event,i));break;}
                     ++total;
@@ -1361,6 +1365,7 @@ public:
                 part(category,std::string(type.heading),std::move(rows));
                 part(category,"ID_PATH_NAME_SESSION_SPOT_BATTLE",std::move(session_rows));
                 part(category,"New San Van",std::move(skate2_rows)); // the online map's parts: the worlds' names (user 2026-11-29)
+                for(auto& [title,dlc]:dlc_rows)part(category,"#"+title,std::move(dlc)); // ==== skate 2 dlc ====
                 part(category,"San Van",std::move(skate1_rows));
                 for(auto& [map,boxes]:custom_rows){part(category,"#"+map,std::move(boxes.first));part(category,"#"+map+" Session Spots",std::move(boxes.second));}
                 if(list.empty())continue; // (a type with no place in any game; one the filter leaves empty stays at its row)
@@ -2368,6 +2373,19 @@ private:
             const auto* histogram=misc.find("data/fe/languages/english/LANGUAGE_English_HISTOGRAM_skate2ng.BIN");
             if(global&&histogram){dlc_strings.push_back(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(misc.read(*global),misc.read(*histogram))));
                 std::cout<<"SKATE2_WORLD English strings from "<<misc.path().string()<<" (last fallback)\n";}
+            // ==== skate 2 dlc ==== each Skate 2 DLC pack's own English strings (data/fe/languages/english/
+            // LANGUAGE_English_<pack>_skate2ng-dlc_<pack>.BIN and its HISTOGRAM): its challenges' titles (f_1x_21_ots_sch_front_dlc_ol ...)
+            for(const auto& dlc_pack:assets::skate2_dlc_packs(*skate2_data))try{
+                const assets::BigArchive pack(dlc_pack);
+                const assets::BigEntry* category=nullptr;const assets::BigEntry* histogram2=nullptr;
+                for(const auto& e:pack.entries()){
+                    std::string p=e.path;for(auto& c:p)c=c=='\\'?'/':static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if(!p.starts_with("data/fe/languages/english/language_english_")||!p.ends_with(".bin"))continue;
+                    (p.find("_histogram_")!=std::string::npos?histogram2:category)=&e;
+                }
+                if(category&&histogram2){dlc_strings.push_back(std::make_shared<assets::AptLocalization>(assets::AptLocalization::parse(pack.read(*category),pack.read(*histogram2))));
+                    std::cout<<"SKATE2_DLC English strings from "<<dlc_pack.filename().string()<<'\n';}
+            }catch(const std::exception& e){std::cerr<<"Skate 2 DLC strings of "<<dlc_pack.string()<<" unavailable: "<<e.what()<<'\n';}
         }catch(const std::exception& e){std::cerr<<"Skate 2 strings unavailable: "<<e.what()<<'\n';}
         // ==== foreign cosmetics ==== Skate 1's English strings, after Skate 2's: the names of its Edit Skater items (ID_CAC_PART_...). From
         // the user's Skate 1 disc (data\big\english.big data\fe\languages\english\LANGUAGE_English_{Global,HISTOGRAM}.BIN), read in place.

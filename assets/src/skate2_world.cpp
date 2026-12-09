@@ -6,10 +6,13 @@
 #include "skate3/assets/game_volume.hpp"
 #include "skate3/io/long_path.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <stdexcept>
+#include <utility>
 
 namespace skate3::assets {
 namespace {
@@ -154,6 +157,69 @@ DistrictStart skate2_location_start(const Skate2Location& l, std::string source)
 std::optional<DistrictStart> skate2_world_start(const std::vector<Skate2Location>& locations) {
     for (const auto name : kSkate2StartLocators)
         if (const auto* l = find_skate2_location(locations, name)) return skate2_location_start(*l, "Skate 2 BAM_Sim.loc");
+    return std::nullopt;
+}
+
+// ==== skate 2 dlc ==== (skate2_world.hpp)
+std::vector<std::filesystem::path> skate2_dlc_packs() {
+    const auto data = find_skate2_data();
+    return data ? skate2_dlc_packs(*data) : std::vector<std::filesystem::path>{};
+}
+std::vector<std::filesystem::path> skate2_dlc_packs(const std::filesystem::path& data_in) {
+    std::vector<std::filesystem::path> out;
+    const auto* data = &data_in;
+    std::error_code ec;
+    for (const auto& dir : {data->parent_path() / "dlc", *data / "dlc"}) {
+        if (!io::is_directory(dir, ec)) continue;
+        for (auto it = io::recursive_directory_iterator(dir, ec); !ec && it != io::recursive_directory_iterator(); it.increment(ec))
+            if (it->is_regular_file(ec) && lower(it->path().extension().string()) == ".big") out.push_back(it->path());
+        if (!out.empty()) break;
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+const std::vector<Skate2DlcWorld>& skate2_dlc_worlds() {
+    static const std::vector<Skate2DlcWorld> worlds = [] {
+        std::vector<Skate2DlcWorld> out;
+        // HOST: the lists' English titles, the packs' own (their free skates' titles in Skate 2's strings: Community Center, Oliver
+        // Elementary, The Parkade, Rob Dyrdek's Fantasy Plaza, Maloof Money Cup); another stream keeps its name without the DLC_ prefix
+        static const std::pair<std::string_view, std::string_view> titles[] = {
+            {"dlc_community_center", "Community Center"}, {"dlc_school", "Oliver Elementary"}, {"dlc_parkade", "The Parkade"},
+            {"dlc_rob_fantasy_plaza", "Rob Dyrdek's Fantasy Plaza"}, {"dlc_maloofmoneycup", "Maloof Money Cup"}};
+        const std::string prefix = "data/content/world/stream/";
+        for (const auto& pack : skate2_dlc_packs()) {
+            try {
+                const BigArchive big(pack);
+                for (const auto& entry : big.entries()) {
+                    const std::string path = lower(entry.path);
+                    if (!path.starts_with(prefix)) continue;
+                    const auto slash = path.find('/', prefix.size());
+                    if (slash == std::string::npos) continue;
+                    const std::string folder = path.substr(prefix.size(), slash - prefix.size());
+                    if (path != prefix + folder + "/" + folder + "_pres.xst") continue; // one world: its Pres table
+                    std::string stream = entry.path.substr(prefix.size(), slash - prefix.size()); // its own case
+                    std::string title;
+                    for (const auto& [key, value] : titles) if (folder == key) title = value;
+                    if (title.empty()) title = lower(stream).starts_with("dlc_") ? stream.substr(4) : stream;
+                    out.push_back({std::move(stream), std::move(title), pack});
+                }
+            } catch (const std::exception&) {} // (an unreadable pack lists no world)
+        }
+        return out;
+    }();
+    return worlds;
+}
+
+const Skate2DlcWorld* find_skate2_dlc_world(std::string_view map_stem) {
+    for (const auto& world : skate2_dlc_worlds()) if (lower(world.stream) == lower(map_stem)) return &world;
+    return nullptr;
+}
+
+std::optional<DistrictStart> skate2_dlc_world_start(const std::vector<Skate2Location>& locations) {
+    for (const auto& l : locations)
+        if (lower(l.name).starts_with("freeskate_online")) return skate2_location_start(l, "Skate 2 DLC free skate location " + l.name);
+    if (!locations.empty()) return skate2_location_start(locations.front(), "Skate 2 DLC first location " + locations.front().name);
     return std::nullopt;
 }
 

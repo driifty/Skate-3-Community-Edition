@@ -308,11 +308,13 @@ std::optional<DistrictStream> find_district_stream(const std::filesystem::path& 
     roots.push_back("private/game-data");
     roots.push_back("../skate 3 data/game/data");
     roots.push_back("../data"); // the playtest layout's game data (the deck viewer's ../data/big default)
-    if (assets::is_skate2_world(stem)) { // ==== skate 2 world ==== San Vanelona: the stream BAM of Skate 2's content/worldbam.big
+    const auto* skate2_dlc = assets::find_skate2_dlc_world(stem); // ==== skate 2 dlc ==== a DLC world: its stream in its pack
+    if (assets::is_skate2_world(stem) || skate2_dlc) { // ==== skate 2 world ==== San Vanelona: the stream BAM of Skate 2's content/worldbam.big
         if (const auto s2 = assets::find_skate2_data()) {
             try {
-                const auto location = assets::skate2_world_location(*s2);
+                const auto location = skate2_dlc ? assets::WorldStreamLocation{skate2_dlc->pack, skate2_dlc->stream} : assets::skate2_world_location(*s2);
                 found = DistrictStream{{}, location.archive, location.directory, *s2};
+                found->skate2_dlc = skate2_dlc != nullptr;
                 for (const auto& root : roots) // Skate 3's db.big (render locations, materials) stays this game's
                     if (std::error_code ec; skate3::io::is_regular_file(root / "big" / "db.big", ec)) { found->data_dir = root; break; }
             } catch (const std::exception& e) { std::cout << "SKATE2_WORLD unavailable: " << e.what() << '\n'; }
@@ -619,7 +621,7 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
     };
     // ==== skate 2 world ==== the dynamic hulls a free roam keeps (assets/skate2_world.hpp): read into the district with the city
     std::vector<std::unique_ptr<assets::WorldArchive>> hulls;
-    if (!s.skate2.empty())
+    if (!s.skate2.empty() && !s.skate2_dlc) // (the city's hulls; a DLC world has none of them)
         for (const auto& hull : assets::skate2_free_roam_hulls()) {
             try {
                 hulls.push_back(std::make_unique<assets::WorldArchive>(assets::skate2_hull_location(s.skate2, hull)));
@@ -642,13 +644,14 @@ NativeDistrict load_native_district(const DistrictStream& s, const std::string& 
     if (!s.skate2.empty()) { // ==== skate 2 world ==== start, sky, water and proxy from Skate 2's own data (assets/skate2_world.hpp)
         try {
             const auto locations = assets::read_skate2_locations(*archive);
-            out->start = assets::skate2_world_start(locations);
+            out->start = s.skate2_dlc ? assets::skate2_dlc_world_start(locations) : assets::skate2_world_start(locations); // ==== skate 2 dlc ====
             std::cout << "SKATE2_WORLD " << locations.size() << " locations in " << archive->district() << "_Sim.loc\n";
         } catch (const std::exception& e) { std::cout << "SKATE2_WORLD locations unreadable: " << e.what() << '\n'; }
         try { out->sky = assets::load_skate2_sky(s.skate2); } catch (const std::exception& e) { out->sky_error = e.what(); }
         try { out->water = assets::load_skate2_water(s.skate2); } catch (const std::exception& e) { out->water_error = e.what(); }
         const auto proxy_began = std::chrono::steady_clock::now();
-        try {
+        if (s.skate2_dlc) out->proxy_error = "a Skate 2 DLC world: no proxy (the city's worldproxy.big is San Vanelona's)"; // ==== skate 2 dlc ====
+        else try {
             out->proxy_row = "Skate 2 content/worldproxy.big:PROXY";
             assets::WorldCullCollector proxy_cull;
             assets::AtocTable proxy_pres;

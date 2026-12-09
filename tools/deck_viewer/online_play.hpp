@@ -584,20 +584,52 @@ inline void set_custom_free_skates(std::vector<CustomFreeSkate> places) {
         custom_free_districts().push_back(district);
     }
 }
+// ==== skate 2 dlc ==== each Skate 2 DLC world's online free skate places (net type 8 collections of its pack's vault: the
+// collection key, as the Rust port's, so its players meet in them) as a district of the world, with its whole-map place
+// ("whole_<map stem>", this port's own key). main.cpp sets them from the Skate 2 places catalog (skate2_online_places.hpp).
+struct Skate2DlcFreeSkates {
+    std::string stem;               // the map stem: the world's stream in lower case (dlc_community_center)
+    std::string title;              // the world's title (Community Center)
+    std::vector<std::string> names; // its free skate places (at most 22)
+    std::string whole;              // whole_<stem>
+};
+inline std::vector<Skate2DlcFreeSkates>& skate2_dlc_free_list() {
+    static std::vector<Skate2DlcFreeSkates> list;
+    return list;
+}
+inline std::vector<District>& skate2_dlc_districts() {
+    static std::vector<District> list;
+    return list;
+}
+inline void set_skate2_dlc_free_skates(std::vector<Skate2DlcFreeSkates> worlds) {
+    skate2_dlc_districts().clear();
+    skate2_dlc_free_list() = std::move(worlds);
+    for (const auto& world : skate2_dlc_free_list()) {
+        District district{};
+        district.map_stem = world.stem;
+        for (std::size_t i = 0; i < world.names.size() && i < district.locations.size(); ++i) district.locations[i] = world.names[i];
+        district.whole = world.whole;
+        skate2_dlc_districts().push_back(district);
+    }
+}
 // visit(district, name) for every free skate location this install has.
 template <class Visit>
 void each_location(Visit&& visit) {
-    for (const District& district : districts) {
+    const auto one = [&](const District& district) {
         bool any = false;
         for (const std::string_view name : district.locations)
             if (location_available(district, name)) any = true, visit(district, name);
         if (any && !district.whole.empty()) visit(district, district.whole); // ==== whole-map free skates ==== with a place of the map
-    }
+    };
+    for (const District& district : districts) one(district);
+    for (const District& district : skate2_dlc_districts()) one(district); // ==== skate 2 dlc ====
     for (const District& district : custom_free_districts()) visit(district, district.locations[0]); // ==== custom map free skates ====
 }
 // ==== whole-map free skates ==== the district a whole-map place covers; nullptr when the name is not one
 inline const District* whole_district(std::string_view name) {
     for (const District& district : districts)
+        if (!district.whole.empty() && district.whole == name) return &district;
+    for (const District& district : skate2_dlc_districts()) // ==== skate 2 dlc ====
         if (!district.whole.empty() && district.whole == name) return &district;
     return nullptr;
 }
@@ -619,6 +651,10 @@ inline std::string free_skate_title(std::string_view name) {
     if (name == "whole_industrial") return "All of Industrial";
     if (name == "whole_sanvanelona") return "All of New San Van";
     if (name == "whole_sanvanelonaskate1") return "All of San Van";
+    for (const auto& world : skate2_dlc_free_list()) { // ==== skate 2 dlc ==== a DLC world's places: the world's title
+        if (name == world.whole) return "All of " + world.title;
+        for (const auto& place : world.names) if (name == place) return world.title;
+    }
     return {};
 }
 // The world (db.big WorldStream) of a map this port knows online; empty for a custom map.
@@ -629,6 +665,7 @@ inline std::string world_of(std::string_view map_stem) {
     if (map_stem == "skateschool") return "DIST_SkateSchool";
     if (map_stem == "sanvanelona") return std::string(skate3::assets::kSkate2WorldStem);
     if (map_stem == "sanvanelonaskate1") return std::string(skate3::assets::kSkate1WorldStem);
+    if (const auto* dlc = skate3::assets::find_skate2_dlc_world(map_stem)) return dlc->stream; // ==== skate 2 dlc ====
     return {};
 }
 
