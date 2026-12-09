@@ -9,6 +9,11 @@ LAUNCHER: THE .CEA PATCH RUNTIME REMOVED (2026-12-09, branch `remove-patch-runti
   Mods\SCE (the launcher no longer touches them). The TU3 trace mod uses the recomp's own XInput1_4.dll: unaffected.
 - RuntimePreparation lost patch_mods / patch_files / proxy_installed / not_applied; launch_snapshot capabilities lost
   memory-patch-cea-v1. Also no more rebuilt SCEPatchRuntime.dll showing as modified in worktrees.
+- Also (user: "your missing the removed mods that we got rid off in the launcher they still show up"): the Mods page no longer
+  makes BUILT IN cards for the [mods] switches the game does not list: clean_replays (unlisted 2026-12-08), regular_board_catch
+  and skater_trail (taken out; an older config.ini has them until the game's next start). gui/main_window.py
+  UNLISTED_BUILTIN_MODS; tests/test_mods_ui.py CONFIG carries two of them. HUD Colours / HUD Style / Movable HUD are still
+  three cards here (the game groups them as HUD Options).
 - Checks: launcher pytest 253/253 (CE main launcher venv); py_compile of the changed GUI / backend modules. Not run: a
   launcher.exe build (build.bat onefile) or a launch by hand.
 

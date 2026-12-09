@@ -57,6 +57,10 @@ CONFIG = """max_fps = 300
 graphics_overhaul = on
 # Media Controls: the game's music controls play your own music.
 media_controls = off
+# Clean Replays: unlisted in the game, so no card (UNLISTED_BUILTIN_MODS).
+clean_replays = on
+# Skater Trail: taken out of the game; an older config.ini still has it until the game's next start.
+skater_trail = off
 """
 
 

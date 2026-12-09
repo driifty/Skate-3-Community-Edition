@@ -33,6 +33,10 @@ from .tray import TrayController
 from .widgets import SettingsCard, ToggleSwitch, section_title, setting_row
 
 MOD_FILTERS = ("all", "enabled", "builtin", "installed")  # the Mods page's All / Enabled / Built in / Installed buttons
+# ==== mods list ==== [mods] switches the game's own Mods list does not show (modding/src/builtin_mods.cpp), so no card here either:
+# Clean Replays still runs but is unlisted (user, 2026-12-08); Regular Board Catch and Skater Trail were taken out (the game drops
+# their keys at its next start, playtest_config::retired_mod_keys; a config.ini read before that still has them).
+UNLISTED_BUILTIN_MODS = {"clean_replays", "regular_board_catch", "skater_trail"}
 
 
 class WorkerSignals(QObject):
@@ -758,14 +762,16 @@ class MainWindow(QMainWindow):
         self.clear_mod_details(); self.refresh()
 
     def _builtin_mods(self) -> list:
-        """The game's own mods: the [mods] switches of the config.ini beside the selected skate 3.exe (empty without one)."""
+        """The game's own mods: the [mods] switches of the config.ini beside the selected skate 3.exe (empty without one), less the
+        ones the game does not list (UNLISTED_BUILTIN_MODS)."""
         path = config_for(self.services.settings.get("game.executable"))
         if path is None or not path.is_file(): return []
         try:
             settings = GameSettings(path).load()
         except OSError:
             return []
-        return [m for section in settings.sections if section.name.lower() == "mods" for m in section.settings if m.kind == "switch"]
+        return [m for section in settings.sections if section.name.lower() == "mods" for m in section.settings
+                if m.kind == "switch" and m.key not in UNLISTED_BUILTIN_MODS]
 
     def _builtin_blocked(self, mod) -> bool:
         """The Weather mod draws only with the Graphics Overhaul on: while [mods] graphics_overhaul is off it is greyed out here as in the
