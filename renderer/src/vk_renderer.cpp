@@ -1024,12 +1024,17 @@ struct VulkanRenderer::Impl {
     bool weather_occl_draw = false;
     std::array<float, 16> weather_occl_matrix{};
     render::HostWeatherFrame weather_now;
-    VkImage weather_prev_colour = VK_NULL_HANDLE, weather_prev_depth = VK_NULL_HANDLE;
-    VkDeviceMemory weather_prev_colour_memory = VK_NULL_HANDLE, weather_prev_depth_memory = VK_NULL_HANDLE;
-    VkImageView weather_prev_colour_view = VK_NULL_HANDLE, weather_prev_depth_view = VK_NULL_HANDLE;
+    // The wet ground's reflections read the previous frame's picture and depth (map bindings 21 / 22): a pair per frame slot. The frame
+    // in slot f writes pair f (its picture copied in; its depth resolved straight into it when multisampled and nothing else wants the
+    // resolved depth, else copied) and reads pair 1 - f (map set f's bindings), with the view-projection and validity that pair was
+    // written with (==== weather ==== cost: no depth copy in the playtest's multisampled frames; a skipped frame cannot mismatch them).
+    std::array<VkImage, frames_in_flight> weather_prev_colour{}, weather_prev_depth{};
+    std::array<VkDeviceMemory, frames_in_flight> weather_prev_colour_memory{}, weather_prev_depth_memory{};
+    std::array<VkImageView, frames_in_flight> weather_prev_colour_view{}, weather_prev_depth_view{};
     Extent weather_prev_size{};
-    bool weather_history_valid = false;
-    std::array<float, 16> weather_prev_vp{};
+    std::array<bool, frames_in_flight> weather_history_valid{};
+    std::array<std::array<float, 16>, frames_in_flight> weather_prev_vp{};
+    bool weather_depth_direct = false; // this frame's scene pass resolves its depth into pair `frame` (record_weather_history)
     VkDescriptorSetLayout weather_set_layout = VK_NULL_HANDLE;
     VkPipelineLayout weather_layout = VK_NULL_HANDLE;
     VkDescriptorPool weather_pool = VK_NULL_HANDLE;
@@ -2989,21 +2994,31 @@ struct VulkanRenderer::Impl {
         write_map_shadow_descriptors();
         std::cout << "WEATHER shoe print " << t.width << "x" << t.height << " from the Weather pack\n";
     }
+    void destroy_weather_history() {
+        for (std::size_t f = 0; f < frames_in_flight; ++f) {
+            destroy_image(weather_prev_colour[f], weather_prev_colour_memory[f], weather_prev_colour_view[f]);
+            destroy_image(weather_prev_depth[f], weather_prev_depth_memory[f], weather_prev_depth_view[f]);
+            weather_history_valid[f] = false;
+        }
+    }
+    // Both pairs (at rest: the picture SHADER_READ_ONLY, the depth DEPTH_STENCIL_READ_ONLY; the depth is also a resolve target)
     void create_weather_history(Extent size) {
-        destroy_image(weather_prev_colour, weather_prev_colour_memory, weather_prev_colour_view);
-        destroy_image(weather_prev_depth, weather_prev_depth_memory, weather_prev_depth_view);
-        make_image(size, render_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
-                   weather_prev_colour, weather_prev_colour_memory, weather_prev_colour_view);
-        make_image(size, depth_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT,
-                   weather_prev_depth, weather_prev_depth_memory, weather_prev_depth_view);
+        destroy_weather_history();
+        for (std::size_t f = 0; f < frames_in_flight; ++f) {
+            make_image(size, render_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                       weather_prev_colour[f], weather_prev_colour_memory[f], weather_prev_colour_view[f]);
+            make_image(size, depth_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                       VK_IMAGE_ASPECT_DEPTH_BIT, weather_prev_depth[f], weather_prev_depth_memory[f], weather_prev_depth_view[f]);
+        }
         one_time_submit([&](VkCommandBuffer cb) {
-            image_barrier(cb, weather_prev_colour, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            image_barrier(cb, weather_prev_depth, VK_IMAGE_ASPECT_DEPTH_BIT, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+            for (std::size_t f = 0; f < frames_in_flight; ++f) {
+                image_barrier(cb, weather_prev_colour[f], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
+                              VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                image_barrier(cb, weather_prev_depth[f], VK_IMAGE_ASPECT_DEPTH_BIT, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
+                              VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+            }
         });
         weather_prev_size = size;
-        weather_history_valid = false;
     }
     void destroy_weather_resources() {
         for (VkPipeline* pipeline : {&weather_fall_pipeline, &weather_bolt_pipeline, &weather_splash_pipeline})
@@ -3027,10 +3042,8 @@ struct VulkanRenderer::Impl {
         for (auto& b : weather_bolt_vertices) destroy(b);
         if (weather_occl_depth_view) { vkDestroyImageView(device, weather_occl_depth_view, nullptr); weather_occl_depth_view = VK_NULL_HANDLE; }
         destroy_image(weather_occl_image, weather_occl_memory, weather_occl_ds_view);
-        destroy_image(weather_prev_colour, weather_prev_colour_memory, weather_prev_colour_view);
-        destroy_image(weather_prev_depth, weather_prev_depth_memory, weather_prev_depth_view);
+        destroy_weather_history();
         weather_occl = {};
-        weather_history_valid = false;
         weather_pipelines_tried = false;
     }
     // This frame's weather (render/host_sky.hpp host_weather: none for a picture or in Performance Mode), the occlusion map's square
@@ -3162,45 +3175,58 @@ struct VulkanRenderer::Impl {
                       << " draws, " << triangles << " triangles\n";
         }
     }
-    // After the scene pass: its picture and depth (stored, or resolved into park_depth_image when multisampled) into the previous-frame
-    // images the next frame's wet ground reflects (host_weather_ssr). Both come back to the layouts the passes after expect.
+    // After the scene pass: this frame's pair (weather_prev_*[frame]), which the next frame's wet ground reflects (host_weather_ssr):
+    // the picture copied in; the depth already resolved into it (weather_depth_direct: the scene pass's resolve target) or copied from
+    // the stored / resolved scene depth. Every image comes back to the layout the passes after expect (the pair to its resting layouts).
     void record_weather_history(VkCommandBuffer cb, VkExtent2D internal, const FrameParams& p) {
-        const VkImage depth_source = msaa_image ? park_depth_image : depth_image;
-        if (!depth_source) { weather_history_valid = false; return; }
-        if (weather_prev_size.width != internal.width || weather_prev_size.height != internal.height) {
-            weather_history_valid = false; // recreated between frames (ensure_render_targets): skip this one
-            return;
-        }
+        const bool direct = weather_depth_direct;
+        weather_depth_direct = false;
+        const VkImage depth_source = direct ? VK_NULL_HANDLE : msaa_image ? park_depth_image : depth_image;
+        weather_history_valid[frame] = false;
+        if (!direct && !depth_source) return;
+        if (weather_prev_size.width != internal.width || weather_prev_size.height != internal.height)
+            return; // recreated between frames (ensure_render_targets): skip this one (direct needs the size too: never set then)
         constexpr VkPipelineStageFlags2 copy = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
         constexpr VkPipelineStageFlags2 tests = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
         constexpr VkPipelineStageFlags2 after = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         constexpr VkAccessFlags2 any = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        const VkImage colour_to = weather_prev_colour[frame], depth_to = weather_prev_depth[frame];
         image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, copy, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        image_barrier(cb, depth_source, VK_IMAGE_ASPECT_DEPTH_BIT, tests | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                      VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                      copy, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        image_barrier(cb, weather_prev_colour, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+        image_barrier(cb, colour_to, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        image_barrier(cb, weather_prev_depth, VK_IMAGE_ASPECT_DEPTH_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        if (!direct) {
+            image_barrier(cb, depth_source, VK_IMAGE_ASPECT_DEPTH_BIT, tests | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                          copy, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            image_barrier(cb, depth_to, VK_IMAGE_ASPECT_DEPTH_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                          VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        }
         VkImageCopy region{};
         region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         region.dstSubresource = region.srcSubresource;
         region.extent = {internal.width, internal.height, 1};
-        vkCmdCopyImage(cb, colour_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, weather_prev_colour, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-        region.srcSubresource.aspectMask = region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-        vkCmdCopyImage(cb, depth_source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, weather_prev_depth, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        vkCmdCopyImage(cb, colour_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, colour_to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        if (!direct) {
+            region.srcSubresource.aspectMask = region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+            vkCmdCopyImage(cb, depth_source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, depth_to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        }
         image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT, copy, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                       after, any, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-        image_barrier(cb, depth_source, VK_IMAGE_ASPECT_DEPTH_BIT, copy, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                      after, any, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
-        image_barrier(cb, weather_prev_colour, VK_IMAGE_ASPECT_COLOR_BIT, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        image_barrier(cb, colour_to, VK_IMAGE_ASPECT_COLOR_BIT, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        image_barrier(cb, weather_prev_depth, VK_IMAGE_ASPECT_DEPTH_BIT, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
-        std::memcpy(weather_prev_vp.data(), p.view_projection.data(), sizeof(float) * 16);
-        weather_history_valid = true;
+        if (direct) { // the scene pass's depth resolve wrote it (COLOR_ATTACHMENT_OUTPUT, as resolves are)
+            image_barrier(cb, depth_to, VK_IMAGE_ASPECT_DEPTH_BIT, tests | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+        } else {
+            image_barrier(cb, depth_source, VK_IMAGE_ASPECT_DEPTH_BIT, copy, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                          after, any, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+            image_barrier(cb, depth_to, VK_IMAGE_ASPECT_DEPTH_BIT, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+        }
+        std::memcpy(weather_prev_vp[frame].data(), p.view_projection.data(), sizeof(float) * 16);
+        weather_history_valid[frame] = true;
     }
     // ==== weather ==== this frame's weather into the frame block (map.frag host_weather_*) and the drops' block, and the bolt's quads.
     // The overcast: the sun dimmed and the sky's light greyed (map.frag relights the baked world by them, or host_dynamic_light with
@@ -3286,7 +3312,7 @@ struct VulkanRenderer::Impl {
         u.host_weather[3] = w.flash;
         u.host_weather_ground[0] = w.snow;
         u.host_weather_ground[1] = w.wet;
-        u.host_weather_ground[2] = weather_history_valid && !(weather_parts_off() & 1u) ? 1.f : 0.f;
+        u.host_weather_ground[2] = weather_history_valid[(frame + 1) % frames_in_flight] && !(weather_parts_off() & 1u) ? 1.f : 0.f; // the other slot's pair (the last frame's)
         u.host_weather_ground[3] = i;
         for (std::size_t c = 0; c < 3; ++c) u.host_weather_sky[c] = cloud[c];
         u.host_weather_sky[3] = weight > 0.f ? std::clamp(w.cover, 0.f, 1.f) * o / weight : 0.f;
@@ -3320,7 +3346,7 @@ struct VulkanRenderer::Impl {
             static const float debug = [] { char* v = nullptr; std::size_t n = 0; float d = 0.f; if (_dupenv_s(&v, &n, "SKATE3_WEATHER_DEBUG") == 0 && v) d = static_cast<float>(std::atoi(v)); std::free(v); return d; }();
             u.host_weather_haze[3] = debug;
         }
-        std::memcpy(u.host_prev_view_projection, weather_prev_vp.data(), sizeof u.host_prev_view_projection);
+        std::memcpy(u.host_prev_view_projection, weather_prev_vp[(frame + 1) % frames_in_flight].data(), sizeof u.host_prev_view_projection);
         // (the overcast relights the baked world in map.frag's weather block; with Dynamic Lighting on, host_dynamic_light does it)
         if (!weather_ubo_mapped) return;
         WeatherUniform d{};
@@ -4220,8 +4246,6 @@ struct VulkanRenderer::Impl {
         const VkDescriptorImageInfo water{VK_NULL_HANDLE, water_reflection_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         const VkDescriptorImageInfo shore{VK_NULL_HANDLE, ocean_shore_textures.back().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         const VkDescriptorImageInfo weather_occlusion{VK_NULL_HANDLE, weather_occl_depth_view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-        const VkDescriptorImageInfo weather_colour{VK_NULL_HANDLE, weather_prev_colour_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        const VkDescriptorImageInfo weather_depth{VK_NULL_HANDLE, weather_prev_depth_view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
         const VkDescriptorImageInfo weather_tracks_info{VK_NULL_HANDLE, weather_track_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         const VkDescriptorImageInfo weather_print_info{VK_NULL_HANDLE, weather_print_textures.empty() ? VK_NULL_HANDLE : weather_print_textures.back().view,
                                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -4229,8 +4253,13 @@ struct VulkanRenderer::Impl {
         const VkWriteDescriptorSet frame_write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, map_frame_set, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
                                                nullptr, &frame_block, nullptr};
         vkUpdateDescriptorSets(device, 1, &frame_write, 0, nullptr);
-        for (const VkDescriptorSet set : map_sets) { // every frame's set (callers have waited for the device)
+        for (std::size_t slot = 0; slot < map_sets.size(); ++slot) { // every frame's set (callers have waited for the device)
+        const VkDescriptorSet set = map_sets[slot];
         if (!set) continue;
+        // ==== weather ==== the wet ground's reflections: the other slot's pair (the previous frame's picture and depth)
+        const std::size_t other = (slot + 1) % frames_in_flight;
+        const VkDescriptorImageInfo weather_colour{VK_NULL_HANDLE, weather_prev_colour_view[other], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkDescriptorImageInfo weather_depth{VK_NULL_HANDLE, weather_prev_depth_view[other], VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
         const auto image = [&](std::uint32_t binding, VkDescriptorType type, const VkDescriptorImageInfo* info) {
             return VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, binding, 0, 1, type, info, nullptr, nullptr};
         };
@@ -7956,7 +7985,8 @@ struct VulkanRenderer::Impl {
     std::uint32_t map_frame_off(const ShadowUniform& u, bool glass_response) const {
         enum : std::uint32_t {detail = 1, refinements = 2, skin = 4, lamps = 8, sky = 16, glow = 32, paint_glow = 64, atmosphere = 128,
                               dynamic = 256, water_planes = 512, live_reflect = 1024, ocean = 2048, ocean_foam = 4096, caustics = 8192,
-                              glitter = 16384, whitecaps = 32768, fine_waves = 65536, crest = 131072, programs = 262144, weather = 524288};
+                              glitter = 16384, whitecaps = 32768, fine_waves = 65536, crest = 131072, programs = 262144, weather = 524288,
+                              weather_wet = 1048576, weather_snow = 2097152};
         std::uint32_t off = 0;
         if (u.host_glow_params[3] <= 0.5f) off |= detail;                     // host_detail: host_glow_params.w > 0.5
         if (u.host_atmos[3] <= 0.f && !glass_response) off |= refinements;   // host_scene_refinements(): host_atmos.w > 0; glass: pc.extra.w
@@ -7984,6 +8014,8 @@ struct VulkanRenderer::Impl {
         if (!(water & 64u)) off |= crest;
         if (u.host_water[3] & 1u) off |= programs; // ==== performance mode ==== no translated world program runs (host_water.w)
         if (u.host_weather[1] <= 0.f && u.host_weather_ground[0] <= 0.f && u.host_weather_ground[1] <= 0.f && u.host_weather_extra[3] <= 0.f) off |= weather; // ==== weather ==== host_weather.y
+        if (u.host_weather_ground[1] <= 0.f && u.host_weather_extra[3] <= 0.f) off |= weather_wet; // no wet ground, no puddles (map.frag OFF_WEATHER_WET)
+        if (u.host_weather_ground[0] <= 0.f) off |= weather_snow;                                   // no snow lying (OFF_WEATHER_SNOW)
         return off;
     }
     // Before draw_scene records: this frame's variant when it is compiled, else the base set (and the variant's compile starts). A
@@ -9550,13 +9582,27 @@ struct VulkanRenderer::Impl {
         // single-sampled, resolved into park_depth_image when multisampled.
         const bool park_post = park_post_on(p);
         const bool ambient_occlusion = ao_on(p, park_post); // HOST: the Skater XL maps' AO reads the depth after the pass
-        // ==== weather ==== the wet ground reflects the previous frame's picture: this pass's picture and depth are copied after it
-        const bool weather_ssr = !offscreen && weather_now.watery() && weather_prev_colour && p.map_view == MapView::lit && !(weather_parts_off() & 8u) &&
-                                 (!msaa_image || park_depth_image);
+        // ==== weather ==== the wet ground reflects the previous frame's picture: this pass's picture and depth go into this slot's pair
+        // after it (record_weather_history). Multisampled with nothing else wanting the resolved depth (the playtest's case): the
+        // pass resolves its depth straight into the pair (no copy).
+        const bool weather_sized = weather_prev_size.width == internal.width && weather_prev_size.height == internal.height;
+        const bool weather_direct = msaa_image && !park_post && !ambient_occlusion && weather_sized && weather_prev_depth[frame];
+        const bool weather_ssr = !offscreen && weather_now.watery() && weather_prev_colour[frame] && p.map_view == MapView::lit && !(weather_parts_off() & 8u) &&
+                                 (!msaa_image || park_depth_image || weather_direct);
+        weather_depth_direct = weather_ssr && weather_direct;
         if (!park_post) park_prev_valid = false; // the blur matrices restart from a still camera when set 286 resumes
         if (park_post || ambient_occlusion || weather_ssr) {
             if (!msaa_image) depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            else if (park_depth_image) {
+            else if (weather_depth_direct) {
+                // (the pair's depth was last read by the previous frame's fragments; its old contents are not kept)
+                image_barrier(cb, weather_prev_depth[frame], VK_IMAGE_ASPECT_DEPTH_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                              VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                              VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                              VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+                depth.resolveMode = park_depth_resolve; // (MIN, as before: SAMPLE_ZERO shows thin things, the string lights, in the reflections)
+                depth.resolveImageView = weather_prev_depth_view[frame];
+                depth.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            } else if (park_depth_image) {
                 image_barrier(cb, park_depth_image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT,
                               VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                               VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
@@ -10088,7 +10134,7 @@ struct VulkanRenderer::Impl {
         }
         vkCmdEndRendering(cb); // scene (resolved into colour_image when multisampled)
         if (weather_ssr) record_weather_history(cb, internal, p); // ==== weather ====
-        else if (!offscreen) weather_history_valid = false;
+        else if (!offscreen) weather_history_valid[frame] = false; // (this slot's pair not written: the next frame reflects nothing)
         if (paint_bloom) record_paint_emission(cb,p,internal);
         checkpoint(16);
         if (ambient_occlusion) record_ambient_occlusion(cb, p, internal);

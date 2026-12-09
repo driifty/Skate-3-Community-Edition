@@ -147,7 +147,8 @@ layout(set = 1, binding = 0, std140) uniform ShadowFrame { // set 1: the frame b
     vec4 host_snow_ground;    // xyz its normal (unit, up), w d: the ground is n . x = d
     vec4 host_snow_reach;     // xy round world X / Z, z within (m), w 1 = known
     uvec4 host_weather_parts; // x SKATE3_WEATHER_PARTS (diagnostic, each part's cost): 32 no sky-cover lookups (open), 64 no wet
-                              // ground, 128 no overcast relight (vk_renderer.cpp weather_parts_off)
+                              // ground, 128 no overcast relight, 1024 no cloud fallback, 2048 no ripples / bump, 4096 no puddle
+                              // field, 8192 no march through the snow's layer (vk_renderer.cpp weather_parts_off)
 } s3_frame;
 
 // ==== skate 2 world ==== Skate 2's per-vertex fog (the Rust port's compute_fog_factor, environment_shading.rs): f = clamp(distance x
@@ -258,7 +259,11 @@ const uint OFF_DETAIL = 1u, OFF_REFINEMENTS = 2u, OFF_SKIN = 4u, OFF_LAMPS = 8u,
            OFF_OCEAN = 2048u, OFF_OCEAN_FOAM = 4096u, OFF_CAUSTICS = 8192u, OFF_GLITTER = 16384u, OFF_WHITECAPS = 32768u,
            OFF_FINE_WAVES = 65536u, OFF_CREST = 131072u, // the Water section's parts (host_water.x)
            OFF_PROGRAMS = 262144u, // ==== performance mode ==== the translated world programs but the sky's (host_water.w & 1)
-           OFF_WEATHER = 524288u; // ==== weather ==== every weather block (host_weather.y == 0)
+           OFF_WEATHER = 524288u, // ==== weather ==== every weather block (host_weather.y == 0)
+           // ==== weather ==== its two heavy blocks on their own (a rain frame's shader without the snow's, a snow frame's without the
+           // rain's: fewer registers): the wet ground (host_weather_ground.y, host_weather_extra.w; its reflections, ripples, puddles)
+           // and the lying snow (host_weather_ground.x; its cover, the layer's march, the prints, the characters' burial)
+           OFF_WEATHER_WET = 1048576u, OFF_WEATHER_SNOW = 2097152u;
 // TU3's sky effect program (sky_defaultPS): Performance Mode keeps it, and the water's (s3_performance_keeps)
 const uint S3_SKY_PROGRAM = 1084421269u;
 // the plain path's light L (lit^2 x the exposures) brought to the programs': LIGHT x L^CONTRAST (fitted, see its use)
@@ -1165,6 +1170,7 @@ vec3 host_weather_ssr(vec3 p, vec3 r, float spread, int steps, float growth, out
             break;
         }
         last = t;
+        if (last >= 45.0) break; // (any hit further along, at 45 m or more, fades to nothing: found below)
         t += dt;
         dt *= growth;
     }
@@ -1711,7 +1717,7 @@ void main() {
 #ifdef SKATE3_NATIVE_CHARACTER
     // ==== weather ==== what stands in the lying snow's layer (the wheels, the shoes) is buried in it: host_snow_buries. (p's pixel
     // size: a face toward the eye moves about this far a pixel along each of two axes)
-    if (s3_on(OFF_WEATHER) && pc.mode.x == VIEW_LIT) {
+    if (s3_on(OFF_WEATHER) && s3_on(OFF_WEATHER_SNOW) && pc.mode.x == VIEW_LIT) {
         const float snow_pixel = length(fwidth(world_position)) * 0.7071;
         if (host_snow_buries(world_position, snow_pixel)) discard;
     }
@@ -2874,7 +2880,7 @@ void main() {
             // After Rain (2026-12-08, user: "it should basically be fully dried up ... have intermittant puddles"): the film of water
             // has dried (wet 0); puddles stay in the high places of the puddle field on flat open ground, as many as its Wetness
             const float pools = ground ? s3_frame.host_weather_extra.w * shelter : 0.0;
-            if ((wet > 0.0 || pools > 0.0) && (s3_frame.host_weather_parts.x & 64u) == 0u) {
+            if (s3_on(OFF_WEATHER_WET) && (wet > 0.0 || pools > 0.0) && (s3_frame.host_weather_parts.x & 64u) == 0u) {
                 // Water runs off a slope: the steeper it is (tilt 0 flat .. 1 at about 40 degrees) the more it is wet only in patches,
                 // runnels stretched down the slope, with no standing water (user, 2026-12-05: "slopes should get spotty rain scale it
                 // based on the slop like angle"). Flat ground: soaked evenly, standing water in the low patches of a noise (more of it
@@ -2892,7 +2898,7 @@ void main() {
                 const float flat_up = smoothstep(0.975, 0.995, wn.y);
                 // the puddle field (render/weather.hpp WeatherSystem::puddle_field has the same numbers, for the spray: keep them in step);
                 // read only where it can show (flat_up, After Rain's damp edges from 0.965): ==== weather ==== cost, walls and slopes skip it
-                const float field = wn.y > 0.965 ? wx_fbm(world_position.xz * 0.16) + 0.25 * wx_noise(world_position.xz * 1.3) : 0.0;
+                const float field = wn.y > 0.965 && (s3_frame.host_weather_parts.x & 4096u) == 0u ? wx_fbm(world_position.xz * 0.16) + 0.25 * wx_noise(world_position.xz * 1.3) : 0.0;
                 float puddle = flat_up * smoothstep(0.64, 0.71, field + 0.22 * (s3_frame.host_weather_ground.y - 1.0) + 0.1 * s3_frame.host_weather_ground.w) * wet;
                 if (pools > 0.0) {
                     // After Rain's: where the field passes the Wetness's level (WeatherSystem::puddle_threshold / puddle_at: about 2 % of
@@ -2915,12 +2921,14 @@ void main() {
                 if (film * 0.85 > 0.03) {
                     // the reflecting surface: rain rings in the water, a little unevenness on the rest
                     vec3 rn = wn;
-                    if (puddle > 0.0 && s3_frame.host_weather.x >= 2.0) {
-                        const vec2 slope = host_rain_ripples(world_position.xz, s3_frame.host_weather.z, 0.6 + 0.8 * s3_frame.host_weather_ground.w) * s3_frame.host_weather_extra.x;
-                        rn = normalize(rn - vec3(slope.x, 0.0, slope.y) * puddle);
+                    if ((s3_frame.host_weather_parts.x & 2048u) == 0u) { // (SKATE3_WEATHER_PARTS 2048 leaves these out)
+                        if (puddle > 0.0 && s3_frame.host_weather.x >= 2.0) {
+                            const vec2 slope = host_rain_ripples(world_position.xz, s3_frame.host_weather.z, 0.6 + 0.8 * s3_frame.host_weather_ground.w) * s3_frame.host_weather_extra.x;
+                            rn = normalize(rn - vec3(slope.x, 0.0, slope.y) * puddle);
+                        }
+                        const vec2 bump = vec2(wx_noise(world_position.xz * 3.1), wx_noise(world_position.xz * 3.1 + 7.7)) - 0.5;
+                        rn = normalize(rn + vec3(bump.x, 0.0, bump.y) * (0.035 * (1.0 - puddle)));
                     }
-                    const vec2 bump = vec2(wx_noise(world_position.xz * 3.1), wx_noise(world_position.xz * 3.1 + 7.7)) - 0.5;
-                    rn = normalize(rn + vec3(bump.x, 0.0, bump.y) * (0.035 * (1.0 - puddle)));
                     vec3 r = reflect(-to_camera, rn);
                     r.y = max(r.y, 0.02);
                     r = normalize(r);
@@ -2938,7 +2946,7 @@ void main() {
                         // where the ray leaves the picture: the live cube (Live Reflections), else the clouds (not looked up where the
                         // picture has the whole of it)
                         vec3 away = vec3(0.0);
-                        if (found < 1.0)
+                        if (found < 1.0 && (s3_frame.host_weather_parts.x & 1024u) == 0u)
                             away = s3_host_live_reflect ? textureLod(samplerCube(host_reflect_map, samplers[2]), r, 1.0 + 3.0 * (1.0 - puddle)).rgb
                                                         : host_weather_clouds(s3_frame.host_weather_fog.rgb, r);
                         lin = mix(lin, host_tone_in(mix(away, seen, found)), clamp(strength, 0.0, 1.0));
@@ -2947,7 +2955,7 @@ void main() {
                 colour = tone_out(lin);
             }
             const float lying = ground ? s3_frame.host_weather_ground.x : 0.0;
-            if (lying > 0.0 && up * open > 0.0) {
+            if (s3_on(OFF_WEATHER_SNOW) && lying > 0.0 && up * open > 0.0) {
                 // snow: where the sky is open above an upward face, broken up by a noise as it builds (a dusting first) and as it melts
                 // (host_snow_cover; specks a few pixels wide only)
                 const float near = 1.0 - clamp(length(fwidth(world_position.xz)) * 20.0, 0.0, 1.0);
@@ -2967,7 +2975,7 @@ void main() {
                 vec2 seen = world_position.xz; // where on the snow the eye ray lands
                 float track = host_snow_cut(seen, print_lod);
                 vec3 snow_n = vec3(0.0, 1.0, 0.0);
-                if (depth > 0.004 && s3_frame.host_weather_tracks.w > 0.0) {
+                if (depth > 0.004 && s3_frame.host_weather_tracks.w > 0.0 && (s3_frame.host_weather_parts.x & 8192u) == 0u) {
                     const vec3 v = (world_position - pc.camera_position.xyz) / max(eye_distance, 1e-3);
                     const float down = max(-dot(v, wn), 0.04);
                     const vec3 top = world_position - v * (depth / down); // where the ray enters the layer
