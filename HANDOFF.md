@@ -393,7 +393,8 @@ HUD STYLE MOD (2026-12-09, branch `new-mods` after CE main b28c3e97, the CE New 
   Skate 1's film strip uses a clip-depth mask the renderer does not do; no Skate 1 bail animation (the published state has no bail).
 - Checks run: ctest -E world_query_candidate 256/256; mods_check with SKATE1_DATA (Skate 2 and Skate 1 blocks pass); hidden runs:
   free skate tricks and Party Play 1-Up / S.K.A.T.E. with each HUD; video in the CE notes folder ce-new-mods\hud_style_video.mp4.
-- State: committed on `new-mods` (not merged; CE main merges only on the user's word).
+- State: d01706f6 on `new-mods`, MERGED into CE main dabba6ce (ff after merging CE main 9c9c9759 in; the user's "Merge it",
+  2026-12-09; ctest 256/256; not pushed). Back to retail: HUD = Skate 3 (or the mod off).
 
 CUSTOM FONT MOD (2026-12-08, branch `new-mods` after b388574e, the CE New Mods session; user: "new mod allow the user to swap in any
   font and font size they want, the font should bable to load from any font type eh ttf otf or any other common standards"; answers:
