@@ -802,6 +802,10 @@ public:
         // "online:free:<name>" under Freeskate Locations' Custom Maps
         struct CustomFree{std::string name,title;};
         std::vector<CustomFree> custom_free;
+        // ==== whole-map free skates ==== the places that are all of a map (online_play.hpp District::whole): `world` the district's
+        // (DIST_*), San Vanelona's or San Van's world; rows "online:free:<name>", first in their district's list
+        struct Whole{std::string name,world,title;};
+        std::vector<Whole> whole;
     };
     // ==== game filter ==== (user 2026-12-09: "allow on the online challenge map/spot battle to do filter by game like eg filter by
     // like skate 1 skate 2 skate 3 or custom maps") which game's places the Online Challenge Map lists: 0 every game, 1 Skate 1 (San
@@ -905,8 +909,17 @@ public:
                 }
                 listing.items.push_back(header("ID_MAP_COMMAND_FREESKATE_LOCATIONS"));
                 const std::size_t locations_from=listing.items.size();
+                // ==== whole-map free skates ==== a map's "All of ..." row, first in its list (its name or its world)
+                const auto whole_row=[&](std::string_view key,const std::string& what)->std::optional<Item>{
+                    for(const auto& w:online.whole)if(iequals(w.world,key)||w.name==key){
+                        Item row;row.mission_id="online:free:"+w.name;row.text=text(w.title);
+                        row.description=text(w.title+": an online free skate of the whole "+what+", no play area. Only Community Edition players can join.");
+                        row.map_icon="teleport";place(row);
+                        return row;}
+                    return std::nullopt;};
                 if(shown(3))for(const auto& [world,helper]:free_districts){
                     Item district;district.text=text(district_title(world));district.helper=text(std::string(helper));
+                    if(auto whole=whole_row(world,"district"))district.children.push_back(std::move(*whole));
                     for(const auto& location:online.free_skate){
                         if(!iequals(location.world,world))continue;
                         const auto* m=catalog_.find(location.name);
@@ -931,6 +944,7 @@ public:
                     for(const auto& p:online.skate2)if(p.net_type==8)places.push_back(&p);
                     std::stable_sort(places.begin(),places.end(),[&](const auto* a,const auto* b){return by_title(text(a->title),text(b->title));});
                     Item district;district.text=text(std::string(kNewSanVan));district.helper=text("Skate 2's San Vanelona: free skate with Skate 2 PC port players");
+                    if(auto whole=whole_row("whole_sanvanelona","map (Skate 2 PC port players are not in it)"))district.children.push_back(std::move(*whole));
                     for(const auto* p:places){
                         Item row;row.mission_id="online:free:"+p->name;row.text=text(p->title);
                         row.description=text(p->area+", New San Van (Skate 2). An online free skate with Skate 2 PC port players.");
@@ -948,6 +962,7 @@ public:
                         district.children.push_back(std::move(row));
                     }
                     std::stable_sort(district.children.begin(),district.children.end(),[&](const Item& a,const Item& b){return by_title(a.text,b.text);});
+                    if(auto whole=whole_row("whole_sanvanelonaskate1","map");whole&&!district.children.empty())district.children.insert(district.children.begin(),std::move(*whole));
                     if(!district.children.empty())listing.items.push_back(std::move(district));
                 }
                 if(shown(4)){ // ==== custom map free skates ==== each custom map, the whole of it (user 2026-12-09), after San Van's

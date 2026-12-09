@@ -1,3 +1,18 @@
+ONLINE: WHOLE-MAP FREE SKATES ("ALL OF INDUSTRIAL", "ALL OF NEW SAN VAN" ...) (2026-12-09, branch `online-sync` from CE main 57724b8f,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "can you add a option as well in the freeskates to allow full
+  maps/districts eg like skate 2 is a full map you can skate around all of it online same with like industrial district"). Details:
+  research/ONLINE.md "Whole-map free skates".
+- online_play.hpp District::whole (University, Downtown, Industrial, San Vanelona, San Van): visited by each_location, this port's
+  own key, no play area, arrival at the map's first location (whole_anchor); mission_host.hpp: an "All of ..." row first in each
+  district's / New San Van's / San Van's list; main.cpp: OnlineMap::whole, the arrival through whole_anchor.
+- Checks: hidden run: All of University listed; All of Industrial created from University, travelled, arrived at the Docks, no play
+  area; ctest online_places_tests, -E world_query_candidate 255/255. NOT RUN: a second player, the San Van / New San Van ones.
+- Also found (not done): Skate 2's DLC is on this PC (skate 2 data\dlc: Classic pack = Community Center / School / Parkade, Dyrdek's
+  Fantasy Plaza, Maloof Money Cup, + unlock-only packs) but CE reads none of it (Skate2Database opens db.big only; the places
+  catalog keeps BAM_Sim.loc locations only; the Skate 2 world loader knows SanVanelona only). The Rust port's crates/skate2-core
+  /src/dlc/dlc.rs loads the DLC vaults and locators; DLC games use the normal Skate 2 keys and net types.
+- State: committed on `online-sync`; NOT merged, NOT pushed.
+
 ONLINE CHALLENGE MAP: A GAME FILTER, CUSTOM MAPS IN THEIR TYPES' LISTS, A WHOLE-MAP FREE SKATE A CUSTOM MAP (2026-12-09, branch
   `online-sync` from CE main 9ea20aff, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "allow on the online challenge
   map/spot battle to do filter by game like eg filter by like skate 1 skate 2 skate 3 or custom maps, also dont have a seperate tab

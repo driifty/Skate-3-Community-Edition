@@ -2187,3 +2187,24 @@ freeskate for it that is the entire map". HOST throughout (retail has none of it
   Example Plaza". Party Play map: one Versus tab, 181 challenges; the Game row: Skate 1 26, Skate 2 63, Skate 3 87, Custom
   Maps 5. ctest online_places_tests checks the custom places' keys, map, title and removal. ctest -E world_query_candidate 255/255.
 - NOT RUN: a second player joining a custom map's free skate (two games), travelling to it from another map, by hand on a pad.
+
+## Whole-map free skates: "All of ..." (2026-12-09, branch online-sync)
+
+User: "can you add a option as well in the freeskates to allow full maps/districts eg like skate 2 is a full map you can skate around
+all of it online same with like industrial district". HOST (retail's online free skates are areas of a district, each with a play
+area: miscload.big data/boundary/<location>.xml).
+
+- online_play.hpp `District::whole`: whole_university, whole_downtown, whole_industrial, whole_sanvanelona (Skate 2's world, with
+  the user's Skate 2), whole_sanvanelonaskate1 (San Van, with the user's Skate 1); none for Skate School (one place already).
+  `each_location` visits a map's whole place after its locations, when the install has one of them. Key: this port's own
+  (`free_skate_key`: "skate3-native/whole_<stem>"), so only Community Edition players meet in it (not the Skate 2 PC port's,
+  for New San Van too). No play area (no boundary of that name). Players arrive at the map's first location
+  (`whole_anchor`: University Central, Downtown Central, Industrial Docks, Waterfront, San Van's first), the slots as that place
+  lays them out. Titles "All of University" ... "All of New San Van", "All of San Van" (free_skate_title: the lobby line too).
+- mission_host.hpp: the row first in its district's list (Freeskate Locations > University District > All of University ...,
+  New San Van > All of New San Van, San Van > All of San Van); the Game filter treats it as its map's game.
+- Checked (hidden run, local 0.3.7 server): "All of University" first in University District's list; SKATE3_TEST_TELEPORT
+  online:free:whole_industrial@1 from University: "ONLINE travelling to DIST_Industrial", server "game 1 created: type 8",
+  "ONLINE arrival at whole_industrial slot 0 (-762.161, 1.89819, -216.535)" (the Docks), "ONLINE_BOUNDARY whole_industrial: no
+  play area". ctest online_places_tests (each whole place: own key, its map, an anchor, a title), -E world_query_candidate 255/255.
+- NOT RUN: a second player, All of New San Van / All of San Van, by hand.
