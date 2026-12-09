@@ -1919,6 +1919,24 @@ int main() {
                   "the Graphics Overhaul hands its old Debug Camera On to the game once and forgets it");
         }
 
+        // ==== classic worlds ==== Video Settings > Skate 1 & 2 Pedestrians / Traffic (main.cpp gives the setter): after the game's own
+        // rows, left / right switch them, each change reports both values
+        {
+            std::vector<std::pair<bool, bool>> saved;
+            options->set_classic_population(true, true, [&](bool peds, bool traffic) { saved.emplace_back(peds, traffic); });
+            open_entry(2);
+            print_shown("in Video Settings");
+            check(has(u"Skate 1 & 2 Pedestrians") && has(u"Skate 1 & 2 Traffic"), "Video Settings lists Skate 1 & 2 Pedestrians and Skate 1 & 2 Traffic");
+            for (int k = 0; k < 24 && saved.empty(); ++k) { press(assets::FeInput::right); if (saved.empty()) { press(assets::FeInput::left); press(assets::FeInput::down); } }
+            check(saved.size() == 1 && saved[0] == std::pair<bool, bool>(false, true) && !options->classic_pedestrians(),
+                  "right on Skate 1 & 2 Pedestrians switches it off (traffic stays on)");
+            press(assets::FeInput::right);
+            press(assets::FeInput::down);
+            press(assets::FeInput::right);
+            check(saved.size() == 3 && saved[2] == std::pair<bool, bool>(true, false) && options->classic_pedestrians() && !options->classic_traffic(),
+                  "the row under it switches the traffic");
+        }
+
         // ---- Enabled: switching a mod off on its page
         choices.clear();
         open_mod("HUD Colours");
