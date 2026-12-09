@@ -68,6 +68,24 @@ std::vector<std::string> skate2_free_roam_hulls();
 // characters, assets.rs clamp_file_name).
 WorldStreamLocation skate2_hull_location(const std::filesystem::path& data, std::string_view hull);
 
+// ==== skate 2 dlc ==== (user 2026-12-09: "the skate 2 dlc maps and challenges dont show up in party play or online") Skate 2's
+// downloadable packs, extracted: <Skate 2 data>/../dlc (any depth) holds each pack's BIGF .big (the launcher copies the user's
+// packs to gamedata/skate2/DLC beside gamedata/skate2/data). A pack's world is a world stream of the ordinary layout under
+// data/content/world/stream/<stream> (San Van Classic Pack: DLC_Community_Center, DLC_School, DLC_Parkade; DLC_Rob_Fantasy_Plaza;
+// DLC_MaloofMoneyCup), read by the district reader as San Vanelona's is. The map stem of a DLC world is its stream name.
+struct Skate2DlcWorld {
+    std::string stream;          // e.g. DLC_Community_Center (also the map stem)
+    std::string title;           // HOST: an English title for the lists ("Community Center")
+    std::filesystem::path pack;  // the .big holding the stream
+};
+std::vector<std::filesystem::path> skate2_dlc_packs();       // every pack .big this install has, sorted; empty without Skate 2
+std::vector<std::filesystem::path> skate2_dlc_packs(const std::filesystem::path& data); // the packs beside that Skate 2 data folder
+const std::vector<Skate2DlcWorld>& skate2_dlc_worlds();       // the packs' worlds, read once
+const Skate2DlcWorld* find_skate2_dlc_world(std::string_view map_stem); // case-insensitive; nullptr when none
+// A DLC world's start: its online free skate location (freeskate_online_*), else its first location. nullopt without locations
+// (DLC_MaloofMoneyCup's stream has no <stream>_Sim.loc).
+std::optional<DistrictStart> skate2_dlc_world_start(const std::vector<Skate2Location>& locations);
+
 // The sky dome and the water model of San Vanelona (miscboot.big). nullopt when the archive does not hold them; throws when they
 // do not read.
 std::optional<WorldSky> load_skate2_sky(const std::filesystem::path& data);

@@ -35,6 +35,9 @@ struct Place {
     // its RequiredChallengeHull groups in Skate 2's missions.big (the set the game loads with the challenge: Can You Spell GIRL's
     // table, rails and funbox), lower case, cut to 30 characters as the hull's group folder is (assets::skate2_hull_location)
     std::vector<std::string> hulls;
+    // ==== skate 2 dlc ==== the world the place is in: kSkate2WorldStem (San Vanelona), or a DLC world's stream (DLC_Community_Center
+    // ...: its <stream>_Sim.loc or its pack's global locators hold the location); `area` is then the DLC world's title
+    std::string world{skate3::assets::kSkate2WorldStem};
 };
 
 // Where player `slot` of an online game at a place starts.
@@ -122,22 +125,88 @@ inline const Catalog& catalog(std::shared_ptr<const skate3::missions::Skate2Data
                 }
             }
         } catch (const std::exception& e) { std::cout << "SKATE2_WORLD global locators unreadable (areas from Category): " << e.what() << '\n'; }
+        // ==== skate 2 dlc ==== the DLC worlds' own locations (<stream>_Sim.loc) and their packs' global locators
+        // (data/content/global_locators/<first 12 letters of the world>_[0x...].rx2: DLC_Communit_, DLC_Rob_Fant_, DLC_MaloofMo_)
+        struct DlcWorld { const skate3::assets::Skate2DlcWorld* world; std::vector<skate3::assets::Skate2Location> locations; };
+        std::vector<DlcWorld> dlc;
+        for (const auto& w : skate3::assets::skate2_dlc_worlds()) {
+            DlcWorld one{&w, {}};
+            try {
+                skate3::assets::WorldArchive archive(skate3::assets::WorldStreamLocation{w.pack, w.stream});
+                one.locations = skate3::assets::read_skate2_locations(archive);
+            } catch (const std::exception&) {} // (DLC_MaloofMoneyCup has no Sim.loc: its global locators only)
+            dlc.push_back(std::move(one));
+        }
+        std::unordered_map<std::string, const skate3::assets::Skate2DlcWorld*> dlc_locator_world; // lower-case locator name
+        for (const auto& pack : skate3::assets::skate2_dlc_packs(*data)) {
+            try {
+                const skate3::assets::BigArchive big(pack);
+                for (const auto& e : big.entries()) {
+                    std::string lower = e.path;
+                    for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (!lower.starts_with("data/content/global_locators/") || !lower.ends_with(".rx2")) continue;
+                    const std::string file = lower.substr(lower.find_last_of('/') + 1), prefix = file.substr(0, file.find("_["));
+                    const skate3::assets::Skate2DlcWorld* locator_world = nullptr;
+                    for (const auto& w : skate3::assets::skate2_dlc_worlds()) {
+                        std::string stream = w.stream;
+                        for (auto& c : stream) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        if (!prefix.empty() && stream.starts_with(prefix)) locator_world = &w;
+                    }
+                    for (auto& l : skate3::assets::parse_arena_locations(big.read(e))) {
+                        std::string key = l.name;
+                        for (auto& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        if (locator_world) dlc_locator_world.emplace(key, locator_world);
+                        built->global_locators.try_emplace(std::move(key), std::move(l));
+                    }
+                }
+            } catch (const std::exception& e) { std::cout << "SKATE2_DLC " << pack.filename().string() << ": global locators unreadable: " << e.what() << '\n'; }
+        }
+        std::size_t dlc_places = 0;
         std::vector<std::string> warnings;
         for (auto& g : skate3::missions::skate2_own_online_games(*db, &warnings)) {
             const auto* l = skate3::assets::find_skate2_location(locations, g.location);
-            if (!l) continue; // a location of another world (the training facility) or none
-            Place p{g.name, g.key, g.net_type, g.game_type, g.title_id, g.location, l->category, l->transform, {}};
+            std::string place_world(skate3::assets::kSkate2WorldStem), area = l ? l->category : std::string();
+            std::array<float, 16> transform = l ? l->transform : std::array<float, 16>{};
+            if (!l) { // ==== skate 2 dlc ==== a DLC world's location
+                bool found = false;
+                for (const auto& w : dlc)
+                    if (const auto* dl = skate3::assets::find_skate2_location(w.locations, g.location)) {
+                        place_world = w.world->stream, area = w.world->title, transform = dl->transform, found = true;
+                        break;
+                    }
+                if (!found) {
+                    std::string key = g.location;
+                    for (auto& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (const auto it = dlc_locator_world.find(key); it != dlc_locator_world.end()) {
+                        const auto& rows = built->global_locators.at(key).rows;
+                        for (int r = 0; r < 4; ++r)
+                            for (int c = 0; c < 3; ++c) transform[static_cast<std::size_t>(4 * r + c)] = rows[r][c];
+                        transform[15] = 1.f;
+                        place_world = it->second->stream, area = it->second->title, found = true;
+                    }
+                }
+                if (!found) continue; // a location of another world (the training facility) or none
+                ++dlc_places;
+            }
+            Place p{g.name, g.key, g.net_type, g.game_type, g.title_id, g.location, area, transform, {}, place_world};
             for (std::string h : g.hulls) {
                 h = h.substr(0, 30);
                 for (auto& c : h) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                 if (!h.empty()) p.hulls.push_back(std::move(h));
             }
-            if (const auto d = district_of.find(g.location); d != district_of.end()) p.area = d->second;
+            if (p.world != skate3::assets::kSkate2WorldStem) {} // (a DLC world's title)
+            else if (const auto d = district_of.find(g.location); d != district_of.end()) p.area = d->second;
             else if (p.area.size() > 5 && (p.area.starts_with("DIST_") || p.area.starts_with("dist_"))) p.area = p.area.substr(5);
             built->places.push_back(std::move(p));
         }
+        for (const auto& w : dlc) { // ==== skate 2 dlc ==== what each DLC world has (name and net type a place)
+            std::string line;
+            for (const auto& p : built->places) if (p.world == w.world->stream) line += " " + p.name + "(" + std::to_string(p.net_type) + ")";
+            std::cout << "SKATE2_DLC " << w.world->stream << " (" << w.world->pack.filename().string() << ", " << w.locations.size() << " locations):" << (line.empty() ? " no online places" : line) << '\n';
+        }
         built->note = std::to_string(built->places.size()) + " Skate 2 online places from " + data->string() + " (" + std::to_string(locations.size()) +
-                      " locations, " + std::to_string(warnings.size()) + " warnings)";
+                      " locations, " + std::to_string(warnings.size()) + " warnings; " + std::to_string(dlc_places) + " in " +
+                      std::to_string(dlc.size()) + " DLC worlds, " + std::to_string(db->dlc_vaults()) + " DLC vaults)";
     } catch (const std::exception& e) {
         built->places.clear();
         built->note = std::string("Skate 2 online places unreadable: ") + e.what();

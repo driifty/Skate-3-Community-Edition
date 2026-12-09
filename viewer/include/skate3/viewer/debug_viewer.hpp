@@ -239,6 +239,7 @@ struct DistrictStream {
     // map stem SanVanelona, pack = its content/worldbam.big, directory BAM; data_dir stays Skate 3's game data for db.big).
     std::filesystem::path skate2;
     std::filesystem::path skate1{};
+    bool skate2_dlc = false; // ==== skate 2 dlc ==== a Skate 2 DLC world (pack = its DLC .big, directory = its stream): no city hulls or proxy
     std::string describe() const;     // the archive (and directory) for logs
 };
 std::optional<DistrictStream> find_district_stream(const std::filesystem::path& map, const std::optional<std::filesystem::path>& game_big_dir = std::nullopt);

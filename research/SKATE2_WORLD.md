@@ -292,3 +292,43 @@ Before: San Vanelona had no grade (load_retail_colour_lut asks University's `cc_
   1.2 m a slot), the round's teleports and sync points the locator's spawn points (ONLINE.md "Spawn points and Skate 2 intros").
 - San Vanelona intros are shown since 2026-11-27 (Skate 2's scene.big; ONLINE.md).
 - Memory: ~5 GB working set in San Vanelona (12 M vertices resident); no cell residency for geometry (the whole city stays loaded).
+
+## 7. Skate 2's DLC worlds and challenges (2026-12-09, branch online-sync)
+
+User: "the skate 2 dlc maps and challenges dont show up in party play or online". HOST where marked; the data rules follow the
+Rust port (crates/skate2-core/src/dlc/dlc.rs, challenge/attrib_db.rs, session/selected_location_manager.rs, online/catalog.rs).
+
+- **The packs** (verified on this PC): `<Skate 2 data>/../dlc/<hash>/*.big` (BIGF; the launcher copies a user's to
+  gamedata/skate2/DLC). San Van Classic Pack `skate1_classic_xbox2.big` (worlds DLC_Community_Center, DLC_School, DLC_Parkade),
+  `rob_fantasy_plaza_xbox2.big` (DLC_Rob_Fantasy_Plaza), `maloof_money_cup_xbox2.big` (DLC_MaloofMoneyCup); timeismoney / throwback /
+  filmpack hold only unlocks or a movie. Each world pack: vault `data/db/dlc_*.vlt + .bin` (stored), world stream
+  `data/content/world/stream/<W>/` (the ordinary cPres_/cSim_ cells and _Pres/_Sim/_Tex tables), `<W>_Sim.loc` (none for Maloof),
+  global locators `data/content/global_locators/<first 12 letters of W>_[0x...].loc/.rx2`, mission folders
+  `data/content/missions/<challenge>`, English strings `data/fe/languages/english/LANGUAGE_English_<pack>_skate2ng-dlc_<pack>.BIN`.
+- **Worlds** (assets/skate2_world.hpp `skate2_dlc_packs` / `skate2_dlc_worlds` / `find_skate2_dlc_world`): a DLC world's map stem
+  is its stream name; the viewer's stream finder reads it from its pack with Skate 2's data (`DistrictStream::skate2_dlc`): no city
+  hulls, no proxy (the city's worldproxy.big is San Vanelona's), Skate 2's sky and water, start `skate2_dlc_world_start` (its
+  freeskate_online_* location, else its first; Maloof: the converter's geometric spawn). WorldDirectory rows "skate2_<w>" (HOST
+  titles = the packs' free skate titles: Community Center, Oliver Elementary, The Parkade, Rob Dyrdek's Fantasy Plaza, Maloof Money Cup).
+- **Challenges**: Skate2Database reads every pack vault after the base game's (`dlc_vaults()`: 3). skate2_online_places.hpp: a game's
+  location is looked up in the city's BAM_Sim.loc, then each DLC world's Sim.loc, then the packs' global locators (`Place::world`:
+  the DLC world's stream, `area` its title). 36 places in the 5 worlds: per world 5 Spot Battles (net 0), a Hall of Meat (7), a free
+  skate (8), School's S.K.A.T.E. (5), jams / best tricks (3 / 2: not online types here). Keys: the collection keys, as the Rust port's.
+- **Online**: main.cpp gives a DLC game the map `<w>` (lower case), registers each world's free skate place as a district
+  (online_play.hpp `set_skate2_dlc_free_skates`, with its "All of <title>" whole-map place), `world_of` maps the stem back to the
+  stream (travel); the arrival takes the global locator's spawn (Catalog::spawn). The map: Freeskate Locations gets a row a DLC world
+  (All of ..., its free skate) after New San Van; each Versus type a part a DLC world after New San Van (Game filter: Skate 2).
+- **Party Play**: append_locations' rows take the place's world (world_title "<title> (Skate 2 DLC)"), the map's Kind::skate2 covers
+  DLC worlds (a part a world); `spatial()` reads the packs' mission folders, global locators and the DLC worlds' Sim.loc;
+  the host's challenge world is the game's. Mission sets: `skate2_set_groups` takes the loaded world's places, the hull and DMO
+  readers search the packs after missions.big. The packs' English strings join the localizer (pause_menu_host.hpp).
+- Checked (hidden runs): DLC_Community_Center loads and draws (start freeskate_online_DLC_communitycenter, 182 locations; picture
+  looked at), DLC_MaloofMoneyCup (geometric start); "36 in 5 DLC worlds, 3 DLC vaults"; "88 of Skate 2's own online challenges (25 in
+  its DLC worlds, 5 DLC worlds with free skates)"; titles from the packs ("Poolside Kill", "Hubba Hideout", "Elementary S.K.A.T.E."
+  ...); the online map's Freeskate rows (Community Center (2) ... School (2)) and the Party Play map's DLC parts (screenshots); Party
+  Play "Poolside Kill" on Community Center: Skate 2 type 9, 3 rounds, 30 s, teleport to its spot, countdown, ready screen; online:
+  SKATE3_TEST_TELEPORT online:f_1x_41_ots_comm_pool_ol@1 from University: travelled to DLC_Community_Center, server "type 0
+  challenge cb1b544129f3a3f9", arrival at global locator f_1x_41_ots_comm_locator1. ctest 255/255.
+- NOT RUN: a whole online DLC round with two players, against a Rust port player with the pack, by hand. NOT DONE: each DLC world's
+  own sky / lighting (the city's are used), Maloof's real start (its locators are only in the global locator .rx2), jams and best
+  tricks (net types this port does not play online).

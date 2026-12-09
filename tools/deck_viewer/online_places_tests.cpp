@@ -31,13 +31,19 @@ int main(int argc, char** argv) try {
     online.connected = true;
     op::each_location([&](const op::District& district, std::string_view name) {
         const auto key = op::free_skate_key(district, name, &assets::attrib_hash64);
-        const bool own = district.map_stem == "skateschool" || district.map_stem == "sanvanelonaskate1";
-        check(district.own_key == own, std::string(name) + ": only the places the Skate 2 port lacks have a key of this port's own");
+        const bool own_map = district.map_stem == "skateschool" || district.map_stem == "sanvanelonaskate1";
+        const bool own = own_map || name == district.whole; // ==== whole-map free skates ==== this port's own places
+        check(district.own_key == own_map, std::string(name) + ": only the places the Skate 2 port lacks have a key of this port's own");
+        if (name == district.whole) {
+            check(op::whole_district(name) == &district && op::whole_anchor(name) != std::string(name), std::string(name) + ": a whole map's place, its players at a place of the map");
+            check(!op::free_skate_title(name).empty(), std::string(name) + ": its title");
+        }
         check((key == assets::attrib_hash64(name)) == !own, std::string(name) + ": its key");
         check(keys.insert(key).second, std::string(name) + ": a key of its own");
         check(!op::world_of(district.map_stem).empty(), std::string(district.map_stem) + ": its world");
         ++places;
-        if (name.starts_with(op::skate1_free_prefix)) {
+        if (name == district.whole) online.whole.push_back({std::string(name), op::world_of(district.map_stem), op::free_skate_title(name)});
+        else if (name.starts_with(op::skate1_free_prefix)) {
             ++skate1;
             check(!op::free_skate_title(name).empty(), std::string(name) + ": its title");
         } else online.free_skate.push_back({std::string(name), op::world_of(district.map_stem)});

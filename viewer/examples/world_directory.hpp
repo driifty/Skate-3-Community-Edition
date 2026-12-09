@@ -50,6 +50,11 @@ class WorldDirectory {
         if (!assets::skate2_world_available()) return;
         for (const auto& r : rows) if (lower(r.stream) == lower(assets::kSkate2WorldStem)) return;
         rows.push_back(WorldEntry{"skate2_sanvanelona", "skate2", std::string(assets::kSkate2WorldStem), "university", {}, "New San Van", {}, false, false, std::nullopt});
+        // ==== skate 2 dlc ==== each Skate 2 DLC world the user's packs hold (assets/skate2_world.hpp skate2_dlc_worlds): stream and
+        // map stem its stream name, its own start (skate2_dlc_world_start), San Vanelona's render location
+        for (const auto& dlc : assets::skate2_dlc_worlds())
+            if (std::none_of(rows.begin(), rows.end(), [&](const WorldEntry& r) { return lower(r.stream) == lower(dlc.stream); }))
+                rows.push_back(WorldEntry{"skate2_" + lower(dlc.stream), "skate2", dlc.stream, "university", {}, dlc.title, {}, false, false, std::nullopt});
     }
     static void add_skate1(std::vector<WorldEntry>& rows) {
         if (!assets::find_skate1_data()) return;

@@ -9,6 +9,7 @@
 #include "skate3/assets/attrib_vlt.hpp"
 #include "skate3/assets/big_archive.hpp"
 #include "skate3/assets/park_world_data.hpp"
+#include "skate3/assets/skate2_world.hpp" // ==== skate 2 dlc ==== skate2_dlc_packs
 
 extern "C" {
 #include "lauxlib.h"
@@ -297,10 +298,28 @@ Skate2Database::Skate2Database(const std::filesystem::path& db_big) : impl_(std:
         if (it == entries.end()) throw std::runtime_error(db_big.string() + " has no " + name);
         return std::vector<std::uint8_t>(d.begin() + it->second.first, d.begin() + it->second.first + it->second.second);
     };
-    // attrib_db.rs CAREER_VAULTS (the Skate 2 DLC vaults are not read: the templates are the base game's).
+    // attrib_db.rs CAREER_VAULTS (the templates are the base game's).
     for (const char* v : {"skater", "challengecore", "progressioncore"}) {
         const std::string base = std::string("data\\db\\") + v;
         impl_->add_vault(read(base + ".vlt"), read(base + ".bin"), base);
+    }
+    // ==== skate 2 dlc ==== then every vault of the user's Skate 2 DLC packs (the Rust port's attrib_db.rs loads each pack's
+    // data\db\*.vlt after CAREER_VAULTS; dlc.rs vaults()): their challenges, with the base game's templates, join the bank. The packs
+    // are beside this data folder (assets::skate2_dlc_packs: <data>/../dlc).
+    const auto data_dir = db_big.parent_path().parent_path();
+    for (const auto& pack : skate3::assets::skate2_dlc_packs(data_dir)) {
+        try {
+            const skate3::assets::BigArchive big(pack);
+            for (const auto& entry : big.entries()) {
+                std::string path = entry.path;
+                for (auto& c : path) c = c == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (!path.starts_with("data/db/") || !path.ends_with(".vlt")) continue;
+                const auto* bin = big.find(entry.path.substr(0, entry.path.size() - 4) + ".bin");
+                if (!bin) continue;
+                impl_->add_vault(big.read(entry), big.read(*bin), "dlc:" + pack.filename().string() + ":" + path);
+                ++dlc_vaults_;
+            }
+        } catch (const std::exception&) {} // (an unreadable pack adds nothing)
     }
 }
 Skate2Database::~Skate2Database() = default;
