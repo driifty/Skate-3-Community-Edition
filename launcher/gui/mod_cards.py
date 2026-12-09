@@ -15,11 +15,11 @@ from .widgets import paint_switch
 
 ROLE_ID = Qt.UserRole            # the mod's id; "builtin:<key>" for the game's own (config.ini [mods])
 ROLE_SUBTITLE = Qt.UserRole + 1  # the line under the name
-ROLE_BADGE = Qt.UserRole + 2     # BUILT IN / PATCH / COSMETICS ...
+ROLE_BADGE = Qt.UserRole + 2     # BUILT IN / COSMETICS ...
 ROLE_SUMMARY = Qt.UserRole + 3   # the description's first line (the list view)
 ROLE_PICTURE = Qt.UserRole + 4   # QPixmap: the mod's thumb.png or its tile
 
-BADGES = {"cosmetics_texture": "COSMETICS", "patch": "PATCH", "wasm": "SCRIPT"}
+BADGES = {"cosmetics_texture": "COSMETICS", "wasm": "SCRIPT"}
 CARD_MIN_WIDTH = 230             # the grid fits as many cards of at least this width as the row holds
 TEXT_HEIGHT = 62                 # the grid card's part under the picture
 LIST_HEIGHT = 86

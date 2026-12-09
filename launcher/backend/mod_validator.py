@@ -20,14 +20,13 @@ from .weather import WEATHER_TYPE, check_weather
 from .christmas import CHRISTMAS_TYPE, check_christmas
 from .plugins import PLUGIN_TYPE, check_plugin
 from .models import ModMetadata
-from .patch_format import MAX_PATCH_FILE, parse_patch_text
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,63}$")
 MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_EXPANDED = 1024 * 1024 * 1024
 MAX_FILES = 10_000
 PACKAGE_SUFFIXES = (".sce", ".zip")  # an .sce is a ZIP; a .zip of the same layout installs the same way
-KNOWN_TYPES = {"wasm", "patch", "files", COSMETICS_TYPE, REPLAY_FX_TYPE, TAS_TYPE, WEATHER_TYPE, CHRISTMAS_TYPE, PLUGIN_TYPE}
+KNOWN_TYPES = {"wasm", "files", COSMETICS_TYPE, REPLAY_FX_TYPE, TAS_TYPE, WEATHER_TYPE, CHRISTMAS_TYPE, PLUGIN_TYPE}
 
 
 @dataclass
@@ -120,20 +119,9 @@ def inspect_package(path: Path) -> PackageInspection:
         raise ValidationError(f"Package requires launcher {metadata.min_launcher_version} or newer.")
     warnings = [] if metadata.type in KNOWN_TYPES else [f"Unknown mod type: {metadata.type}"]
     if metadata.type == "patch":
-        patch_names = [name for name in names if name.casefold().startswith("mod/") and name.casefold().endswith(".cea")]
-        if not patch_names:
-            raise ValidationError("Patch mods require at least one UTF-8 .cea file under mod/.")
-        with zipfile.ZipFile(path) as archive:
-            for name in patch_names:
-                info = archive.getinfo(name)
-                if info.file_size > MAX_PATCH_FILE:
-                    raise ValidationError(f"Patch file exceeds 1 MiB: {name}")
-                try:
-                    text = archive.read(name).decode("utf-8-sig")
-                except UnicodeDecodeError as exc:
-                    raise ValidationError(f"Patch file must be UTF-8: {name}") from exc
-                parse_patch_text(text, name)
-    elif metadata.type == COSMETICS_TYPE:
+        # .cea memory patches were for the old recomp exe; the launcher no longer applies them (removed 2026-12-09)
+        raise ValidationError("Patch mods (.cea memory patches for the old recomp exe) are no longer supported.")
+    if metadata.type == COSMETICS_TYPE:
         # custom cosmetics (backend/cosmetics.py): every item's image present and readable, its model an alias / name / id
         with zipfile.ZipFile(path) as archive:
             warnings.extend(check_cosmetics(raw, names, archive.read).warnings)

@@ -182,7 +182,7 @@ def test_developer_mode_tells_the_game(services: Services, tmp_path: Path, monke
         def poll(self): return 0
         def wait(self, timeout=None): return 0
     monkeypatch.setattr(game, "verify", lambda: VerificationResult(str(exe), True, kind="community", build_id="1"))
-    monkeypatch.setattr(game.runtime, "prepare", lambda *a: RuntimePreparation("default", (), 0, False))
+    monkeypatch.setattr(game.runtime, "prepare", lambda *a: RuntimePreparation("default"))
     monkeypatch.setattr(launcher_module.subprocess, "Popen", lambda args, **k: started.append(list(args)) or Ended())
     game.launch(arguments="")
     assert started and ("--developer-mode" in started[0]) == developer

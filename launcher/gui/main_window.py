@@ -568,8 +568,7 @@ class MainWindow(QMainWindow):
         self.ui.detailTitle.setText(mod.name)
         self.ui.detailMeta.setText("  ·  ".join(x for x in (f"v{mod.version}" if mod.version else "", f"by {author}" if author else "", badge_for(mod.type).capitalize()) if x))
         self.ui.detailBody.setText(mod.description or "No description.")
-        runtime = ("Native memory patch" if mod.type == "patch" else
-                   "Edit Skater items in the Community Edition game" if mod.type == COSMETICS_TYPE else
+        runtime = ("Edit Skater items in the Community Edition game" if mod.type == COSMETICS_TYPE else
                    "Presets and cameras in the Community Edition Replay Editor" if mod.type == REPLAY_FX_TYPE else
                    "The TAS tools in the Community Edition game (F7 in Free Skate or Party Play)" if mod.type == TAS_TYPE else
                    "Rain, snow, lightning and thunder in the Community Edition game (its Weather mod: Game Settings > Mods > Weather)"

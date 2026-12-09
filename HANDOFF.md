@@ -1,3 +1,17 @@
+LAUNCHER: THE .CEA PATCH RUNTIME REMOVED (2026-12-09, branch `remove-patch-runtime` from CE main 59c49cd5, the CE main session;
+  user: "do we even need scepatchruntime now", then "remove the SCEPatchRuntime ye and the related code for it").
+- Gone: launcher/native/patch_runtime (SCEPatchRuntime.dll source), build_native.bat, assets/runtime (SCEPatchRuntime.dll +
+  the XInput1_4.dll proxy that loaded it), backend/patch_format.py, the "patch" mod type (a patch package is now refused:
+  "no longer supported"), examples/example_patch_mod and examples/extended pp, tests/test_patch_runtime.py (its two
+  child-process tests moved to tests/test_child_process.py), the README "Native memory patches" section.
+- They only ever applied .cea memory patches to the old recomp exe; a Community Edition build never staged them. The recomp
+  exe is still accepted and started, with no mods. A recomp folder an older launcher prepared keeps its XInput1_4.dll +
+  Mods\SCE (the launcher no longer touches them). The TU3 trace mod uses the recomp's own XInput1_4.dll: unaffected.
+- RuntimePreparation lost patch_mods / patch_files / proxy_installed / not_applied; launch_snapshot capabilities lost
+  memory-patch-cea-v1. Also no more rebuilt SCEPatchRuntime.dll showing as modified in worktrees.
+- Checks: launcher pytest 253/253 (CE main launcher venv); py_compile of the changed GUI / backend modules. Not run: a
+  launcher.exe build (build.bat onefile) or a launch by hand.
+
 1-UP TIME LIMITS: A STALLED PLAYER, AN UNANSWERED HOLD (2026-12-09, branch `ce-bugs-dec09` at CE main b28c3e97; user: "when a
   player joins a 1up it stalls the lobby on a black screen", then "Yes, add it" to a time limit). Details: research/ONLINE.md
   "1-Up time limits".
