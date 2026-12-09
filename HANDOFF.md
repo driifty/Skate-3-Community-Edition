@@ -1,3 +1,12 @@
+SKATE OUT OF BOUNDS TOGGLE (MODS > OTHER) (2026-12-09, branch `skate-oob` from main f62972c2, main checkout; user: "a skate out of
+  bounds toggle for walking and skating on teleport and death grass ... in the other mod page", "under v1 bounce pop").
+- surfaces.hpp `SpecialSurfaceFrame::skate_out_of_bounds`: ProcessOutput's special-surface writer ignores surface 6 (out of bounds ->
+  State69 teleport) and 9 (grass -> State65 bail) on the board, on foot, in plants and the ragdoll's material-6 contact. Water (12) still bails.
+- main.cpp: Other row "Skate Out of Bounds" (grid slot under 1.0 Bounce Pop), config.ini `skate_out_of_bounds`, `--skate-out-of-bounds`,
+  launcher title. Off in an online game and a played round (online boundary untouched; > 300 air-frame teleport untouched).
+- Checked: ctest 255 / 255 (new surfaces_rust_tests case), hidden University run with the switch (SKATE_OUT_OF_BOUNDS line, no errors).
+  Not checked: riding onto grass / an out-of-bounds floor in a live game (needs the user).
+
 BACK FOOT NO LONGER FLOATS ON BANKS (DRAWING ONLY) (2026-12-08, branch `foot-float` from GitHub main 9e728902, worktree
   .claude/worktrees/foot-float; user: "the back foot on the board will float slightly when the board is at a slight angle", then "Yes, fix
   it"). Details: research/FOOT_FLOAT.md.
