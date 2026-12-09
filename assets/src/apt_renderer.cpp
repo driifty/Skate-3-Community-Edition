@@ -1070,7 +1070,8 @@ void AptPlayer::emit(const AptInstance& inst, const AptMatrix& parent_matrix, co
         const auto fonts_now = custom_fonts();
         const AptFontBinding* word_font = nullptr;
         const AptFontBinding* word_halo = nullptr;
-        if (fonts_now && fonts_now->body) {
+        // ==== HUD Style ==== Skate 2's / Skate 1's movies ("[Skate 2] data/fe/...") have their own texture ids: the table is Skate 3's
+        if (fonts_now && fonts_now->body && !std::string_view(inst.movie_->asset->source).starts_with("[Skate ")) {
             const std::string_view source = inst.movie_->asset->source;
             const auto ends = [&](std::string_view tail) {
                 if (source.size() < tail.size()) return false;

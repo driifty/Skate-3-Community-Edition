@@ -30,13 +30,25 @@ public:
     const std::set<std::string>& missing()const{return missing_;}
     AptValue global(std::string_view)override;
     AptValue invoke(const AptValue&,std::string_view,std::span<const AptValue>)override;
+    // ==== HUD Style ==== Game Settings' units for Skate 2's distance text (HUDComponents.TrickDisplay_GetFormatDistance): true = feet
+    std::function<bool()> imperial;
+    bool skate1()const{return skate1_;} // Skate 1's trick display (hudComponents/trickdisplay), driven its own way
+    std::string_view source()const{return movie_&&movie_->asset?std::string_view(movie_->asset->source):std::string_view{};} // the movie's
 private:
     void call(std::string_view);
+    void report();
+    std::size_t reported_{};
+    bool trace_{};
     std::shared_ptr<const AptMovieContext> movie_;
     std::unique_ptr<AptPlayer> player_;
     AptValue screen_;
     TrickDisplayInput input_;
     double clock_{};
     std::set<std::string> missing_;
+    bool skate1_{},new_trick_{},foreign_{};
+    // ==== HUD Style ==== Skate 1's banking: the landed sequence's score while its end shows (its Update counts 90 frames, then Clear)
+    static constexpr double kSkate1BankSeconds=1.5;
+    int bank_score_{};
+    double bank_seconds_{};
 };
 }

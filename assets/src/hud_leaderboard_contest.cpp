@@ -85,7 +85,7 @@ const LeaderboardHudModel::Row* LeaderboardHudScreen::ranked(std::size_t k) cons
 }
 
 AptValue LeaderboardHudScreen::global(std::string_view name) {
-    for (const char* object : {"ScreenManager", "HUDComponents", "Mission", "FELeaderboard"})
+    for (const char* object : {"ScreenManager", "HUDComponents", "Mission", "FELeaderboard", "FELanguage"}) // (FELanguage: Skate 2's)
         if (name == object) return AptValue::path("_global." + std::string(name));
     if (name == "Screen_EdgeOffset") return AptValue::of(apt_hud_edge_offset());
     return {};
@@ -104,6 +104,9 @@ AptValue LeaderboardHudScreen::invoke(const AptValue& object, std::string_view m
     if (object.text == "_global.ScreenManager" && method == "OnLoaded") { if (args.size() > 1) screen_ = args[1]; return {}; }
     if (object.text == "_global.ScreenManager") return {}; // IntroComplete / OutroComplete
     if (object.text == "_global.Mission" && method == "GetTitle") return AptValue::of("#" + model_.title);
+    if (object.text == "_global.Mission" && method == "GetIsOnlineMission") return AptValue::of(false); // ==== HUD Style ==== Skate 2
+    if (object.text == "_global.FELanguage" && method == "GetLocalizedFormatString") // ==== HUD Style ==== Skate 2: its "unknown variant"
+        return AptValue::of(std::string("#Unknown"));
     if (object.text == "_global.FELeaderboard" && method == "GetVoipStatus") return AptValue::of(std::string("invisible"));
     if (object.text == "_global.HUDComponents") {
         const auto players = static_cast<int>(model_.rows.size());
@@ -117,6 +120,23 @@ AptValue LeaderboardHudScreen::invoke(const AptValue& object, std::string_view m
             for (std::size_t k = 0; k < model_.rows.size(); ++k) names.push_back(AptValue::of("#" + ranked(k)->name));
             for (const auto& team : model_.team) names.push_back(AptValue::of("#" + (model_.teams ? team.name : std::string())));
             return AptValue::of(AptScript::make_array(std::move(names)));
+        }
+        // ==== HUD Style ==== Skate 2's leaderboardhud: the setup one value at a time, 5 items a player (rank, value, text, highlight, turn)
+        if (method == "Leaderboard_GetNumPlayers") return AptValue::of(players);
+        if (method == "Leaderboard_GetLayoutType") return AptValue::of(model_.menu_type);
+        if (method == "Leaderboard_GetLeaderboardVariantName") return AptValue::of(model_.variant.empty() ? std::string("#Unknown") : "#" + model_.variant);
+        if (method == "PlayerStance_IsRegular") return AptValue::of(true);
+        if (method == "Leaderboard_GetLeaderboardDataBlock" && movie_ && movie_->asset && movie_->asset->source.starts_with("[Skate 2]")) {
+            std::vector<AptValue> data;
+            for (std::size_t k = 0; k < model_.rows.size(); ++k) {
+                const auto& row = *ranked(k);
+                data.push_back(AptValue::of(row.rank));
+                data.push_back(AptValue::of(row.value));
+                data.push_back(AptValue::of(leaderboard_hud_value(model_.menu_type, row.value, row.number)));
+                data.push_back(AptValue::of(row.highlight));
+                data.push_back(AptValue::of(false));
+            }
+            return AptValue::of(AptScript::make_array(std::move(data)));
         }
         if (method == "Leaderboard_GetLeaderboardDataBlock") {
             std::vector<AptValue> data;

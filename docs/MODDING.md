@@ -18,6 +18,7 @@ carry over.
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. The pictures are also tattoos (Body Modification > Upper / Lower Body Tattoo > Custom Tattoos; a picture dropped there opens that list). Adds Control Settings > Mouse Lock. |
 | Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections (with a real sea at the harbours: waves, sun glitter, foam along the walls and round the pilings, light rippling on the pier's underside), skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Its Water page can turn its water off entirely (Water Shader) for the game's own. |
 | HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch, and so do the SWITCH / FAKIE word beside the trick-score badge, the arrows either side of a setting's value and the segments of the sliders (Audio Settings, Edit Skater's Trucks and Wheels). The Mods > Other page follows both swatches too (its text, glow and arrows). The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). The online and Party Play HUD (the leaderboard's frame, the score-to-beat bars, the S.K.A.T.E. panels), the Hall of Meat bail score and the replay editor (its button chips, bottom bar and playhead) turn their blue artwork into the glow colour; player and team colours, button pictures and the replay editor's camera colours stay as they are. Press A on HUD Text Colour or HUD Glow Colour to type a hex code (#RRGGBB or #RGB) instead of a preset; Left / Right still step the presets. **Online Name Colour Boxes** opens a page with Player 1 to Player 8 (the online lobby's eight slots) and, beside it, the online leaderboard with all eight players: each player's colour box beside their name is Retail (the game's colour), Transparent (no box) or a colour (A types a hex code), shown on the leaderboard as you change it. Only on your screen, online only (Party Play keeps the game's colours). |
+| HUD Style | `hud-style` | `hud_style` | Skate 3's, Skate 2's or Skate 1's HUD while you skate (Game Settings > Mods > HUD Options > HUD Style, the HUD row). Skate 2's and Skate 1's are read from your own Skate 2 / Skate 1 game files (`skate2_data` / `skate1_data` in the launcher's settings); the pause menu and every other menu stay Skate 3's. With Skate 3 picked it changes nothing. See [HUD Style](#hud-style). |
 | Media Controls | `media-controls` | `media_controls` | Off by default. The game's music controls play your own music: whatever plays in Windows (Spotify, a browser, any app your keyboard's media keys reach). In the LB quick menu, D-pad Left goes back a track and D-pad Right skips to the next, and LB + A plays or pauses. The now-playing popup shows the Windows track. Its rows: Now Playing (what Windows plays), Game Music (the game's own soundtrack: Muted, When Paused, On) and Now Playing Popup. See below. |
 | Movable HUD | `movable-hud` | `movable_hud` | Move and size every part of the gameplay HUD: the trick display (trick names, score ring and stance tag, as one block), trick analyser, manual meter, timer, score to beat, leaderboard, 3-2-1 countdown, centre messages, S.K.A.T.E. trick column, Hall of Meat score, online event log and voting, FPS counter, save icon and controller cam. Layouts: Retail (where it starts: the game's own), Minimal, Streamer and three of your own. See [Movable HUD](#movable-hud). |
 | Better Party Play (was Party Play+) | `party-play-plus` | `party_play_plus` | Party Play for 1 to 4 players (1 to start with) with The Legend (your own skater) first in every player's list. The Party Play settings page (after the Challenge Map pick) also has Difficulty (Easy / Normal / Hardcore physics for the whole party, saved), for a 1-Up Round (All Rounds or one of its rounds, as many as the event has), for a Spot Battle Infinite Rounds (no last round; the pause menu's End Challenge ends the battle after the turn in play), Cutscenes (On / Off, saved) and each player's name (A on a player, saved); the mod's own page (Game Settings > Mods > Better Party Play) has the saved ones on one page too, and Scoring Boxes (On / Off, saved, off to start with: the outline of a Spot Battle's own scoring box drawn in the world; scoring is the same; 1-Ups have no box). Solo 1-Up plays 1-Up's own rules; no 3-2-1 before a run; LB + D-pad Up resets the round (1-Up: the run again; other events: the event again); one spawn per turn setup; alone, no ready screen between turns. The id and config key are unchanged. With your Skate 1 disc image set (`skate1_data`), Skate 1's local Spot Battles are on Party Play's Challenge Map too (the Spot Battle tab, under San Van), played on Skate 3's Spot Battle rules with Skate 1's spots, turn times and rounds (Drifty). A skips a Party Play cutscene. |
@@ -49,6 +50,7 @@ weather = on
 christmas = on
 movable_hud = on
 custom_font = on
+hud_style = on
 ```
 
 `off` stops that mod for the next start. A key that is not in the file leaves the choice that is saved in the game. The
@@ -696,6 +698,26 @@ A character the font does not have, or one outside the set the game draws (ASCII
 trademark sign and the Latin-1 extras), is left out. A file that cannot be read leaves the game's font in place, and the game's log says
 why. Saved in `local/mod-data/custom-font/storage.txt` (`body` / `title`: file names in the fonts folder, title `game` = the game's;
 `hud_size` / `menu_size`). See `research/modding/CUSTOM_FONT.md`.
+
+## HUD Style
+
+Game Settings > Mods > HUD Options > HUD Style (`hud-style`, on by default; with Skate 3 picked it changes nothing).
+
+- **HUD**: Skate 3, Skate 2 or Skate 1. The gameplay HUD becomes that game's own HUD, read in place from your Skate 2 / Skate 1
+  game files (the launcher's settings: `skate2_data` = your Skate 2 disc image or data folder, `skate1_data` = your Skate 1 disc
+  image). Nothing is copied or converted. It takes effect at once (the HUD shows again when you leave the menu).
+- **Skate 2**: Skate 3's HUD grew out of Skate 2's, so every part of it switches: the trick display (the white score ring, the score
+  panel and LINE score, SWITCH / FAKIE), centre messages, the timer and 3-2-1, the leaderboard, score to beat, S.K.A.T.E. column and
+  letters, Hall of Meat score, the online event log and voting, the objective and distance boxes, Spot Found, KILLED IT and OWNED.
+- **Skate 1**: Skate 1's trick display (the ink splat with the trick names and running score, the film-strip line bar with x1.5 /
+  x2 / x3, the score and LINE in orange at the landing, the Fakie / Switch tag) and its timer (the ink blob at the bottom, red in
+  the last five seconds). Skate 1's other HUD parts were built differently (its `hudbase` draws them), so the centre messages,
+  leaderboard and challenge boxes stay Skate 3's.
+- The pause menu and every other menu always stay Skate 3's. Parts the picked game did not have (the trick analyser and manual
+  meter, the now-playing card) stay Skate 3's. Without the picked game's files the page says what is missing and the HUD stays
+  Skate 3's. Movable HUD and HUD Colours still work on the other games' HUD; Custom Font's pictures of words are Skate 3's only.
+
+Saved in `local/mod-data/hud-style/storage.txt` (`game` = `skate3`, `skate2` or `skate1`). See `research/modding/HUD_STYLE.md`.
 
 ## Weather pack (`weather`)
 

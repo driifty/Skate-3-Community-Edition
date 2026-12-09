@@ -54,6 +54,7 @@ add_library(skate3_assets STATIC
   src/local_cas_video.cpp
   src/host_graphics.cpp
   src/hud_layout.cpp
+  src/hud_style.cpp
   src/font_raster.cpp
   src/custom_fonts.cpp
   src/mod_icons.cpp

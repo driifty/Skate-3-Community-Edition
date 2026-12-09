@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iostream>
 #include <stdexcept>
 namespace skate3::assets {
 std::string HudLeaderboardScreen::format_number(long long v) {
@@ -155,6 +156,25 @@ AptValue HudLeaderboardScreen::invoke(const AptValue& object, std::string_view m
             items.push_back(AptValue::of(std::string("#")));
             return array(std::move(items));
         }
+        // ==== HUD Style ==== Skate 2's leaderboardhud asks for the setup one by one (Skate 3 folds them into GetSetupDataBlock: the same
+        // values, the same eLeaderBoardHUD numbers) and takes 5 items a player (its structItems): rank, value, text, highlight, turn
+        const bool skate2 = movie_->asset && movie_->asset->source.starts_with("[Skate 2]");
+        if (method == "Leaderboard_GetNumPlayers") return AptValue::of(data_.count);
+        if (method == "Leaderboard_GetLayoutType") return AptValue::of(data_.layout);
+        if (method == "Leaderboard_GetLeaderboardVariantName") return AptValue::of(data_.variant.empty() ? std::string("#Unknown") : "#" + data_.variant);
+        if (method == "PlayerStance_IsRegular") return AptValue::of(true); // its Goofy vs Regular team names (not in Party Play)
+        if (method == "Leaderboard_GetLeaderboardDataBlock" && skate2) {
+            std::vector<AptValue> items;
+            for (int rank = 1; rank <= data_.count; ++rank) {
+                const auto& r = by_rank(rank);
+                items.push_back(AptValue::of(r.rank));
+                items.push_back(AptValue::of(r.value));
+                items.push_back(AptValue::of(value_text(r)));
+                items.push_back(AptValue::of(data_.party_play ? r.turn : r.highlight));
+                items.push_back(AptValue::of(r.turn));
+            }
+            return array(std::move(items));
+        }
         if (method == "Leaderboard_GetLeaderboardDataBlock") { // 0x8265DFD8
             std::vector<AptValue> items;
             int top = 0, bottom = 0;
@@ -177,10 +197,16 @@ AptValue HudLeaderboardScreen::invoke(const AptValue& object, std::string_view m
             return array(std::move(items));
         }
     }
+    if (object.text == "_global.Mission" && method == "GetIsOnlineMission") return AptValue::of(data_.online); // ==== HUD Style ==== Skate 2
     if (object.text == "_global.Mission" && method == "GetTitle") return AptValue::of(data_.title.empty() ? std::string("#") : data_.title);
     if (object.text == "_global.FELeaderboard" && method == "GetVoipStatus") return array({}); // UpdatePlayerVOIP acts online only
     if (object.text == "_global.FELanguage" && method == "GetLanguage") return AptValue::of(apt_language());
-    missing_.insert(object.text + "." + std::string(method));
+    if (object.text == "_global.FELanguage" && method == "GetLocalizedFormatString") { // ==== HUD Style ==== Skate 2: a HAL id's text
+        const auto id = args.empty() ? std::string() : args[0].to_string();
+        return AptValue::of(localize ? "#" + localize(id) : "#" + id);
+    }
+    if (missing_.insert(object.text + "." + std::string(method)).second && movie_->asset && movie_->asset->source.starts_with("[Skate "))
+        std::cout << "HUD_STYLE " << movie_->asset->source << " asks for " << object.text << "." << method << " (not answered)\n";
     return {};
 }
 }

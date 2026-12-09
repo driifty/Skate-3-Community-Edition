@@ -14,6 +14,7 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/host_graphics.hpp"
 #include "skate3/assets/hud_layout.hpp" // ==== Movable HUD ====
+#include "skate3/assets/hud_style.hpp" // ==== HUD Style ====
 #include "skate3/assets/custom_fonts.hpp" // ==== Custom Font ====
 #include "skate3/assets/font_raster.hpp"
 #include "ce_mods_icon.hpp"
@@ -490,6 +491,155 @@ public:
         pause_textures.push_back(std::move(texture));
         return static_cast<std::uint32_t>(pause_textures.size() - 1);
     }
+    // ==== HUD Style ==== (assets/hud_style.hpp; research/modding/HUD_STYLE.md) the gameplay HUD from Skate 3's, Skate 2's or Skate 1's
+    // own movies (user, 2026-12-09: "switch between skate 3/2/1 uis, keep the pause menu skate 3 just the HUD"). build() keeps Skate 3's
+    // HUD movies by key (skate3_hud_movies_) and builds the HUD screens (build_hud_screens); a new game from the mod builds them again
+    // (update_hud_style), each element from that game's movie of it (foreign_fe_movie: the player's data/fe/screens.big, read in place)
+    // or, when that game has none or its movie does not run here, from Skate 3's. The screens a switch replaces are kept until the host
+    // goes (retired_hud_): a pointer the frame took before the switch stays good. The menus never change.
+    struct HudMovieKey{std::string_view skate3,skate1;}; // the key under data/fe in Skate 3 (= Skate 2's) and in Skate 1 ("" = none)
+    static constexpr HudMovieKey kHudMovieKeys[]={
+        {"source/screens/hud2/trickdisplay2","source/screens/hudComponents/trickdisplay"},{"source/screens/hud2/hudcentral",""},{"source/screens/hud2/hudtutorial",""},
+        {"source/screens/hud2/hudobjective2",""},{"source/screens/hud2/huddistance",""},{"source/screens/hud2/leaderboardhud",""},
+        {"source/screens/hud2/hudabd",""},{"source/screens/hud2/hudthrowmes",""},{"source/screens/hud2/dpo",""},
+        {"source/screens/hud2/homscoring",""},{"source/screens/hud2/hudonlinevoting",""},{"source/screens/hud2/hud_online_eventlog2",""},
+        {"source/screens/hud2/hudcountdown",""},{"source/screens/hud2/hudtimer","source/screens/hudComponents/timerhud"},{"source/screens/challenge/spotfound",""},
+        {"source/screens/challenge/killedit",""},{"source/screens/challenge/ownthespot",""},
+    };
+    std::map<std::string,std::shared_ptr<assets::AptMovieContext>,std::less<>> skate3_hud_movies_;
+    struct ForeignFrontEnd{bool opened=false;std::unique_ptr<assets::BigArchive> archive;std::map<std::string,std::shared_ptr<assets::AptMovieContext>,std::less<>> movies;};
+    std::array<ForeignFrontEnd,2> foreign_fe_; // [0] Skate 2's, [1] Skate 1's
+    std::vector<std::shared_ptr<void>> retired_hud_;
+    std::uint64_t hud_style_revision_=0;
+    assets::HudGame hud_game_=assets::HudGame::skate3;
+    bool hud_textures_added_=false;
+    // A movie of Skate 2's / Skate 1's front end by key ("source/screens/hud2/trickdisplay2"), as load_movie reads Skate 3's: its fonts
+    // the game's (the same Futura), its strings Skate 3's with Skate 2's and Skate 1's after them (build_localization), its textures
+    // added to the UI table (hud_textures_added_: upload), its imports from the same front end. Its source is "[Skate 2] data/fe/...":
+    // Movable HUD still finds the element by the path's end; Custom Font's pictures of words (Skate 3's texture ids) leave it alone.
+    std::shared_ptr<assets::AptMovieContext> foreign_fe_movie(assets::HudGame game,const std::string& key){
+        auto& fe=foreign_fe_[game==assets::HudGame::skate2?0:1];
+        const std::string name=assets::hud_game_name(game);
+        if(!fe.opened){
+            fe.opened=true;
+            const auto data=game==assets::HudGame::skate2?assets::find_skate2_data():assets::find_skate1_data();
+            if(!data)std::cout<<"HUD_STYLE "<<name<<": its game files are not set up (config.ini "<<(game==assets::HudGame::skate2?"skate2_data":"skate1_data")<<")\n";
+            else try{fe.archive=std::make_unique<assets::BigArchive>(*data/"fe"/"screens.big");std::cout<<"HUD_STYLE "<<name<<"'s front end "<<fe.archive->path().string()<<'\n';}
+                catch(const std::exception& e){std::cout<<"HUD_STYLE "<<name<<"'s front end unavailable: "<<e.what()<<'\n';}
+        }
+        if(!fe.archive)return {};
+        if(const auto it=fe.movies.find(key);it!=fe.movies.end())return it->second;
+        const auto file=[&](std::string_view ext)->std::optional<std::vector<std::uint8_t>>{
+            const auto* entry=fe.archive->find("data/fe/"+key+std::string(ext));
+            if(!entry)return std::nullopt;
+            try{return fe.archive->read(*entry);}catch(const std::exception& e){std::cout<<"HUD_STYLE "<<name<<" "<<key<<ext<<" unreadable: "<<e.what()<<'\n';return std::nullopt;}
+        };
+        const auto apt=file(".apt"),constants=file(".const");
+        if(!apt||!constants){fe.movies.emplace(key,nullptr);return {};}
+        const std::string source="["+name+"] data/fe/"+key+".apt";
+        auto context=std::make_shared<assets::AptMovieContext>();
+        try{
+            context->asset=std::make_shared<assets::AptAsset>(assets::parse_apt(*apt,*constants,source));
+            if(const auto geo=file(".geo"))context->geometry=std::make_shared<assets::AptGeometry>(assets::parse_apt_geo(*geo));
+            else context->geometry=std::make_shared<assets::AptGeometry>();
+        }catch(const std::exception& e){std::cout<<"HUD_STYLE "<<source<<" unreadable: "<<e.what()<<'\n';fe.movies.emplace(key,nullptr);return {};}
+        context->fonts=pause_fonts;
+        context->fallback_font="Futura Std Medium";
+        context->localization_owner=pause_localization;
+        context->localization=pause_localization.get();
+        fe.movies.emplace(key,context);
+        if(const auto rx2_bytes=file(".rx2"))try{
+            const auto rx2_name="["+name+"] data/fe/"+key+".rx2";
+            const auto rx2=assets::parse_rx2(*rx2_bytes,rx2_name);
+            auto decoded=assets::decode_rx2_ui_textures(*rx2_bytes,rx2_name);
+            const auto slot_base=static_cast<std::uint32_t>(pause_textures.size());
+            pause_textures.insert(pause_textures.end(),std::make_move_iterator(decoded.begin()),std::make_move_iterator(decoded.end()));
+            hud_textures_added_=hud_textures_added_||!decoded.empty();
+            for(std::size_t i=0;i<rx2.textures.size()&&i<decoded.size();++i){
+                const auto& texture=rx2.textures[i];
+                const auto slash=texture.name.find_last_of("/\\");
+                const auto stem=texture.name.substr(slash==std::string::npos?0:slash+1);
+                const auto dot=stem.find(".Texture");
+                if(dot==std::string::npos)continue;
+                try{context->texture_slots[std::stoi(stem.substr(0,dot))]={slot_base+static_cast<std::uint32_t>(i),texture.width,texture.height};}catch(...){}
+            }
+        }catch(const std::exception& e){std::cout<<"HUD_STYLE "<<name<<" "<<key<<".rx2 undecodable: "<<e.what()<<'\n';}
+        for(const auto& imported:context->asset->imports){
+            auto child_key=std::filesystem::path(imported.file);child_key.replace_extension();
+            auto child=foreign_fe_movie(game,child_key.generic_string());
+            if(!child){std::cout<<"HUD_STYLE "<<name<<": unresolved import "<<imported.file<<" ("<<imported.name<<") of "<<key<<'\n';continue;}
+            const auto target=std::find_if(child->asset->exports.begin(),child->asset->exports.end(),[&](const auto& e){return e.name==imported.name;});
+            if(target==child->asset->exports.end()){std::cout<<"HUD_STYLE "<<name<<": no export "<<imported.name<<" in "<<imported.file<<'\n';continue;}
+            context->imports[imported.character_id]={child,target->character_id};
+        }
+        return context;
+    }
+    // One HUD element: `make` builds it from a movie (and throws when that movie cannot be its screen); the HUD game's movie first.
+    template<class Make> void hud_screen(std::string_view key,const char* label,Make&& make){
+        std::shared_ptr<assets::AptMovieContext> foreign;
+        for(const auto& k:kHudMovieKeys)if(k.skate3==key){
+            if(hud_game_==assets::HudGame::skate2)foreign=foreign_fe_movie(hud_game_,std::string(k.skate3));
+            else if(hud_game_==assets::HudGame::skate1&&!k.skate1.empty())foreign=foreign_fe_movie(hud_game_,std::string(k.skate1));
+        }
+        if(foreign)try{make(foreign);return;}
+            catch(const std::exception& e){std::cout<<"HUD_STYLE "<<label<<": "<<assets::hud_game_name(hud_game_)<<"'s movie does not run here ("<<e.what()<<"): Skate 3's\n";}
+        const auto own=skate3_hud_movies_.find(key);
+        if(own==skate3_hud_movies_.end()||!own->second){std::cout<<label<<" source movie missing\n";return;}
+        try{make(own->second);}catch(const std::exception& e){std::cout<<label<<" unavailable: "<<e.what()<<'\n';}
+    }
+    void build_hud_screens(){
+        const auto retire=[this](auto& screen){if(screen)retired_hud_.push_back(std::shared_ptr<void>(std::move(screen)));};
+        const auto images=[this](std::string_view path)->const assets::AptTextureBinding*{const auto it=fe_images.find(path);return it==fe_images.end()?nullptr:&it->second;};
+        using Movie=std::shared_ptr<assets::AptMovieContext>;
+        retire(trick_display);hud_screen("source/screens/hud2/trickdisplay2","TRICK_DISPLAY",[&](const Movie& m){
+            trick_display=std::make_unique<assets::TrickDisplayScreen>(m);trick_display->imperial=[this]{return settings_.units!=0;};});
+        retire(killed_it_);hud_screen("source/screens/challenge/killedit","KILLED_IT",[&](const Movie& m){killed_it_=std::make_unique<assets::KilledItScreen>(m);});
+        retire(owned_it_);hud_screen("source/screens/challenge/ownthespot","OWNED_IT",[&](const Movie& m){owned_it_=std::make_unique<assets::KilledItScreen>(m,"ownthespot");});
+        retire(hud_central);hud_screen("source/screens/hud2/hudcentral","HUD_CENTRAL",[&](const Movie& m){hud_central=std::make_unique<assets::HudCentralScreen>(m);});
+        retire(hud_tutorial_);hud_screen("source/screens/hud2/hudtutorial","HUD_TUTORIAL",[&](const Movie& m){hud_tutorial_=std::make_unique<assets::HudTutorialScreen>(m);hud_tutorial_->textures=images;});
+        retire(hud_objective);hud_screen("source/screens/hud2/hudobjective2","HUD_OBJECTIVE",[&](const Movie& m){hud_objective=std::make_unique<assets::HudObjectiveScreen>(m);});
+        retire(hud_distance);hud_screen("source/screens/hud2/huddistance","HUD_DISTANCE",[&](const Movie& m){hud_distance=std::make_unique<assets::HudDistanceScreen>(m);});
+        retire(hud_leaderboard_);hud_screen("source/screens/hud2/leaderboardhud","HUD Leaderboard",[&](const Movie& m){ // ==== Party Play ====
+            hud_leaderboard_=std::make_unique<assets::HudLeaderboardScreen>(m);hud_leaderboard_->localize=[this](std::string_view id){return localize_utf8(id);};});
+        retire(hud_abd_);hud_screen("source/screens/hud2/hudabd","HUD ABD",[&](const Movie& m){ // ==== Party Play ==== S.K.A.T.E.
+            hud_abd_=std::make_unique<assets::HudAbdScreen>(m);configure_screen(*hud_abd_);hud_abd_->open();});
+        // ==== Party Play ==== the S.K.A.T.E. / 1-Up letters, 1-Up's score to beat, Hall of Meat's bail score (research/PARTY_PLAY.md 15)
+        retire(hud_throwmes_);hud_screen("source/screens/hud2/hudthrowmes","HUD ThrowDownMessage",[&](const Movie& m){
+            hud_throwmes_=std::make_unique<assets::HudThrowMesScreen>(m);configure_screen(*hud_throwmes_);hud_throwmes_->open();});
+        retire(hud_dpo_);hud_screen("source/screens/hud2/dpo","HUD DPO",[&](const Movie& m){
+            hud_dpo_=std::make_unique<assets::HudDpoScreen>(m);configure_screen(*hud_dpo_);hud_dpo_->open();
+            hud_dpo_->leaderboard_height=[this]{ // TU3's one _global: the leaderboard movie stores its height there (leaderboardhud 0x8C10)
+                return hud_leaderboard_&&hud_leaderboard_->player()?hud_leaderboard_->player()->global_member("LeaderboardHUD_Height").to_number():0.0;};
+            hud_dpo_->leaderboard_players=[this]{return hud_leaderboard_?hud_leaderboard_->data().count:0;};});
+        retire(hud_homscoring_);hud_screen("source/screens/hud2/homscoring","HUD HOMScoring",[&](const Movie& m){
+            hud_homscoring_=std::make_unique<assets::HudHomScoringScreen>(m);configure_screen(*hud_homscoring_);hud_homscoring_->open();});
+        retire(hud_voting_);hud_screen("source/screens/hud2/hudonlinevoting","HUD OnlineVoting",[&](const Movie& m){ // ==== online ==== the vote on a run
+            hud_voting_=std::make_unique<assets::HudVotingScreen>(m);hud_voting_->textures=images;});
+        retire(hud_eventlog_);hud_screen("source/screens/hud2/hud_online_eventlog2","HUD OnlineEventLog",[&](const Movie& m){hud_eventlog_=std::make_unique<assets::HudEventLogScreen>(m);});
+        retire(hud_countdown_);hud_screen("source/screens/hud2/hudcountdown","HUD Countdown",[&](const Movie& m){hud_countdown_=std::make_unique<assets::HudCountdownScreen>(m);});
+        retire(hud_spotfound_);hud_screen("source/screens/challenge/spotfound","HUD SpotFound",[&](const Movie& m){hud_spotfound_=std::make_unique<assets::HudSpotFoundScreen>(m);});
+        retire(contest_dpo_);hud_screen("source/screens/hud2/dpo","HUD dpo movie",[&](const Movie& m){ // ==== career story ====
+            contest_dpo_=std::make_unique<assets::DpoHudScreen>(m);contest_dpo_->leaderboard_height=[this]{return contest_leaderboard_?contest_leaderboard_->height():0.f;};});
+        retire(contest_leaderboard_);hud_screen("source/screens/hud2/leaderboardhud","HUD leaderboardhud movie",[&](const Movie& m){contest_leaderboard_=std::make_unique<assets::LeaderboardHudScreen>(m);});
+        retire(hud_timer_);hud_screen("source/screens/hud2/hudtimer","HUD Timer",[&](const Movie& m){hud_timer_=std::make_unique<assets::HudTimerScreen>(m);}); // ==== missions ====
+    }
+    // The mod's game, when it changed: the HUD screens built again. True when the UI texture table grew (the caller uploads it).
+    bool update_hud_style(){
+        const auto& request=assets::hud_style_request();
+        if(request.revision==hud_style_revision_)return false;
+        hud_style_revision_=request.revision;
+        auto game=request.game;
+        if(game!=assets::HudGame::skate3&&!assets::hud_game_available(game)){
+            std::cout<<"HUD_STYLE "<<assets::hud_game_name(game)<<" asked for, its game files are not set up: Skate 3's HUD\n";
+            game=assets::HudGame::skate3;
+        }
+        if(game==hud_game_)return false;
+        hud_game_=game;
+        build_hud_screens();
+        std::cout<<"HUD_STYLE "<<assets::hud_game_name(game)<<"'s HUD\n";
+        return std::exchange(hud_textures_added_,false);
+    }
+    assets::HudGame hud_game()const{return hud_game_;} // the HUD built now (tests)
     // ==== custom maps ==== a map's picture (Blender's top-down render of it) for New Park's picture box, under the image name
     // the "Custom Maps" templates carry (custom_<map>). It is fitted into a picture of the retail templates' size, the rest
     // left clear, at the shape that the box shows undistorted. Extends the texture table: upload it afterwards.
@@ -1853,7 +2003,7 @@ public:
     bool in_crossbar()const{return pause_fe->in_crossbar();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
     void toggle() { pause_fe->toggle(); }
-    void update_for_test(double seconds){update_custom_fonts();pause_fe->update(seconds);update_name_box_preview(seconds);}
+    void update_for_test(double seconds){update_custom_fonts();update_hud_style();pause_fe->update(seconds);update_name_box_preview(seconds);}
     // test hook (mods_check): one frame of the now-playing card alone, as render() draws it (==== Movable HUD ==== its place)
     void now_playing_frame_for_test(double seconds,std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b){
         if(chyron){chyron->update(seconds);chyron->render(v,b);}}
@@ -1910,6 +2060,7 @@ public:
     void frame(DebugViewer& viewer, WORD buttons, double dt) {
         using assets::FeInput;
         if(update_custom_fonts())upload(viewer); // ==== Custom Font ==== a new font's atlases into the UI texture table
+        if(update_hud_style())upload(viewer); // ==== HUD Style ==== another game's HUD (its textures into the UI table)
         update_mod_icons(viewer); // ==== mods list ==== the entries' icons (uploads when new ones were made)
         if(!deferred_.empty()){auto run=std::move(deferred_);deferred_.clear();for(auto& f:run)f();}
         if(party_setup_)for(const auto& line:std::exchange(party_setup_->events,{}))std::cout<<"PARTY_PLAY "<<line<<'\n'; // ==== Party Play setup ====
@@ -2681,27 +2832,16 @@ private:
             entry_screen=std::make_unique<assets::MissionEntryScreen>(overlay,poster,entry_model,[this](std::string_view name)->const assets::AptTextureBinding*{const auto i=fe_images.find(name);return i==fe_images.end()?nullptr:&i->second;});
             if(crossbar_tables)entry_screen->set_apt_keys(crossbar_tables->apt_keys); // the chooser menu compares UpdateInput with AptUp / AptDown / AptNext
         }
-        if(const auto hud=load_movie("source/screens/hud2/trickdisplay2"))trick_display=std::make_unique<assets::TrickDisplayScreen>(hud);
         if(const auto movie=load_movie("source/screens/main/chyron"))try{chyron=std::make_unique<assets::ChyronScreen>(movie);}catch(const std::exception& e){std::cout<<"CHYRON unavailable: "<<e.what()<<"\n";}
         if(chyron){ // ==== Media Controls mod ==== the album cover's slot (transparent until the host fills it)
             album_art_slot_=static_cast<std::uint32_t>(pause_textures.size());
             assets::SkateTexture art;art.name="media:album_art";art.width=art.height=kAlbumArtSize;
             art.rgba.assign(static_cast<std::size_t>(kAlbumArtSize)*kAlbumArtSize*4,0);
             pause_textures.push_back(std::move(art));}
-        if(const auto killed=load_movie("source/screens/challenge/killedit"))try{killed_it_=std::make_unique<assets::KilledItScreen>(killed);}catch(const std::exception& e){std::cout<<"KILLED_IT unavailable: "<<e.what()<<"\n";}
-        if(const auto owned=load_movie("source/screens/challenge/ownthespot"))try{owned_it_=std::make_unique<assets::KilledItScreen>(owned,"ownthespot");}catch(const std::exception& e){std::cout<<"OWNED_IT unavailable: "<<e.what()<<"\n";}
         // ==== career story ==== the photo scene's snapshot (screen 39 PhotoTreatment): SetState(1) = FE_SOUND_PHOTO_FLYTHROUGH + the
         // `snapshot` flash with the viewfinder frame (photo-viewfinder-report.md)
         if(const auto photo=load_movie("source/screens/hudComponents/phototreatment"))try{photo_treatment_=std::make_unique<assets::KilledItScreen>(photo,"phototreatment");}catch(const std::exception& e){std::cout<<"PHOTO_TREATMENT unavailable: "<<e.what()<<"\n";}
         if(const auto tutorial=load_movie("source/screens/tutorial_videos/map_tutorial"))try{map_tutorial_=std::make_unique<assets::KilledItScreen>(tutorial,"map_tutorial");}catch(const std::exception& e){std::cout<<"MAP_TUTORIAL unavailable: "<<e.what()<<"\n";}
-        if(const auto central=load_movie("source/screens/hud2/hudcentral"))try{hud_central=std::make_unique<assets::HudCentralScreen>(central);}catch(const std::exception& e){std::cout<<"HUD_CENTRAL unavailable: "<<e.what()<<"\n";}
-        if(const auto tutorial=load_movie("source/screens/hud2/hudtutorial"))try{hud_tutorial_=std::make_unique<assets::HudTutorialScreen>(tutorial);hud_tutorial_->textures=[this](std::string_view path)->const assets::AptTextureBinding*{const auto it=fe_images.find(path);return it==fe_images.end()?nullptr:&it->second;};}catch(const std::exception& e){std::cout<<"HUD_TUTORIAL unavailable: "<<e.what()<<"\n";}
-        if(const auto objective=load_movie("source/screens/hud2/hudobjective2")){
-            try{hud_objective=std::make_unique<assets::HudObjectiveScreen>(objective);}catch(const std::exception& e){std::cout<<"HUD_OBJECTIVE unavailable: "<<e.what()<<"\n";}
-        }else std::cout<<"HUD_OBJECTIVE source movie missing\n";
-        if(const auto distance=load_movie("source/screens/hud2/huddistance")){
-            try{hud_distance=std::make_unique<assets::HudDistanceScreen>(distance);}catch(const std::exception& e){std::cout<<"HUD_DISTANCE unavailable: "<<e.what()<<"\n";}
-        }else std::cout<<"HUD_DISTANCE source movie missing\n";
         // Controller glyphs for CustomButton components ("button_%s.Texture"), when the challenge map did not load them.
         if(frontend_files.contains(buttons_path.generic_string())&&fe_images.find("button_DPad_Up_hud.Texture")==fe_images.end()) {
             const auto rx2_bytes=frontend_files.read(buttons_path.generic_string());
@@ -2791,41 +2931,15 @@ private:
             }
             replay_editor_.wire();
         }
-        if(const auto board=load_movie("source/screens/hud2/leaderboardhud"))try{hud_leaderboard_=std::make_unique<assets::HudLeaderboardScreen>(board); // ==== Party Play ====
-            hud_leaderboard_->localize=[this](std::string_view id){return localize_utf8(id);};}
-            catch(const std::exception& e){std::cerr<<"HUD Leaderboard unavailable: "<<e.what()<<std::endl;}
+        // ==== HUD Style ==== Skate 3's HUD movies kept by key, the HUD screens built from them (build_hud_screens; a switch of the
+        // HUD Style mod builds them again from another game's, update_hud_style)
+        for(const auto& k:kHudMovieKeys)skate3_hud_movies_.emplace(std::string(k.skate3),load_movie(std::string(k.skate3)));
+        build_hud_screens();
         if(const auto board=load_movie("source/screens/hud2/leaderboardhud"))try{ // ==== online name colour boxes ==== the menu's preview
             name_box_preview_=std::make_unique<assets::HudLeaderboardScreen>(board);
             name_box_preview_->localize=[this](std::string_view id){return localize_utf8(id);};
             name_box_preview_->player()->hud_layout=false;} // (not the game's leaderboard: Movable HUD neither moves it nor reads its box)
             catch(const std::exception& e){std::cerr<<"HUD Leaderboard preview unavailable: "<<e.what()<<std::endl;}
-        if(const auto abd=load_movie("source/screens/hud2/hudabd"))try{hud_abd_=std::make_unique<assets::HudAbdScreen>(abd);configure_screen(*hud_abd_);hud_abd_->open();} // ==== Party Play ==== S.K.A.T.E.
-            catch(const std::exception& e){std::cerr<<"HUD ABD unavailable: "<<e.what()<<std::endl;}
-        // ==== Party Play ==== the S.K.A.T.E. / 1-Up letters, 1-Up's score to beat, Hall of Meat's bail score (research/PARTY_PLAY.md 15)
-        if(const auto m=load_movie("source/screens/hud2/hudthrowmes"))try{hud_throwmes_=std::make_unique<assets::HudThrowMesScreen>(m);configure_screen(*hud_throwmes_);hud_throwmes_->open();}
-            catch(const std::exception& e){std::cerr<<"HUD ThrowDownMessage unavailable: "<<e.what()<<std::endl;}
-        if(const auto m=load_movie("source/screens/hud2/dpo"))try{hud_dpo_=std::make_unique<assets::HudDpoScreen>(m);configure_screen(*hud_dpo_);hud_dpo_->open();
-            hud_dpo_->leaderboard_height=[this]{ // TU3's one _global: the leaderboard movie stores its height there (leaderboardhud 0x8C10)
-                return hud_leaderboard_&&hud_leaderboard_->player()?hud_leaderboard_->player()->global_member("LeaderboardHUD_Height").to_number():0.0;};}
-            catch(const std::exception& e){std::cerr<<"HUD DPO unavailable: "<<e.what()<<std::endl;}
-        if(const auto m=load_movie("source/screens/hud2/homscoring"))try{hud_homscoring_=std::make_unique<assets::HudHomScoringScreen>(m);configure_screen(*hud_homscoring_);hud_homscoring_->open();}
-            catch(const std::exception& e){std::cerr<<"HUD HOMScoring unavailable: "<<e.what()<<std::endl;}
-        if(const auto voting=load_movie("source/screens/hud2/hudonlinevoting"))try{hud_voting_=std::make_unique<assets::HudVotingScreen>(voting); // ==== online ==== the vote on a run
-            hud_voting_->textures=[this](std::string_view path)->const assets::AptTextureBinding*{const auto it=fe_images.find(path);return it==fe_images.end()?nullptr:&it->second;};}
-            catch(const std::exception& e){std::cerr<<"HUD OnlineVoting unavailable: "<<e.what()<<std::endl;}
-        if(const auto eventlog=load_movie("source/screens/hud2/hud_online_eventlog2"))try{hud_eventlog_=std::make_unique<assets::HudEventLogScreen>(eventlog);} // ==== online ==== the event log
-            catch(const std::exception& e){std::cerr<<"HUD OnlineEventLog unavailable: "<<e.what()<<std::endl;}
-        if(const auto countdown=load_movie("source/screens/hud2/hudcountdown"))try{hud_countdown_=std::make_unique<assets::HudCountdownScreen>(countdown);} // ==== Party Play ====
-            catch(const std::exception& e){std::cerr<<"HUD Countdown unavailable: "<<e.what()<<std::endl;}
-        if(const auto banner=load_movie("source/screens/challenge/spotfound"))try{hud_spotfound_=std::make_unique<assets::HudSpotFoundScreen>(banner);} // ==== Party Play ====
-            catch(const std::exception& e){std::cerr<<"HUD SpotFound unavailable: "<<e.what()<<std::endl;}
-        if(const auto dpo=load_movie("source/screens/hud2/dpo"))try{contest_dpo_=std::make_unique<assets::DpoHudScreen>(dpo); // ==== career story ====
-                contest_dpo_->leaderboard_height=[this]{return contest_leaderboard_?contest_leaderboard_->height():0.f;};}
-            catch(const std::exception& error){std::cout<<"HUD dpo movie unavailable: "<<error.what()<<'\n';}
-        if(const auto standings=load_movie("source/screens/hud2/leaderboardhud"))try{contest_leaderboard_=std::make_unique<assets::LeaderboardHudScreen>(standings);} // ==== career story ====
-            catch(const std::exception& error){std::cout<<"HUD leaderboardhud movie unavailable: "<<error.what()<<'\n';}
-        if(const auto timer=load_movie("source/screens/hud2/hudtimer"))try{hud_timer_=std::make_unique<assets::HudTimerScreen>(timer);} // ==== missions ====
-            catch(const std::exception& e){std::cerr<<"HUD Timer unavailable: "<<e.what()<<'\n';}
         if(const auto timer=load_movie("source/screens/hud2/hudtimer"))try{ // ==== demo files v2 ==== the recording marker
                 rec_dot_=std::make_unique<assets::HudTimerScreen>(timer);rec_time_=std::make_unique<assets::HudTimerScreen>(timer);
                 {char* e=nullptr;std::size_t n=0;if(_dupenv_s(&e,&n,"SKATE3_REC_MARKER_XY")==0&&e){float a=0,b=0,c=0,d=0,s=0;if(sscanf_s(e,"%f,%f,%f,%f,%f",&a,&b,&c,&d,&s)==5){recording_marker_dot={a,b};recording_marker_time={c,d};recording_marker_dot_scale=s;}}std::free(e);}
