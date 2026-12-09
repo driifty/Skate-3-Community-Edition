@@ -27,17 +27,25 @@ from .cosmetic_builder_page import CosmeticBuilderPage
 from .export_assets_page import ExportAssetsPage
 from .game_settings_panel import GameSettingsPanel
 from backend.game_settings import GameSettings, config_for
-from .mod_cards import (CARD_MIN_WIDTH, LIST_HEIGHT, ROLE_BADGE, ROLE_PICTURE, ROLE_SUBTITLE, ROLE_SUMMARY, TEXT_HEIGHT, ModCardDelegate,
+from .mod_cards import (CARD_MIN_WIDTH, LIST_HEIGHT, ROLE_BADGE, ROLE_GROUP, ROLE_PICTURE, ROLE_SUBTITLE, ROLE_SUMMARY, TEXT_HEIGHT, ModCardDelegate,
                         badge_for, picture_for, tile)
 from .titlebar import TitleBar
 from .tray import TrayController
 from .widgets import SettingsCard, ToggleSwitch, section_title, setting_row
 
 MOD_FILTERS = ("all", "enabled", "builtin", "installed")  # the Mods page's All / Enabled / Built in / Installed buttons
+# ==== support ==== the launch page's orange Support us button (user, 2026-12-09) opens this in the browser
+SUPPORT_URL = "https://ko-fi.com/skate3community"
 # ==== mods list ==== [mods] switches the game's own Mods list does not show (modding/src/builtin_mods.cpp), so no card here either:
 # Clean Replays still runs but is unlisted (user, 2026-12-08); Regular Board Catch and Skater Trail were taken out (the game drops
 # their keys at its next start, playtest_config::retired_mod_keys; a config.ini read before that still has them).
 UNLISTED_BUILTIN_MODS = {"clean_replays", "regular_board_catch", "skater_trail"}
+# ==== mods list ==== HUD Options: the game lists HUD Colours, HUD Style and Movable HUD as one card whose page opens each (user,
+# 2026-12-08 / 09); so does this page (user, 2026-12-09: "Group them"): one card with an arrow, its details a switch for each.
+HUD_OPTIONS_ID = "builtin-group:hud_options"
+HUD_OPTIONS_MODS = ("hud_colours", "hud_style", "movable_hud")
+HUD_OPTIONS_SUMMARY = ("HUD Colours, HUD Style and Movable HUD: recolour the HUD and the menus, Skate 3's, 2's or 1's HUD, move and size "
+                       "every part of the HUD.")
 
 
 class WorkerSignals(QObject):
@@ -175,6 +183,7 @@ class MainWindow(QMainWindow):
         for button, page in self.nav:
             button.setCheckable(True); button.clicked.connect(lambda _=False, i=page: self.navigate(i))
         self.ui.manageProfilesButton.clicked.connect(lambda: self.navigate(2)); self.ui.playButton.clicked.connect(self.launch_game)
+        self.ui.supportButton.setCursor(Qt.PointingHandCursor); self.ui.supportButton.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(SUPPORT_URL)))
         self.ui.changeExeButton.clicked.connect(self.choose_executable); self.browse_exe_button.clicked.connect(self.choose_executable); self.verify_exe_button.clicked.connect(self.verify)
         self.exe_edit.editingFinished.connect(self.save_launch_settings); self.args_edit.editingFinished.connect(self.save_launch_settings)
         self.ui.profileCombo.currentIndexChanged.connect(self.select_profile); self.ui.importModButton.clicked.connect(self.import_mod)
@@ -441,6 +450,8 @@ class MainWindow(QMainWindow):
         for label in (self.ui.detailTitle, self.ui.detailMeta, self.ui.detailBody, self.ui.detailInfo):
             label.setMinimumWidth(1); label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.ui.detailBody.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.hud_options_box = SettingsCard(); self.hud_options_box.setVisible(False)  # HUD Options' switches (show_mod)
+        self.ui.detailInnerLayout.insertWidget(self.ui.detailInnerLayout.indexOf(self.ui.detailInfo) + 1, self.hud_options_box)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt)
         if obj is self.ui.modList and event.type() == QEvent.Resize:
@@ -483,7 +494,17 @@ class MainWindow(QMainWindow):
         """Every mod the page can show: the game's own ([mods] in config.ini) first, then the installed ones."""
         enabled = set(self.services.profiles.get(self.services.settings.get("active_profile")).enabled_mods)
         entries = []
-        for mod in self._builtin_mods():  # the Community Edition's mods: part of the game, switched in its config.ini [mods]
+        builtin = self._builtin_mods()
+        grouped = [m for m in builtin if m.key in HUD_OPTIONS_MODS]
+        for mod in builtin:  # the Community Edition's mods: part of the game, switched in its config.ini [mods]
+            if mod.key in HUD_OPTIONS_MODS:  # HUD Options: one card where the first of its mods is
+                if mod is grouped[0]:
+                    on = sum(1 for m in grouped if m.value.lower() == "on")
+                    entries.append(dict(id=HUD_OPTIONS_ID, name="HUD Options", subtitle=f"Part of the game  ·  {on} of {len(grouped)} on",
+                                        badge="BUILT IN", summary=HUD_OPTIONS_SUMMARY, picture=self._mod_picture("HUD Options", None, True),
+                                        on=on > 0, builtin=True, group=True,
+                                        search="HUD Options built in " + " ".join(f"{self._builtin_name(m)} {m.key} {m.description}" for m in grouped)))
+                continue
             name = self._builtin_name(mod)
             subtitle = "Needs Graphics Overhaul" if self._builtin_blocked(mod) else "Part of the game"
             entries.append(dict(id="builtin:" + mod.key, name=name, subtitle=subtitle, badge="BUILT IN", summary=self._builtin_summary(mod),
@@ -510,7 +531,9 @@ class MainWindow(QMainWindow):
             for entry in entries:
                 if not wanted(entry) or (query and query not in entry["search"].casefold()): continue
                 item = QListWidgetItem(entry["name"])
-                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                if entry.get("group"):  # no switch of its own: its mods' switches are in its details
+                    item.setData(ROLE_GROUP, True); item.setFlags(item.flags() & ~Qt.ItemIsUserCheckable)
+                else: item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
                 item.setCheckState(Qt.Checked if entry["on"] else Qt.Unchecked)
                 item.setData(Qt.UserRole, entry["id"]); item.setData(ROLE_SUBTITLE, entry["subtitle"]); item.setData(ROLE_BADGE, entry["badge"])
                 item.setData(ROLE_SUMMARY, entry["summary"]); item.setData(ROLE_PICTURE, entry["picture"])
@@ -555,6 +578,20 @@ class MainWindow(QMainWindow):
             self.clear_mod_details(); return
         self.selected_mod = current.data(Qt.UserRole)
         self.ui.detailThumb.set_picture(current.data(ROLE_PICTURE) or QPixmap())
+        self.hud_options_box.setVisible(False); self.ui.toggleModButton.setVisible(True)
+        if self.selected_mod == HUD_OPTIONS_ID:
+            grouped = [m for m in self._builtin_mods() if m.key in HUD_OPTIONS_MODS]
+            if not grouped:
+                self.clear_mod_details(); return
+            self.ui.detailTitle.setText("HUD Options")
+            self.ui.detailMeta.setText(f"Built into the game  ·  {len(grouped)} mods")
+            self.ui.detailBody.setText(HUD_OPTIONS_SUMMARY)
+            keys = ", ".join(f"<span style='color:#ff8a32'>{html.escape(m.key)}</span>" for m in grouped)
+            self.ui.detailInfo.setText(self._info_table([("Saved in", f"config.ini [mods] {keys}"),
+                                                         ("In game", "Pause > Game Settings > Mods > HUD Options switches them too")]))
+            self._show_hud_options(grouped)
+            self.ui.toggleModButton.setVisible(False); self.ui.removeModButton.setVisible(False)
+            self._open_mod_details(); return
         if self.selected_mod.startswith("builtin:"):
             mod = self._builtin_mod(self.selected_mod)
             if mod is None:
@@ -610,8 +647,23 @@ class MainWindow(QMainWindow):
         self.ui.toggleModButton.setEnabled(True); self.ui.removeModButton.setVisible(True); self.ui.removeModButton.setEnabled(True)
         self._open_mod_details()
 
+    def _show_hud_options(self, grouped: list) -> None:
+        """HUD Options' details: a row with a switch for each of its mods (built again on every refresh)."""
+        box = self.hud_options_box
+        while box.rows.count():
+            widget = box.rows.takeAt(0).widget()
+            if widget is not None: widget.deleteLater()
+        for mod in grouped:
+            switch = ToggleSwitch(mod.value.lower() == "on")
+            switch.setObjectName(f"hudOptionsSwitch_{mod.key}")
+            # after the click (the refresh it makes builds these rows again, the clicked switch with them)
+            switch.toggled.connect(lambda on, key=mod.key: QTimer.singleShot(0, lambda: self._set_mod_enabled("builtin:" + key, on)))
+            box.add_row(setting_row(self._builtin_name(mod), self._builtin_summary(mod), switch))
+        box.setVisible(True)
+
     def clear_mod_details(self) -> None:
         self.selected_mod = ""
+        self.hud_options_box.setVisible(False); self.ui.toggleModButton.setVisible(True)
         if self.details_animation is not None:
             self.details_animation.stop(); self.details_animation = None
         self.ui.detailTitle.setText("Select a mod to inspect it")
@@ -635,7 +687,7 @@ class MainWindow(QMainWindow):
 
     def mod_checkbox_changed(self, item: QListWidgetItem) -> None:
         mod_id = item.data(Qt.UserRole)
-        if mod_id:
+        if mod_id and mod_id != HUD_OPTIONS_ID:
             self._set_mod_enabled(mod_id, item.checkState() == Qt.Checked)
 
     def choose_executable(self) -> None:
@@ -726,7 +778,7 @@ class MainWindow(QMainWindow):
         self._work(lambda: self.services.mods.install_path(path), done, failed)
 
     def toggle_mod(self) -> None:
-        if not self.selected_mod: return
+        if not self.selected_mod or self.selected_mod == HUD_OPTIONS_ID: return
         if self.selected_mod.startswith("builtin:"):
             mod = self._builtin_mod(self.selected_mod)
             if mod is not None: self._set_mod_enabled(self.selected_mod, mod.value.lower() != "on")
@@ -757,7 +809,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Cannot change mod", str(exc)); self.refresh()
 
     def remove_mod(self) -> None:
-        if not self.selected_mod or self.selected_mod.startswith("builtin:"): return
+        if not self.selected_mod or self.selected_mod.startswith("builtin"): return  # builtin: / builtin-group: (the game's own)
         try: self.services.mods.remove(self.selected_mod)
         except ConfirmationRequired as exc:
             if QMessageBox.question(self, "Uninstall mod", str(exc)) != QMessageBox.Yes: return

@@ -69,6 +69,7 @@ QFileDialog QPushButton {
 QFrame#sidebar QPushButton:checked,
 QPushButton#playButton,
 QPushButton#importModButton,
+QPushButton#supportButton,
 QPushButton#primaryButton {
     background: #ff7400;
     color: #101315;
@@ -77,6 +78,7 @@ QPushButton#primaryButton {
 QFrame#sidebar QPushButton:checked:hover,
 QPushButton#playButton:hover,
 QPushButton#importModButton:hover,
+QPushButton#supportButton:hover,
 QPushButton#primaryButton:hover { background: #ff892e; }
 
 QFrame#hero {

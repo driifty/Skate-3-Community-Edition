@@ -1,3 +1,9 @@
+LAUNCHER: SUPPORT US BUTTON (2026-12-09, branch `support-us` from CE main a91eb236, the CE main session; user: "on the launch page
+  in the bottom right add a orange button that says support us and has a link here https://ko-fi.com/skate3community").
+- ui/main.ui homeFooterLayout + supportButton under Recent activity (generated/mainui.py rebuilt with pyuic), main.qss orange
+  like Play, gui/main_window.py SUPPORT_URL opened with QDesktopServices. Test: tests/test_support_button.py.
+- Checks: launcher pytest 255/255 (CE main launcher venv), an off-screen picture of the launch page. Not run: launcher.exe build.
+
 LAUNCHER: THE .CEA PATCH RUNTIME REMOVED (2026-12-09, branch `remove-patch-runtime` from CE main 59c49cd5, the CE main session;
   user: "do we even need scepatchruntime now", then "remove the SCEPatchRuntime ye and the related code for it").
 - Gone: launcher/native/patch_runtime (SCEPatchRuntime.dll source), build_native.bat, assets/runtime (SCEPatchRuntime.dll +
@@ -12,9 +18,11 @@ LAUNCHER: THE .CEA PATCH RUNTIME REMOVED (2026-12-09, branch `remove-patch-runti
 - Also (user: "your missing the removed mods that we got rid off in the launcher they still show up"): the Mods page no longer
   makes BUILT IN cards for the [mods] switches the game does not list: clean_replays (unlisted 2026-12-08), regular_board_catch
   and skater_trail (taken out; an older config.ini has them until the game's next start). gui/main_window.py
-  UNLISTED_BUILTIN_MODS; tests/test_mods_ui.py CONFIG carries two of them. HUD Colours / HUD Style / Movable HUD are still
-  three cards here (the game groups them as HUD Options).
-- Checks: launcher pytest 253/253 (CE main launcher venv); py_compile of the changed GUI / backend modules. Not run: a
+  UNLISTED_BUILTIN_MODS; tests/test_mods_ui.py CONFIG carries two of them.
+- HUD Options (user: "Group them"): HUD Colours, HUD Style and Movable HUD are one BUILT IN card, as in the game. The card has
+  an arrow, not a switch (mod_cards ROLE_GROUP); its details hold a switch per mod (main_window HUD_OPTIONS_ID /
+  HUD_OPTIONS_MODS, _show_hud_options; each switch writes its own [mods] key). Test: test_hud_options_is_one_card_with_a_switch_for_each.
+- Checks: launcher pytest 254/254 (CE main launcher venv), an off-screen picture of the HUD Options details; py_compile of the changed GUI / backend modules. Not run: a
   launcher.exe build (build.bat onefile) or a launch by hand.
 
 1-UP TIME LIMITS: A STALLED PLAYER, AN UNANSWERED HOLD (2026-12-09, branch `ce-bugs-dec09` at CE main b28c3e97; user: "when a
