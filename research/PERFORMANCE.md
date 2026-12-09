@@ -401,6 +401,17 @@ programs on this PC (OBS, a testing build of the game) move these by 10-50%: com
 
   Tried and dropped: a lower render size (1152 x 648: ~1,550 / ~1,640 fps) at the user's word; the first version's 3/4 render size.
   Not measured cleanly: the last change (the water programs kept, keep_far), taken while a testing build of the game was running.
+- Hair (2026-12-09, user: "performance mode can we change the hair to render with a harsh threshold alpha measure the frame time
+  added"): the simple shader had no cut in the hair's core pass (the 0.7 test is in the translated character branch only), so the
+  core pass blended every card at its own alpha and wrote depth over all of it: thin strands, a grey fringe around the head, and
+  the two blended passes found nothing in front of it. Now hair_passes draws one pass in Performance Mode (the core pipeline,
+  depth write, pc.mode.w 3): map.frag cuts the strands at alpha 0.5 and draws them opaque; no blended passes.
+  `SKATE3_PERFORMANCE_HAIR=0` the old way, `=ab` both by turns (one GPU_PASSES window each; the line ends `hair cut|old`).
+  Measured by turns in one run (1440p, DownTown spawn, ~160 windows each, medians): the span holding the skater / board
+  (GPU_PASSES 11-12) 240 -> 213 us at the game camera, 42.5 -> 36.8 us with the camera on the head; the whole frame 6 and 4 us
+  less. It costs nothing: it is one draw instead of three. The fringe is gone; the edge is hard (no MSAA here). Seen with it:
+  the simple shader draws the skater without Edit Skater's colours (black hair and darker skin for the default skater's brown /
+  light): the translated character program applies them.
 - Open: University is short of 1,500 (its trees' overdraw: an alpha-tested pre-pass would take the albedo's alpha); the sky's
   program holds the world variant at ~110 registers; night and the custom maps / Skater XL maps not looked at in Performance Mode.
 

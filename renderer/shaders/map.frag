@@ -2268,6 +2268,10 @@ void main() {
             if(native_alpha<0.7)discard;
             native_alpha=1.0;
         }
+        if((m2.w & FLAG_HAIR_PASSES)!=0u&&pc.mode.w==3u){ // ==== performance mode ==== hair in one opaque pass cut at 0.5 (hair_passes)
+            if(native_alpha<0.5)discard;
+            native_alpha=1.0;
+        }
     }else
 #endif
     if (pbr_material) {
@@ -2404,6 +2408,8 @@ void main() {
         lit = (base * (ambient + sun * ndl) + sun * spec) * exposure * s3_frame.host_exposure.y; // gamma-space output: sqrt of the HOST scale
     }
     if (!native_character && m.z == 1u && (native_world ? native_alpha : albedo.a) < uintBitsToFloat(m.w)) discard;
+    // ==== performance mode ==== hair (vk_renderer.cpp hair_passes, pc.mode.w 3): one opaque pass, the strands cut at alpha 0.5
+    if (!native_character && pc.mode.w == 3u && albedo.a < 0.5) discard;
     if ((m2.w & FLAG_SKATE2_DECAL) != 0u && albedo.a < 16.0 / 255.0) discard; // ==== skate 2 world ==== decalzbias ALPHATEST GREATEREQUAL 16
     if (look_slot != 0u) {
         // The instance opacity (i_params.x, cLivingWorldPresEntity::Update's distance fade). HOST: a 4x4 ordered dither in
@@ -2414,6 +2420,7 @@ void main() {
         if (opacity <= (float(bayer[q.y * 4u + q.x]) + 0.5) / 16.0) discard;
     }
     float alpha = (native_character || native_world) ? native_alpha : m.z == 2u ? albedo.a : 1.0;
+    if (pc.mode.w == 3u) alpha = 1.0; // ==== performance mode ==== hair: opaque after its cut
     if (dmo_ghost) {
         // `ghost` pass 1 blend 8307DE9C: SrcAlpha / InvSrcAlpha on RGB with alpha test GREATEREQUAL 1 (of 255); pass 0 (8307DE88) writes
         // depth only, untested (renderer: pc.mode.w = 1 in pass 1). HOST: the discard stands for the fixed alpha test. dynamicobject_ghostPS
