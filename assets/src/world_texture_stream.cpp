@@ -374,4 +374,36 @@ std::vector<std::string> WorldTextureStream::loaded_cells() const {
     return out;
 }
 
+std::shared_ptr<const GpuTexture> read_high_texture(WorldArchive& world, std::string_view key, float x, float z, bool flip_rows) {
+    const std::string d = world.district();
+    const auto xss = world.read_stream_file(d + "_Tex.xss");
+    if (xss.empty()) return nullptr;
+    const auto collections = parse_stream_collections(xss, world.read_stream_file(d + "_Tex.xsm"));
+    std::unordered_set<std::string> files;
+    for (const auto& stem : world.cells("Tex")) files.insert(stem);
+    const AtocTable& table = world.table("Tex");
+    std::unordered_map<std::uint64_t, const AtocRecord*> records;
+    for (const auto& rec : table.records) records.emplace(rec.asset_id, &rec);
+    for (const auto& c : collections) { // the cell whose square holds (x, z) (as load_cell_job reads a cell)
+        if (c.flag || !files.count(c.name) || x < c.cell_min[0] || x > c.cell_max[0] || z < c.cell_min[2] || z > c.cell_max[2]) continue;
+        const auto bytes = world.read_cell_file(c.name);
+        const SfilCell sfil = parse_sfil(bytes);
+        if (sfil.table_id != table.table_id) continue;
+        std::unordered_set<std::uint64_t> seen;
+        for (const auto& e : sfil.entries) {
+            const auto it = records.find(e.asset_id);
+            if (it == records.end() || it->second->asset_type != kAtocTexture || !seen.insert(e.asset_id).second) continue;
+            const auto data = decode_sfil_asset(bytes, e, it->second->total_size);
+            const Rx2Arena arena = parse_rx2(data);
+            for (std::size_t k = 0; k < arena.textures.size(); ++k) {
+                if (converter_texture_name(data, e.asset_id, k) != key) continue;
+                auto g = std::make_shared<GpuTexture>(extract_xenos_texture(data, arena.textures[k]));
+                if (flip_rows) flip_texture_rows(*g);
+                return g;
+            }
+        }
+    }
+    return nullptr;
+}
+
 } // namespace skate3::assets

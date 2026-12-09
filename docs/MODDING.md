@@ -12,6 +12,7 @@ carry over.
 
 | Mod | Id | config.ini key | What it does |
 | --- | --- | --- | --- |
+| Christmas | `christmas` | `christmas` | Christmas trees and strings of hanging lights around the world, from the Christmas pack (`Christmas.sce`): its models and where each decoration stands. On or off. See [Christmas](#christmas). |
 | Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
 | Custom Font | `custom-font` | `custom_font` | Any font for the game's text: menus, the HUD, popups and the names over skaters. Drop a `.ttf`, `.otf`, `.ttc`, `.otc`, `.woff` or `.woff2` file on the game window (it is copied into the fonts folder and becomes the body font) or put it in `gamedata\fonts`. Its page picks a Body Font, a Title Font (the big headings: Same as Body, Game Font or another font) and the HUD and menu text sizes (50 % to 150 %). With the Game Font and 100 % it changes nothing. See [Custom Font](#custom-font). |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. The pictures are also tattoos (Body Modification > Upper / Lower Body Tattoo > Custom Tattoos; a picture dropped there opens that list). Adds Control Settings > Mouse Lock. |
@@ -19,10 +20,8 @@ carry over.
 | HUD Colours | `hud-colours` | `hud_colours` | Customizes HUD and menu text colour, glow colour, and glow strength. Pause-menu icons and trick metric strips use the glow swatch, and so do the SWITCH / FAKIE word beside the trick-score badge, the arrows either side of a setting's value and the segments of the sliders (Audio Settings, Edit Skater's Trucks and Wheels). The Mods > Other page follows both swatches too (its text, glow and arrows). The blue challenge arrows and race markers in the world take the glow colour (or the text colour when only that is picked). The online and Party Play HUD (the leaderboard's frame, the score-to-beat bars, the S.K.A.T.E. panels), the Hall of Meat bail score and the replay editor (its button chips, bottom bar and playhead) turn their blue artwork into the glow colour; player and team colours, button pictures and the replay editor's camera colours stay as they are. Press A on HUD Text Colour or HUD Glow Colour to type a hex code (#RRGGBB or #RGB) instead of a preset; Left / Right still step the presets. **Online Name Colour Boxes** opens a page with Player 1 to Player 8 (the online lobby's eight slots) and, beside it, the online leaderboard with all eight players: each player's colour box beside their name is Retail (the game's colour), Transparent (no box) or a colour (A types a hex code), shown on the leaderboard as you change it. Only on your screen, online only (Party Play keeps the game's colours). |
 | Media Controls | `media-controls` | `media_controls` | Off by default. The game's music controls play your own music: whatever plays in Windows (Spotify, a browser, any app your keyboard's media keys reach). In the LB quick menu, D-pad Left goes back a track and D-pad Right skips to the next, and LB + A plays or pauses. The now-playing popup shows the Windows track. Its rows: Now Playing (what Windows plays), Game Music (the game's own soundtrack: Muted, When Paused, On) and Now Playing Popup. See below. |
 | Movable HUD | `movable-hud` | `movable_hud` | Move and size every part of the gameplay HUD: the trick display (trick names, score ring and stance tag, as one block), trick analyser, manual meter, timer, score to beat, leaderboard, 3-2-1 countdown, centre messages, S.K.A.T.E. trick column, Hall of Meat score, online event log and voting, FPS counter, save icon and controller cam. Layouts: Retail (where it starts: the game's own), Minimal, Streamer and three of your own. See [Movable HUD](#movable-hud). |
-| Better Party Play (was Party Play+) | `party-play-plus` | `party_play_plus` | Party Play for 1 to 4 players (1 to start with) with The Legend (your own skater) first in every player's list. The Party Play settings page (after the Challenge Map pick) also has Difficulty (Easy / Normal / Hardcore physics for the whole party, saved), for a 1-Up Round (All Rounds or one of its rounds, as many as the event has), for a Spot Battle Infinite Rounds (no last round; the pause menu's End Challenge ends the battle after the turn in play), Cutscenes (On / Off, saved) and each player's name (A on a player, saved); the mod's own page (Game Settings > Mods > Better Party Play) has the saved ones on one page too. Solo 1-Up plays 1-Up's own rules; no 3-2-1 before a run; LB + D-pad Up resets the round (1-Up: the run again; other events: the event again); one spawn per turn setup; alone, no ready screen between turns. The id and config key are unchanged. With your Skate 1 disc image set (`skate1_data`), Skate 1's local Spot Battles are on Party Play's Challenge Map too (the Spot Battle tab, under San Van), played on Skate 3's Spot Battle rules with Skate 1's spots, turn times and rounds (Drifty). A skips a Party Play cutscene. |
+| Better Party Play (was Party Play+) | `party-play-plus` | `party_play_plus` | Party Play for 1 to 4 players (1 to start with) with The Legend (your own skater) first in every player's list. The Party Play settings page (after the Challenge Map pick) also has Difficulty (Easy / Normal / Hardcore physics for the whole party, saved), for a 1-Up Round (All Rounds or one of its rounds, as many as the event has), for a Spot Battle Infinite Rounds (no last round; the pause menu's End Challenge ends the battle after the turn in play), Cutscenes (On / Off, saved) and each player's name (A on a player, saved); the mod's own page (Game Settings > Mods > Better Party Play) has the saved ones on one page too, and Scoring Boxes (On / Off, saved, off to start with: the outline of a Spot Battle's own scoring box drawn in the world; scoring is the same; 1-Ups have no box). Solo 1-Up plays 1-Up's own rules; no 3-2-1 before a run; LB + D-pad Up resets the round (1-Up: the run again; other events: the event again); one spawn per turn setup; alone, no ready screen between turns. The id and config key are unchanged. With your Skate 1 disc image set (`skate1_data`), Skate 1's local Spot Battles are on Party Play's Challenge Map too (the Spot Battle tab, under San Van), played on Skate 3's Spot Battle rules with Skate 1's spots, turn times and rounds (Drifty). A skips a Party Play cutscene. |
 | Realistic Mod | `realistic-mod` | `realistic_mod` | Off by default. Skater XL-style physics for your own skater with the Flick-It controls kept (one stick does the tricks, never two): gravity, pop height, push strength, top speed, rolling friction, carve, air spin, board weight, landing tolerance, powerslide friction and manual wobble sliders; trick speed, or the speed of your flick setting the trick's speed; Manual Catch; grind magnetism; the auto revert, air auto-align, grind air assist and auto push assists; the follow camera's height, distance and field of view; built-in presets (Realistic, where the mod starts, Skate 3 Default and Krinsher Realistic) and your own saved as preset files; Krinsher's Tunables (the sliders and switches of his realistic mod, the Reflipped table, credited). Demos and TAS runs keep their own settings; online play is always stock. See [Realistic Mod](#realistic-mod). |
-| Regular Board Catch | `regular-board-catch` | `regular_board_catch` | Off by default. In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck, so a board that is merely near does not pull you off your jump. Goofy, held-board mounts and hippy jumps keep the stock catch. From Drifty's `mount-assist` branch (a Lua drop-in there). |
-| Skater Trail | `skater-trail` | `skater_trail` | A glowing neon trail behind your board, like the trail behind a leader you follow. Starts off. Its colour (your HUD colour by default, or one of 16), length (2 to 20 m), thickness and whether it lights the ground are its rows. |
 | Weather | `weather` | `weather` | Snow, rain and thunderstorms, cloudy and sunny days, or Random Weather (another weather every few minutes, snow only now and then). Needs the Graphics Overhaul on: without it its entry in Game Settings > Mods is greyed out (Weather (Needs Graphics Overhaul)) and nothing is drawn. The overhaul can be on with the weather off. See [Weather](#weather). |
 
 With a mod off, the part of the game it touches is as the original.
@@ -44,11 +43,10 @@ hud_colours = on
 custom_logos = on
 clean_replays = on
 party_play_plus = on
-regular_board_catch = off
-skater_trail = off
 media_controls = off
 realistic_mod = off
 weather = on
+christmas = on
 movable_hud = on
 custom_font = on
 ```
@@ -61,8 +59,16 @@ key; several `--mod` are fine) and `--mods off` / `--mods on` for all of them. T
 (switching off puts the retail look back; switching on brings the mod's saved settings back). The choice is saved in
 `local/mods.txt` and written back to the launcher's `config.ini`, so the two always agree.
 
-Every mod is on unless it was switched off, except Media Controls, the Realistic Mod, Regular Board Catch and the Skater Trail,
-which are off until they are switched on.
+The list shows each mod as a card: its icon (the launcher's: a tile with the name's initials), its name and a line on what it
+does; a mod that is off says Off beside its name. **Y** switches to the icon view (a grid of the icons, the highlighted mod's line
+in a box under them) and back; the game remembers the view (`config.ini` `mods_view = list` or `icons`). The mouse works too:
+point at a mod to highlight it, click to open it, roll the wheel to scroll, click the buttons at the bottom.
+HUD Colours and Movable HUD share one entry, **HUD Options**, whose page opens either one. Clean Replays is not listed: it is
+always there (its `clean_replays` key still switches it).
+
+Every mod is on unless it was switched off, except Media Controls and the Realistic Mod, which are off until they are switched on.
+Regular Board Catch and the Skater Trail were taken out (2026-12-08): the game removes their `regular_board_catch` / `skater_trail`
+switches from an older `config.ini`.
 
 ## Other: the game's own settings
 
@@ -709,6 +715,96 @@ The build makes it (`<build>/Weather.sce`, target `skate3_weather_pack`) from `a
 and the CC0 recordings in `assets/audio/weather`. The launcher refuses a pack with neither shaders nor sounds, or a shader that is not
 SPIR-V, and warns when either half is missing.
 
+## Christmas
+
+Game Settings > Mods > Christmas (`christmas`, on by default) draws Christmas trees and strings of hanging lights around Port Carverton
+(University, DownTown, Industrial and the Skate School); switch it off there (or `christmas = off` in config.ini) and they are gone. The
+models and where they stand come from the Christmas pack (`Christmas.sce`, below): without it nothing is drawn. The trees are lit by the
+sun and cast shadows; each bulb is a glowing card that always faces you (a bright bulb in a soft halo, in its string's colour,
+added to the picture), so thousands of lights cost next to nothing.
+
+A wire hangs as a real one would, a catenary between its two pins with a little more length than the straight line, worked out once
+when the world loads: it never swings. Bulbs hang from it every 30 cm. Where everything stands is the pack's `mod/placements.txt`.
+
+The file is plain text, one decoration per line:
+
+```
+format 1
+world University                 the district the lines below are in
+tree X Y Z YAW SCALE             a tree standing at X Y Z (metres), turned YAW degrees, SCALE x its size (1 = 2.9 m)
+lights multi                     a string of lights: multi, warm, cool, red, green, blue or gold
+pin X Y Z                        its first pin
+pin X Y Z 1.02                   the next pin; the wire to it is 1.02 x the straight line long (1.02 = Natural)
+```
+
+## Christmas pack (`christmas`)
+
+The decorations' models and where they stand are `Christmas.sce`, a plain `christmas` mod (no encryption). Install it in the launcher
+and keep it enabled; at each launch the launcher copies it into `gamedata\christmas` (a folder placed there by hand is left alone). The
+game uses the first folder there whose info.json says `"type": "christmas"`. A checkout's game reads `christmas` beside the exe (the
+build puts the pack there) and `local\christmas`, or `--christmas-dir DIR`.
+
+    info.json, thumb.png
+    mod/models/christmas_tree.glb   the spare tree (a static glTF binary: y up, metres, standing on its origin; empty nodes named
+                                    light... are its fairy lights, drawn as small bulb cards in the multicolour palette)
+    mod/textures/bulb_card.png      optional: the bulb's card (white or grey on black: the bulb's colour tints it and it is ADDED to
+                                    the picture; the card is 32 cm, the bulb hangs 4.5 cm under the wire); without it the game's own
+    mod/placements.txt              where every tree and string of lights stands (the format above; the pack's: 196 trees and
+                                    374 strings of lights in four districts)
+
+The trees are built the way the game builds University's pine trees: a bark trunk and branch cards cut out by the alpha of the
+pines' own texture, which the game reads from your Skate 3 files when a world loads (so it looks and lights like the map's trees, in
+every district). The pack's `christmas_tree.glb` is drawn only when that texture cannot be read.
+
+The game reads a model's triangles, normals, first UV set, each material's base colour (factor and embedded PNG / JPEG), alpha mode (a
+BLEND material is drawn as a cut-out) and emission (an emissive material glows, as a custom map's emission does). The build makes the
+pack (`<build>/Christmas.sce`, target `skate3_christmas_pack`) from `assets/mods/christmas`; `tools/christmas/make_tree_glb.py` makes the
+spare low-poly tree (about 400 triangles, 34 fairy lights), `tools/christmas/make_bulb_card.py` draws the card, and
+`tools/christmas/convert_tree_glb.py` trims a downloaded glTF tree to what the game reads, for your own. The launcher
+refuses a pack without the tree, a model that is not a glTF binary or a card that is not a PNG, and warns when its placements place
+nothing.
+
+## Plugin mods (`plugin`)
+
+Some mods are code that comes in their own `.sce` instead of in the game: without the pack the mod is not in the game at all (no entry on
+Game Settings > Mods). Install the `.sce` in the launcher (Import SCE) and keep it enabled; at each launch the launcher copies it into
+`gamedata\plugins` (a folder placed there by hand is left alone). The game lists each one on Game Settings > Mods like the other mods: its
+own page with Enabled, its settings, Version and By.
+
+A plugin runs code on your PC, so the launcher installs only plugins signed by the Community Edition (`mod/plugin.dll.sig`); a changed or
+unsigned one is refused. A checkout's game reads `plugins` beside the exe (the build puts its plugins there) and `local\plugins`, or
+`--plugins-dir DIR`. Making one: research/modding/PLUGINS.md.
+
+    info.json ("type": "plugin"), thumb.png
+    mod/plugin.dll, mod/plugin.dll.sig   the code and its signature
+    mod/...                               the plugin's own files
+
+## First Person Bhop (`first-person-bhop`, Bhop.sce)
+
+A fun mod, a plugin (above): with `Bhop.sce` installed, Game Settings > Mods > First Person Bhop. Switch it on and you leave your board and
+play on foot in first person, moving like a Source game, with bunny hopping. Switch it off and your skater is back, standing where you are.
+It works in free roam: a challenge, the Replay Editor, Edit Skater or an online game gives you your skater back.
+
+- **Movement**: **Half-Life 2**, **CS:GO** (the default) or **Portal**.
+  - Half-Life 2: Half-Life 2's movement. Run backwards and jump, then keep jumping as you land while facing away from where you are going,
+    holding nothing (or forward): every jump adds the speed you have over the limit again (Accelerated Back Hopping). Hopping forward is
+    held to the limit; a tap of S at each jump turns it into a boost (AFH), but S held in the air brakes you hard.
+  - Portal: Half-Life 2's jumping for Portal's player (150 u/s, no sprint) with Portal's low air control. Back hop to build speed, then
+    turn round and keep hopping forward just holding S (AFH): you keep speeding up. Air strafing gains a little, and with S at each jump
+    the gains stay.
+  - CS:GO: CS:GO's movement as a bhop server runs it (sv_airaccelerate 150). In the air hold A or D and turn the view the same way,
+    smoothly: each hop gains speed. Jumping the moment you land keeps your speed.
+- **Auto Hop** (On): hold jump to hop on every landing. Off: press jump as you land (the mouse wheel works, one notch a jump).
+- **Air Accelerate**: the movement's own (Half-Life 2 10, CS:GO 150, Portal 3), or 10, 12, 100, 150 or 1000 (bhop and surf servers).
+- **Mouse Sensitivity** (Source's numbers: 0.022 degrees a count), **Stick Sensitivity**, **Field of View** (Source's: horizontal at 4:3,
+  70 to 110), **Speedometer** (units a second at the bottom), **Crosshair**, **Player Height** (40 % to
+  100 % of a Source player's size; 50 % to start: your speed and jumps stay the same).
+
+Keys: W A S D move, the mouse looks, Space or the mouse wheel jumps, Ctrl (or C) ducks, Shift sprints (Half-Life 2) or walks (CS:GO), Alt
+walks (Half-Life 2). Pad: left stick moves, right stick looks, A (or RB) jumps, B (or the right stick) ducks, LB sprints / walks. Start
+pauses as usual. Each movement's numbers are in the pack's `mod/styles/hl2.cfg` and `csgo.cfg` (Source cvar names: `sv_airaccelerate 12`):
+edit them to try your own. The movement is a port of Valve's public Source SDK 2013. See research/modding/FIRST_PERSON_BHOP.md.
+
 ## Skate 2 and Skate 1 items, and the Y filter in Edit Skater
 
 If you set up your own Skate 2 (`skate2_data`) and / or Skate 1 (`skate1_data`) in the launcher's settings (or `config.ini`), Edit Skater also
@@ -758,6 +854,14 @@ Skate 2 player sees the slot's default item in place of a marquee one.
   `LOOK_FIELDS`.
 - Weather pack: `tools/deck_viewer/weather_pack.hpp` (the game), `launcher/backend/weather.py` (the launcher), launcher
   `tests/test_weather.py`, `research/modding/WEATHER.md` "The Weather pack".
+- Christmas: `modding/include/skate3/modding/christmas.hpp` (the placements file, the hanging wire), `modding/src/builtin_mods.cpp`
+  class `Christmas` (on / off), `tools/deck_viewer/christmas_pack.hpp` (the pack, its glTF reader, the decorations' geometry),
+  `render::VulkanRenderer::upload_decorations` (their own buffer), `launcher/backend/christmas.py` (the launcher), ctest `mods_builtin`,
+  launcher `tests/test_christmas.py`, `research/modding/CHRISTMAS.md`.
+- Plugin mods: the ABI `modding/include/skate3/modding/plugin_abi.h`, the game's host `tools/deck_viewer/plugin_host.hpp` (and its hooks in
+  main.cpp, `ModManager::add_pack_mod`), `launcher/backend/plugins.py` + `plugin_signing.py`, `tools/sign_plugin.py`, launcher
+  `tests/test_plugins.py`, ctest `mods_builtin`, `research/modding/PLUGINS.md`. First Person Bhop: `plugins/bhop` (ctest `bhop_movement`),
+  `research/modding/FIRST_PERSON_BHOP.md`.
 - Custom cosmetics: `assets/include/skate3/assets/custom_cosmetics.hpp` (the game), `launcher/backend/cosmetics.py` (the
   launcher), ctest `custom_cosmetics`, launcher `tests/test_cosmetics.py`, `research/modding/CUSTOM_COSMETICS.md`. A new alias
   goes in both alias lists (a launcher test keeps them equal) and the table in the research note.

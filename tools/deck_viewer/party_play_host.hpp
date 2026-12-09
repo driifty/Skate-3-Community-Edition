@@ -687,6 +687,17 @@ public:
         }
         return std::nullopt;
     }
+    // ==== Better Party Play ==== a Spot Battle's scoring boxes (SpotVolumes: what a line has to touch to count), for "Scoring Boxes"
+    // (scoring_boxes.hpp).
+    std::vector<sa::ArenaTriggerVolume> spot_boxes() const {
+        std::vector<sa::ArenaTriggerVolume> out;
+        if (!runtime_ || !self_ || !better || challenge_.type != 53) return out;
+        if (const auto v = self_->field("SpotVolumes"))
+            for (const auto& i : v->items)
+                if (i.kind == V::Kind::String && volumes_.contains(i.s))
+                    if (const auto it = index_.volumes.find(std::stoull(i.s, nullptr, 16)); it != index_.volumes.end()) out.push_back(it->second);
+        return out;
+    }
     std::vector<Indicator> indicators() const {
         std::vector<Indicator> out;
         for (const auto& [group, nodes] : indicator_groups_) for (const auto& [key, n] : nodes) out.push_back(n);

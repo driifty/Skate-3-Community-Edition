@@ -70,18 +70,6 @@ void set_host_graphics(const HostGraphics&);
 // ==== weather ==== a test run's weather (main.cpp --weather KIND[,LEVEL]): {kind 0..6, intensity 0.1..1} over the mod's setting, mods
 // on or off; nullopt = the mod's.
 void set_weather_override(std::optional<std::pair<int, float>> weather);
-// HOST (the Skater Trail mod, modding/src/builtin_mods.cpp): a neon light trail behind the player's board; main.cpp records the board's
-// path and draws it as a neon path (render/ui.hpp NeonPath) with its bloom and light. Off until the mod turns it on.
-struct HostSkaterTrail {
-    bool on = false;
-    std::int64_t colour = -2; // 0xRRGGBB; -1 the indicators' blue; -2 the HUD colour (the blue when HUD Colours has none)
-    float length = 6.f;       // metres behind the board (2..20)
-    float radius = 0.035f;    // m
-    bool light = true;        // it lights the ground round it
-    bool operator==(const HostSkaterTrail&) const = default;
-};
-HostSkaterTrail host_skater_trail();
-void set_host_skater_trail(const HostSkaterTrail&);
 struct LampEditorRect {
     float x = 0.f, y = 0.f, width = 0.f, height = 0.f;
     bool contains(float px, float py) const { return px >= x && py >= y && px < x + width && py < y + height; }

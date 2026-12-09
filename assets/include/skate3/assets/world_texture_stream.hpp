@@ -96,4 +96,9 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// HOST (the Christmas decorations, tools/deck_viewer/christmas_pack.hpp): the high-resolution (Tex) copy of the texture `key` from the
+// Tex cell of `archive` that covers world (x, z), read now on the calling thread (one cell file, its texture assets decoded until
+// `key`). Rows flipped as WorldTextureStream's (flip_rows). nullptr when that cell (or the district) does not hold it.
+std::shared_ptr<const GpuTexture> read_high_texture(WorldArchive& archive, std::string_view key, float x, float z, bool flip_rows = true);
+
 } // namespace skate3::assets

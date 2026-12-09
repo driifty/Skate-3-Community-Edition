@@ -17,6 +17,8 @@ from .cosmetics import COSMETICS_TYPE, check_cosmetics
 from .replay_fx import REPLAY_FX_TYPE, check_replay_fx
 from .tas import TAS_TYPE, check_tas
 from .weather import WEATHER_TYPE, check_weather
+from .christmas import CHRISTMAS_TYPE, check_christmas
+from .plugins import PLUGIN_TYPE, check_plugin
 from .models import ModMetadata
 from .patch_format import MAX_PATCH_FILE, parse_patch_text
 
@@ -25,7 +27,7 @@ MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_EXPANDED = 1024 * 1024 * 1024
 MAX_FILES = 10_000
 PACKAGE_SUFFIXES = (".sce", ".zip")  # an .sce is a ZIP; a .zip of the same layout installs the same way
-KNOWN_TYPES = {"wasm", "patch", "files", COSMETICS_TYPE, REPLAY_FX_TYPE, TAS_TYPE, WEATHER_TYPE}
+KNOWN_TYPES = {"wasm", "patch", "files", COSMETICS_TYPE, REPLAY_FX_TYPE, TAS_TYPE, WEATHER_TYPE, CHRISTMAS_TYPE, PLUGIN_TYPE}
 
 
 @dataclass
@@ -146,6 +148,14 @@ def inspect_package(path: Path) -> PackageInspection:
         # the Weather pack (backend/weather.py): its shaders SPIR-V, its recordings present
         with zipfile.ZipFile(path) as archive:
             warnings.extend(check_weather(raw, names, archive.read).warnings)
+    elif metadata.type == CHRISTMAS_TYPE:
+        # the Christmas pack (backend/christmas.py): its two models glTF binaries, its placements readable
+        with zipfile.ZipFile(path) as archive:
+            warnings.extend(check_christmas(raw, names, archive.read).warnings)
+    elif metadata.type == PLUGIN_TYPE:
+        # a plugin mod (backend/plugins.py): its code, an x64 DLL signed with the Community Edition release key
+        with zipfile.ZipFile(path) as archive:
+            warnings.extend(check_plugin(raw, names, archive.read).warnings)
     else:
         warnings.append(f"Runtime for {metadata.type!r} mods is not implemented; files will be managed but not executed.")
     return PackageInspection(metadata, names, warnings)

@@ -1,6 +1,6 @@
 #version 450
 // SPDX-License-Identifier: GPL-3.0-only
-// HOST (Graphics Overhaul's Neon Indicators, the Skater Trail mod; not TU3): a neon path (render/ui.hpp NeonPath), the tube vk_renderer.cpp
+// HOST (Graphics Overhaul's Neon Indicators; not TU3): a neon path (render/ui.hpp NeonPath), the tube vk_renderer.cpp
 // built round its centre line on the CPU (the surface point, its outward normal, the parameters), shaded by ribbon_tube.frag as the
 // location ribbons' tubes are. pc.program 1: the bloom pass, the same tube kGlowScale times as wide.
 layout(location = 0) in vec3 in_position; // on the tube's surface

@@ -55,8 +55,8 @@ CONFIG = """max_fps = 300
 [mods]
 # Graphics Overhaul: dynamic lighting and shadows.
 graphics_overhaul = on
-# Skater Trail: a glowing neon trail behind your board.
-skater_trail = off
+# Media Controls: the game's music controls play your own music.
+media_controls = off
 """
 
 
@@ -83,15 +83,15 @@ def _ids(window) -> list[str]:
 def test_cards_name_the_game_s_own_mods_and_the_filters_pick_them(qtbot, services, tmp_path, monkeypatch) -> None:
     from gui.mod_cards import ROLE_BADGE, ROLE_SUMMARY
     window = _game_window(qtbot, services, tmp_path, monkeypatch)
-    assert _ids(window) == ["builtin:graphics_overhaul", "builtin:skater_trail", "quick_toggle"]
+    assert _ids(window) == ["builtin:graphics_overhaul", "builtin:media_controls", "quick_toggle"]
     first = window.ui.modList.item(0)
     assert first.text() == "Graphics Overhaul" and first.data(ROLE_BADGE) == "BUILT IN"
     assert first.data(ROLE_SUMMARY) == "Dynamic lighting and shadows."
     assert window.ui.modsPageCount.text() == "1 of 3 on"
-    window.ui.modFilterBuiltin.click(); assert _ids(window) == ["builtin:graphics_overhaul", "builtin:skater_trail"]
+    window.ui.modFilterBuiltin.click(); assert _ids(window) == ["builtin:graphics_overhaul", "builtin:media_controls"]
     window.ui.modFilterInstalled.click(); assert _ids(window) == ["quick_toggle"]
     window.ui.modFilterEnabled.click(); assert _ids(window) == ["builtin:graphics_overhaul"]
-    window.ui.modFilterAll.click(); window.ui.modSearch.setText("trail"); assert _ids(window) == ["builtin:skater_trail"]
+    window.ui.modFilterAll.click(); window.ui.modSearch.setText("music"); assert _ids(window) == ["builtin:media_controls"]
 
 
 def test_the_card_switch_turns_a_mod_on_without_opening_it(qtbot, services, tmp_path, monkeypatch) -> None:
@@ -107,7 +107,7 @@ def test_the_card_switch_turns_a_mod_on_without_opening_it(qtbot, services, tmp_
     assert "quick_toggle" in services.profiles.get(services.settings.get("active_profile")).enabled_mods
     assert window.selected_mod == "" and window.ui.modDetails.maximumWidth() == 0  # the details stay shut
     click_switch(1)  # a built-in mod: on in config.ini [mods]
-    assert "skater_trail = on" in (tmp_path / "game" / "gamedata" / "config.ini").read_text(encoding="utf-8")
+    assert "media_controls = on" in (tmp_path / "game" / "gamedata" / "config.ini").read_text(encoding="utf-8")
     assert window.ui.modsPageCount.text() == "3 of 3 on"
 
 

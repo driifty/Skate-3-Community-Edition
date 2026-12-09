@@ -908,6 +908,8 @@ struct DebugViewer::Impl {
     std::map<std::string, std::uint32_t> dropper_material_bases; // object dropper palette: name -> material count before it
     std::map<std::uint64_t, std::uint32_t> park_material_bases;   // skate.Park palette: model -> material count before it
     std::map<std::string, DebugViewer::MissionHull, std::less<>> mission_hulls; // ==== career story ==== challenge hulls by group (stable addresses)
+    std::optional<std::uint32_t> decoration_material_base; // ==== christmas ==== the decoration shell's place in the materials
+    std::optional<std::uint32_t> decoration_tree_material; // ==== christmas ==== the trees' retail material (one-based world id)
     std::map<std::uint64_t, assets::SkateMap> park_models;        // skate.Park palette geometry (textures moved into the map)
     std::vector<assets::SkateRail> map_rails;               // .skate rails (grind splines)
     std::vector<assets::SkateExtension> map_grind_extensions; // WMET source identities
@@ -1346,6 +1348,8 @@ struct DebugViewer::Impl {
     std::vector<RibbonVertex> particle_vertices; // set_particles (retail particles, before the ribbons)
     std::vector<RibbonBatch> particle_batches;
     std::vector<RibbonVertex> merged_ribbon_vertices; // the frame's particles + ribbons (FrameParams::ribbons)
+    std::vector<RibbonVertex> card_vertices; // ==== christmas ==== set_decoration_cards (after the ribbons)
+    std::vector<RibbonBatch> card_batches;
     std::vector<RibbonBatch> merged_ribbon_batches;
     std::vector<RibbonVertex> park_gizmo; // set_park_gizmo (the skate.Park axis gizmo pass)
     std::vector<SplineBlock> ribbon_splines; // set_ribbon_splines (spline_defaultVS constants)
@@ -2776,7 +2780,10 @@ struct DebugViewer::Impl {
                         const auto texture_base = static_cast<std::uint32_t>(skater->textures.size());
                         // A look slot per bundle; the pedestrian body (pedestrian_high_stamp -> livingworld_stamp) and the
                         // vehicle body (vehicle_chassis -> vehicle) carry the colourise mask (tools/livingworld material names:
-                        // '<slot>:<type>' for pedestrians, '<type>' for vehicles).
+                        // '<slot>:<type>' for pedestrians, '<type>' for vehicles). ==== classic worlds ==== Skate 1's recipes name
+                        // the same two pedNormalSpecMapClothMaterialClass and vehicleMaterialClass (its pedcharacterspec.psh /
+                        // vehiclematerial.psh colourise them by the same green < 0.035 mask, RECOVERED; its vehicleLightMaterialClass
+                        // does not); living_world_data.cpp writes Skate 1's colours for this shader's form.
                         ExtraBundleSource source; // swap_with_extra_actors: as read, before the merge below renumbers it
                         if (keeps_actor_sources()) { source.materials = model.materials; source.textures = model.textures; }
                         ActorBundleMaterials bundle{material_base, 0, {}};
@@ -2785,13 +2792,29 @@ struct DebugViewer::Impl {
                             bundle.slot = static_cast<std::uint32_t>(actor_looks.size());
                         }
                         for (auto m : model.materials) {
-                            bundle.colorize.push_back(m.name.ends_with(":pedestrian_high_stamp") || m.name == "vehicle_chassis" || m.name.ends_with(":vehicle_chassis"));
+                            const bool colorize = m.name.ends_with(":pedestrian_high_stamp") || m.name == "vehicle_chassis" || m.name.ends_with(":vehicle_chassis") ||
+                                                  m.name.ends_with(":pedNormalSpecMapClothMaterialClass") || m.name.ends_with(":vehicleMaterialClass");
+                            bundle.colorize.push_back(colorize);
+                            // ==== classic worlds ==== the colourise lives in map.frag's stand-in path: a colourised material is drawn there,
+                            // never by a native program (Skate 1's ped / car types matched the CAS cloth program, which drew the raw red /
+                            // blue masks; Skate 2's and Skate 3's types have no native program, so they are drawn as before)
+                            if (colorize) m.native_params = 0;
                             if (m.albedo) m.albedo += texture_base;
                             if (m.normal) m.normal += texture_base;
                             if (m.specular) m.specular += texture_base;
                             if (m.params) m.params += texture_base;
                             if (m.native_params) m.native_params += texture_base;
                             skater->materials.push_back(m);
+                        }
+                        { // HOST diagnostic: SKATE3_ACTOR_LOOK_TRACE=1 lists each living-world bundle's materials and which are colourised
+                            static const bool trace = [] { char* v = nullptr; std::size_t n = 0; const bool on = _dupenv_s(&v, &n, "SKATE3_ACTOR_LOOK_TRACE") == 0 && v && *v == '1'; std::free(v); return on; }();
+                            if (trace) {
+                                std::cout << "ACTOR_LOOK " << path.filename().string() << " slot " << bundle.slot << ':';
+                                for (std::size_t k = 0; k < model.materials.size(); ++k)
+                                    std::cout << ' ' << model.materials[k].name << (k < bundle.colorize.size() && bundle.colorize[k] ? "(colorize)" : "")
+                                              << (model.materials[k].native_params ? "(native)" : "");
+                                std::cout << '\n';
+                            }
                         }
                         skater->textures.insert(skater->textures.end(), std::make_move_iterator(model.textures.begin()), std::make_move_iterator(model.textures.end()));
                         model.textures.clear();
@@ -2953,6 +2976,45 @@ struct DebugViewer::Impl {
             std::cout << "MISSION_HULLS " << mission_hulls.size() << " of " << options.mission_hulls.size() << " challenge groups hold geometry: " << vertices << " vertices, "
                       << triangles << " collision triangles, " << rails << " rails, in "
                       << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - hulls_start).count() << " ms\n";
+        }
+        if (skate && options.decoration_shell && !decoration_material_base) { // ==== christmas ==== the decorations' materials (no geometry)
+            decoration_material_base = static_cast<std::uint32_t>(skate->materials.size());
+            assets::merge_skate_object(*skate, *options.decoration_shell, {0.f, 0.f, 0.f}, 0.f, "christmas");
+            std::cout << "CHRISTMAS decorations: " << options.decoration_shell->materials.size() << " materials, " << options.decoration_shell->textures.size()
+                      << " textures joined the visual map at " << *decoration_material_base << '\n';
+            if (const auto& want = options.decoration_tree_texture; want && options.game_big_dir) {
+                // the trees' texture: the retail pine's high-resolution copy, read once a process (kept for every world after)
+                static std::map<std::string, std::shared_ptr<const assets::GpuTexture>> read;
+                auto& texture = read[want->district + "|" + want->key];
+                const auto began = std::chrono::steady_clock::now();
+                if (!texture) try {
+                    assets::WorldArchive archive(options.game_big_dir->parent_path(), want->district);
+                    texture = assets::read_high_texture(archive, want->key, want->x, want->z);
+                } catch (const std::exception& e) { std::cout << "CHRISTMAS tree texture " << want->district << ' ' << want->key << " unreadable: " << e.what() << '\n'; }
+                if (texture) {
+                    assets::SkateMap tree;
+                    assets::SkateTexture t;
+                    t.name = "christmas:tree@" + want->key;
+                    t.width = texture->width;
+                    t.height = texture->height;
+                    t.original = texture;
+                    tree.textures.push_back(std::move(t));
+                    assets::SkateMaterial m; // as the object dropper's props: sun + ambient (no lightmap), cut out by the texture's alpha
+                    m.name = "christmas:tree";
+                    m.colour = {1.f, 1.f, 1.f};
+                    m.roughness = .9f;
+                    m.textures[0] = 1;
+                    m.alpha_mode = 1;
+                    m.alpha_cutoff = want->cutoff;
+                    m.host_dynamic_lit = true;
+                    tree.materials.push_back(std::move(m));
+                    decoration_tree_material = static_cast<std::uint32_t>(skate->materials.size()) + 1;
+                    assets::merge_skate_object(*skate, tree, {0.f, 0.f, 0.f}, 0.f, "christmas-tree");
+                    std::cout << "CHRISTMAS tree texture " << want->district << ' ' << want->key << ' ' << texture->width << 'x' << texture->height
+                              << " (material " << *decoration_tree_material << ") in "
+                              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() << " ms\n";
+                } else std::cout << "CHRISTMAS tree texture " << want->district << ' ' << want->key << " not found: the pack's tree model\n";
+            }
         }
         #if SKATE3_HAS_NATIVE_WORLD
         if(skate && options.game_big_dir && options.native_world){
@@ -3765,16 +3827,23 @@ struct DebugViewer::Impl {
         params.window.ui = {window_ui_vertices, window_ui_batches};
         params.aux.clear = aux_clear;
         params.aux.ui = {aux_ui_vertices, aux_ui_batches};
-        if (particle_batches.empty()) {
+        if (particle_batches.empty() && card_batches.empty()) {
             params.ribbons = ribbon_vertices;
             params.ribbon_batches = ribbon_batches;
-        } else { // the particles first (TU3 0x82799418 before 827AFC80), then the ribbons with their vertex offsets moved
+        } else { // the particles first (TU3 0x82799418 before 827AFC80), then the ribbons with their vertex offsets moved, then the
+                 // Christmas bulb cards (HOST)
             merged_ribbon_vertices.assign(particle_vertices.begin(), particle_vertices.end());
             merged_ribbon_vertices.insert(merged_ribbon_vertices.end(), ribbon_vertices.begin(), ribbon_vertices.end());
+            merged_ribbon_vertices.insert(merged_ribbon_vertices.end(), card_vertices.begin(), card_vertices.end());
             merged_ribbon_batches.assign(particle_batches.begin(), particle_batches.end());
             const auto base = static_cast<std::uint32_t>(particle_vertices.size());
             for (RibbonBatch b : ribbon_batches) { // every batch indexes params.ribbons (the spline_defaultVS ones too)
                 b.first_vertex += base;
+                merged_ribbon_batches.push_back(b);
+            }
+            const auto card_base = base + static_cast<std::uint32_t>(ribbon_vertices.size());
+            for (RibbonBatch b : card_batches) {
+                b.first_vertex += card_base;
                 merged_ribbon_batches.push_back(b);
             }
             params.ribbons = merged_ribbon_vertices;
@@ -3997,8 +4066,10 @@ struct DebugViewer::Impl {
                 // Truck_Back to (0, 0, 0, 1), and the wheels below them in the skater presentation hierarchy go with them. The port's
                 // board is seven independent rigid bodies (0..3 wheels, 4 / 5 trucks, 6 deck), so the six non-deck bodies get the zero
                 // scale about their own pose origin; the deck and the physics are untouched.
-                if (board_trucks_hidden)
-                    for (std::size_t i = 0; i < 6; ++i)
+                // ==== plugins ==== the player hidden (set_player_hidden: a plugin mod has him, First Person Bhop): his whole board at zero
+                // scale, the deck too (the stream also carries the people and props, which stay)
+                if (board_trucks_hidden || player_hidden)
+                    for (std::size_t i = 0; i < (player_hidden ? 7u : 6u); ++i)
                         for (unsigned c = 0; c < 3; ++c) for (unsigned r = 0; r < 3; ++r) poses[i][c * 4 + r] = 0.f;
                 // posed_board: [board | character | extra actors in instance order]. The board and the character are skinned into it every
                 // frame; an extra actor keeps its slice until its poses change (`dirty`). Skinning writes in place (no per-frame vectors),
@@ -4927,6 +4998,13 @@ std::array<float, 2> DebugViewer::park_tint_uv(std::array<float, 3> tint) {
     const auto byte = [](float v) { return std::round(std::clamp(v, 0.f, 1.f) * 255.f); };
     return {byte(tint[0]) + 256.f * byte(tint[1]), byte(tint[2])};
 }
+std::optional<std::uint32_t> DebugViewer::decoration_material_base() const { return impl_->decoration_material_base; }
+std::optional<std::uint32_t> DebugViewer::decoration_tree_material() const { return impl_->decoration_tree_material; }
+void DebugViewer::set_decorations(std::span<const assets::SkateVertex> v, std::span<const std::uint32_t> i,
+                                  std::span<const render::DecorationPart> parts) {
+    impl_->join_render();
+    impl_->renderer->upload_decorations(v, i, parts);
+}
 const DebugViewer::MissionHull* DebugViewer::mission_hull(std::string_view group) const {
     const auto it = impl_->mission_hulls.find(group);
     return it == impl_->mission_hulls.end() ? nullptr : &it->second;
@@ -4992,6 +5070,7 @@ void DebugViewer::upload_ui_textures(std::span<const assets::SkateTexture> textu
 void DebugViewer::set_screen_blur(const render::ScreenBlur& blur) { impl_->screen_blur = blur; }
 void DebugViewer::set_world_ribbons(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->ribbon_vertices = std::move(vertices); impl_->ribbon_batches = std::move(batches); }
 void DebugViewer::set_particles(std::vector<RibbonVertex> vertices, std::vector<RibbonBatch> batches) { impl_->particle_vertices = std::move(vertices); impl_->particle_batches = std::move(batches); }
+void DebugViewer::set_decoration_cards(std::vector<RibbonVertex>& vertices, std::vector<RibbonBatch>& batches) { impl_->card_vertices.swap(vertices); impl_->card_batches.swap(batches); }
 void DebugViewer::set_park_gizmo(std::vector<RibbonVertex> vertices) { impl_->park_gizmo = std::move(vertices); }
 void DebugViewer::set_ribbon_splines(std::vector<SplineBlock> blocks) { impl_->ribbon_splines = std::move(blocks); }
 void DebugViewer::set_neon_paths(std::vector<NeonPath> paths) { impl_->neon_paths = std::move(paths); }

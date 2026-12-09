@@ -278,7 +278,17 @@ public:
         save_fov_percent_ = std::move(apply);
     }
     int fov_percent() const { return fov_percent_; }
-    bool free_play = false;      // Video Settings picks screen 6 (free skate) instead of 4 (career)
+    // ==== classic worlds ==== HOST: Video Settings > Skate 1 & 2 Pedestrians / Skate 1 & 2 Traffic after Performance Mode (and Field
+    // of View): the Skate 2 and Skate 1 maps' population; `save` runs on each change (the host applies and saves). No setter: no rows.
+    // (Not Difficulty Settings: its Play Mode row swallows up / down, retail, so rows under it could not be reached.)
+    void set_classic_population(bool pedestrians, bool traffic, std::function<void(bool, bool)> save) {
+        classic_pedestrians_ = pedestrians;
+        classic_traffic_ = traffic;
+        save_classic_population_ = std::move(save);
+    }
+    bool classic_pedestrians() const { return classic_pedestrians_; }
+    bool classic_traffic() const { return classic_traffic_; }
+    bool free_play = false;     // Video Settings picks screen 6 (free skate) instead of 4 (career)
     bool input(FeInput) override;
     void update(double seconds) override;
     void render(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const override;
@@ -295,6 +305,18 @@ public:
     using GridCell = SettingsGridCell; // settings_grid.hpp (the Party Play setup page draws the same way)
     using Grid = SettingsGrid;
     std::optional<Grid> grid() const;
+    // ==== mods list ==== A host screen with `mod_list` (host_settings.hpp, Game Settings > Mods) is drawn by the HOST as cards or an icon
+    // grid: what it draws while that screen is current (nothing over it), else nullopt. Up / down (and left / right in the grid) move the
+    // cursor past greyed-out entries, A opens the entry, Y switches the list and the icon grid, B goes back.
+    std::optional<ModListView> mod_list() const;
+    int mod_list_columns = 5; // the icon grid's columns (the host sets it from its layout): up / down move by a row
+    bool mod_list_icons() const { return mod_list_icons_; }
+    // the view the list opens in, and `save` called on each switch (the host keeps it in config.ini)
+    void set_mod_list_icons(bool icons, std::function<void(bool)> save) { mod_list_icons_ = icons; save_mod_list_icons_ = std::move(save); }
+    // The mouse (the host hit-tests its cards): over an entry highlights it (the list's move cue when it changes), a click opens it.
+    void mod_list_hover(int index);
+    void mod_list_open(int index);
+    void mod_list_toggle_view();
     // HOST: the key ("owner/id") of the mod screen showing now, "" when none (==== online name colour boxes ==== the host draws the
     // leaderboard preview over HUD Colours > Online Name Colour Boxes)
     std::string host_screen_key() const;
@@ -306,6 +328,12 @@ private:
     const HostSettingsScreen* grid_screen() const; // the current host screen when it is a grid and nothing is over it
     bool grid_input(FeInput);
     int grid_selection_ = 0;
+    const HostSettingsScreen* mod_list_screen() const; // ==== mods list ==== the current host screen when it is the Mods list and nothing is over it
+    bool mod_list_input(FeInput);
+    bool mod_list_move(int next, bool sound);  // to entry `next` if it can be highlighted
+    int mod_list_selection_ = 0;               // kept while an entry's page is open: back lands on it
+    bool mod_list_icons_ = false;
+    std::function<void(bool)> save_mod_list_icons_;
     int row_at(int index) const;  // screens[+68][index] (-1 outside the list)
     void render_list(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const; // the retail list (and a long mod screen fitted)
     const HostSettingRow* host_row_of(int row) const; // HOST: a mod's row (host_settings.hpp), else nullptr
@@ -330,6 +358,8 @@ private:
     std::function<void(bool)> save_performance_mode_;
     int fov_percent_ = 100, fov_min_ = 70, fov_max_ = 130, fov_step_ = 5;
     std::function<void(int)> save_fov_percent_;
+    bool classic_pedestrians_ = true, classic_traffic_ = true; // ==== classic worlds ====
+    std::function<void(bool, bool)> save_classic_population_;
     int screen_ = 0, selection_ = -1; // Options +68 / +72
     std::vector<int> host_stack_; // HOST: the screens a mod system screen was opened from (B returns to the last)
     bool direct_ = false; // HOST: opened on a host screen (open_on): B there closes the screen

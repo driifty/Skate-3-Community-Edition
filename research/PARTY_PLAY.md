@@ -916,9 +916,10 @@ Needs the user's Skate 2 data and the San Vanelona world (`skate2_world_availabl
   kind, as Skate 1's battles do: the first placed retail game of the type (`Host::custom_template`, the custom maps' pick; Own the
   Spot 9 -> Spot Battle 53, S.K.A.T.E. 4 -> 4, Hall of Meat 31 -> 33), with `skate2::SpotData` over its record: Skate 2's values for
   the fields above (the turn time, rounds and sequences too; CumulativeScoring false), a place field Skate 2 lacks blanked where
-  the TU3 record names a Skate 3 place; IntroNIS blank (TU3's dom_intro is the teams' character scene). The indicators keep the TU3
-  game's marker look at Skate 2's locators: Skate 2's own typed item (Opaque, 80 bytes) with the TU3 item's bytes (spline items keep
-  Skate 2's). It must stay a typed value: only an Opaque value carries its bytes into the script and back to the natives
+  the TU3 record names a Skate 3 place; IntroNIS blank (TU3's dom_intro is the teams' character scene). The indicators are Skate
+  2's own typed items (Opaque, 80 bytes), each with its own look as online draws them (until 2026-12-08 every one took the TU3 item's
+  bytes: Fun Track's small ground chevrons, d6c61bc5bc0f285a, became big arrows, b094183c726deb4e; the TU3 look now only fills an
+  item without its bytes). It must stay a typed value: only an Opaque value carries its bytes into the script and back to the natives
   (challenge_runtime.cpp), so a plain table with `raw` set reaches VisualIndicators.AddVisualIndicator without them and is dropped
   (skate1_party_play.hpp builds its markers that way). Struct fields come back typed too (NISFlythroughDefinition is Opaque, 64
   bytes). The manuals rule is not taken from the TU3 record.
@@ -1185,3 +1186,27 @@ User: "the press a to start toggle doesnt work in 1 up my guy fix that shi".
   own runs ("Player 1, Set Your Score!" after A each time). The 3-2-1 switch On too: the 3-2-1 starts after A (screenshot: "3"
   and "Player 1, Set Your Score!"), the run 88 frames later. ctest -E world_query_candidate 251/251. NOT RUN: by hand on a
   pad; a recorded demo of a 1-Up played back; a TAS in a 1-Up.
+
+## 31. Better Party Play's Scoring Boxes (HOST display, 2026-12-07/08, branch `party-scoring-boxes`)
+
+- The boxes a Spot Battle line must touch are the challenge's `SpotVolumes` (RECOVERED from the spot_battle graph's bytecode:
+  entering sets `vars.InScoringBoundary`; leaving with a line begun sets ForceEnableScoring). `challenge_running` does not read
+  the larger `ScoringBoundary`. TU3 draws neither.
+- Scoring Boxes On (the mod's flag `show_boxes`, off by default, read twice a second) draws each SpotVolume's twelve edges as
+  world ribbons (tools/deck_viewer/scoring_boxes.hpp, `party_play::Host::spot_boxes`). HOST; nothing in the rules reads it.
+- Data: of the 44 playable Spot Battles in db.big + the packs, 43 have their boxes in the mission groups (41 one, one two, one
+  three). `ots_dwgh_01_ol` (Danny Way) misses its box, start and wait locators there.
+- 1-Ups: every one (15 base, 5 DLC) has empty SpotVolumes / ScoringBoundary / ChallengeBoundary and the objective
+  `1up_sequence_anywhere`. missions.big still holds per-round boxes for two of them, `_1up_univ_01` (5) and `_1up_univ_04` (14);
+  no record in db.big holds their ids (a byte search), so they look like leftovers of a cut rule and are not drawn.
+
+## 32. The Party Play map: no Custom Maps tab, the Game row (2026-12-09, branch `online-sync`)
+
+User (for the Online Challenge Map, which this map copies): "filter by like skate 1 skate 2 skate 3 or custom maps, also dont have a
+seperate tab for custom maps just put whatever challenge in its catagory". `fill_party_map`: a custom map's boxes are in their type's
+list under the map's title ("<map> Session Spots" for its Session Spots), so the map has the Versus tab only. With two games or more
+each type's list opens with Versus Options > "Game: <name>" ("party:filter"); A goes to the next game (`party_game_filter_`, the
+games the lists have places of), `take_party_pick` fills the map again and puts the cursor back in the same list on the same row
+(it opens no setup page). HOST. Checked (hidden run, pause > Party Play): 181 challenges; Skate 1 26, Skate 2 63, Skate 3 87,
+Custom Maps 5 (Example Plaza: Ledge Lord, Bank Session under "Example Plaza Session Spots"). research/ONLINE.md "Custom maps on the
+Online Challenge Map; the Game filter".

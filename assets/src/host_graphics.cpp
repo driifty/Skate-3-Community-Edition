@@ -462,15 +462,6 @@ void publish() {
 
 } // namespace
 
-namespace { HostSkaterTrail& skater_trail_state() { static HostSkaterTrail t; return t; } }
-HostSkaterTrail host_skater_trail() { return skater_trail_state(); }
-void set_host_skater_trail(const HostSkaterTrail& trail) {
-    HostSkaterTrail t = trail;
-    t.colour = std::clamp<std::int64_t>(t.colour, -2, 0xFFFFFF);
-    t.length = std::clamp(t.length, 2.f, 20.f);
-    t.radius = std::clamp(t.radius, 0.005f, 0.2f);
-    skater_trail_state() = t;
-}
 HostGraphics host_graphics() { return graphics_state(); }
 void set_host_graphics(const HostGraphics& graphics) {
     graphics_state() = clamp_graphics(graphics);

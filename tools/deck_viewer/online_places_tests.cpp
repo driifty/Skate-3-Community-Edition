@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// ==== online ==== The online free skate locations (online_play.hpp `districts`) and their rows on the Online Challenge Map:
+//   skate3_online_places_tests [<game data folder>]
+// Skate School and Skate 1's San Van are in the list under keys of this port's own, the places shared with the Skate 2 port keep the
+// retail keys. With the game data: Skate School's free skate is in the retail catalogue with a start in its own world. With the
+// player's Skate 1 (env SKATE1_DATA): each of its free skate locations is offered, and has a title.
+#include "online_boundary.hpp"
+#include "online_play.hpp"
+#include "../../viewer/examples/mission_host.hpp"
+#include "skate3/assets/attrib_vlt.hpp"
+#include "skate3/assets/big_archive.hpp"
+#include "skate3/challenge/retail_catalog.hpp"
+
+#include <iostream>
+#include <set>
+
+namespace op = online_play;
+using namespace skate3;
+
+namespace {
+int failures = 0;
+void check(bool ok, const std::string& what) {
+    if (!ok) ++failures, std::cerr << "FAIL: " << what << '\n';
+}
+} // namespace
+
+int main(int argc, char** argv) try {
+    std::set<std::uint64_t> keys;
+    std::size_t places = 0, skate1 = 0;
+    viewer::host::MissionHost::OnlineMap online;
+    online.connected = true;
+    op::each_location([&](const op::District& district, std::string_view name) {
+        const auto key = op::free_skate_key(district, name, &assets::attrib_hash64);
+        const bool own = district.map_stem == "skateschool" || district.map_stem == "sanvanelonaskate1";
+        check(district.own_key == own, std::string(name) + ": only the places the Skate 2 port lacks have a key of this port's own");
+        check((key == assets::attrib_hash64(name)) == !own, std::string(name) + ": its key");
+        check(keys.insert(key).second, std::string(name) + ": a key of its own");
+        check(!op::world_of(district.map_stem).empty(), std::string(district.map_stem) + ": its world");
+        ++places;
+        if (name.starts_with(op::skate1_free_prefix)) {
+            ++skate1;
+            check(!op::free_skate_title(name).empty(), std::string(name) + ": its title");
+        } else online.free_skate.push_back({std::string(name), op::world_of(district.map_stem)});
+    });
+    check(keys.contains(assets::attrib_hash64("skate3-native/freeskate_sksc_hub")), "Skate School is offered online");
+    check(skate1 == op::skate1_free_skates().size(), "every Skate 1 free skate location is offered (" + std::to_string(skate1) + " of " + std::to_string(op::skate1_free_skates().size()) + ")");
+    for (const auto& p : op::skate1_free_skates()) std::cout << "Skate 1: " << p.name << " = " << p.title << " (" << p.transform[12] << ", " << p.transform[13] << ", " << p.transform[14] << ")\n";
+    online.skate1_free = {{"skate1_free_z_zen", "Zen"}, {"skate1_free_z_library", "Library"}};
+    std::string stem(assets::kSkate1WorldStem);
+    for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    check(op::world_of(stem) == assets::kSkate1WorldStem, "San Van's map is Skate 1's world");
+    { // ==== custom map free skates ==== a custom map's whole-map free skate: listed after the others, a key of this port's own with
+      // the map's gameplay hash (two copies of a map that differ meet apart), its map the .blend's stem (no world: travel finds the
+      // .blend), its title the map's; gone once the maps are set again without it
+        op::set_custom_free_skates({{"custom_free_exampleplaza", "Example Plaza", "exampleplaza", "/map=0123456789abcdef"},
+                                    {"custom_free_other", "Other", "other", "/map=fedcba9876543210"}});
+        std::vector<std::pair<std::string, std::uint64_t>> custom;
+        op::each_location([&](const op::District& district, std::string_view name) {
+            if (name.starts_with(op::custom_free_prefix)) custom.push_back({std::string(district.map_stem), op::free_skate_key(district, name, &assets::attrib_hash64)});
+        });
+        check(custom.size() == 2 && custom[0].first == "exampleplaza" && custom[1].first == "other", "each custom map's free skate is offered on its map");
+        check(!custom.empty() && custom[0].second == assets::attrib_hash64("skate3-native/custom_free_exampleplaza/map=0123456789abcdef"), "a custom map free skate's key holds the map's hash");
+        check(op::world_of("exampleplaza").empty(), "a custom map has no world (travel finds its .blend)");
+        check(op::free_skate_title("custom_free_exampleplaza") == "Example Plaza", "a custom map free skate's title is the map's");
+        op::set_custom_free_skates({});
+        std::size_t left = 0;
+        op::each_location([&](const op::District&, std::string_view name) { left += name.starts_with(op::custom_free_prefix); });
+        check(left == 0 && !op::custom_free_skate("custom_free_exampleplaza"), "no custom map free skates once the maps are gone");
+    }
+
+    if (argc < 2) { // the map's rows need the retail catalogue
+        if (!failures) std::cout << "online_places_tests: the list passed (" << places << " locations); no game data given, the map not checked\n";
+        return failures ? 1 : 0;
+    }
+    const std::filesystem::path data(argv[1]);
+    const assets::ChallengeDb db(data / "big" / "db.big");
+    challenge::RetailCatalogOptions options;
+    options.game_data = data;
+    auto catalog = challenge::build_retail_catalog(db, options);
+    const auto* school_start = catalog.find("freeskate_sksc_hub");
+    check(school_start && school_start->start && school_start->district == "DIST_SkateSchool", "Skate School's free skate has a start in its world");
+    // its play area (miscload.big data/boundary) holds the world's challenge starts; the "Back to the top"
+    // teleporters at the bottom of its runs lie at the edge, in the retail data
+    const assets::BigArchive misc(data / "big" / "miscload.big");
+    const auto* entry = misc.find("data/boundary/freeskate_sksc_hub.xml");
+    check(entry != nullptr, "Skate School's play area");
+    if (entry) {
+        const auto bytes = misc.read(*entry);
+        viewer::online_boundary::Boundaries area;
+        if (auto polygon = viewer::online_boundary::parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()))) area.polygons.push_back(std::move(*polygon));
+        std::size_t starts = 0;
+        for (const auto& m : catalog.missions)
+            if (m.district == "DIST_SkateSchool" && m.start && !m.id.starts_with("tele_")) {
+                ++starts;
+                check(area.is_position_ok((*m.start)[12], (*m.start)[14], -1.f), m.id + " starts inside Skate School's play area (" + std::to_string((*m.start)[12]) + ", " + std::to_string((*m.start)[14]) + ")");
+            }
+        check(starts > 5 && !area.polygons.empty(), "Skate School's starts");
+    }
+    const viewer::host::MissionHost host(std::move(catalog), {}, "", "DIST_University", true, true);
+    for (const bool in_session : {false, true}) {
+        online.in_session = in_session;
+        online.host = in_session;
+        assets::ChallengeMapModel model;
+        host.populate_online_map(model, online);
+        bool school = false, san_van = false;
+        for (const auto& row : model.listings.at(0).items) {
+            if (row.mission_id == "online:free:freeskate_sksc_hub") school = row.text == u"Skate School" && row.selectable && row.can_travel && row.options.size() == (in_session ? 1u : 2u);
+            if (row.text == u"San Van") san_van = row.children.size() == 2 && row.children[0].text == u"Library" && row.children[0].mission_id == "online:free:skate1_free_z_library";
+        }
+        check(school, "the Freeskate tab has a Skate School row to pick");
+        check(san_van, "the Freeskate tab has Skate 1's San Van, sorted");
+    }
+    if (!failures) std::cout << "online_places_tests: all passed (" << places << " locations, " << skate1 << " of Skate 1)\n";
+    return failures ? 1 : 0;
+} catch (const std::exception& error) {
+    std::cerr << "FAIL: " << error.what() << '\n';
+    return 1;
+}
