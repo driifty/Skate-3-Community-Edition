@@ -49,6 +49,16 @@ double apt_hud_edge_offset();
 // 16:9 layout centred. Some FE scripts only work with the offsets TU3 used: createskater moves mRotateSkater by
 // -2 * offset (its parent is not moved), which a negative offset pushes off the right edge.
 double apt_screen_edge_offset();
+// ==== 16:9 HUD Area ==== (Movable HUD > 16:9 HUD Area; user, 2026-12-09: "the widescreen fix breaks with the ui placement where its
+// supposed to be 16:9 which it is when it loads in firstly its fine however when going into a challenge ... can we make it so the area for
+// rendering UI elements can be forced to 16:9 in the hud location UI") on: apt_hud_edge_offset() follows the menus' rule, so on a screen
+// wider than 16:9 the gameplay HUD stays in the centred 16:9 frame instead of reaching out to the screen edges; below 16:9 it is TU3's
+// own offset either way. Why it was needed: the HUD movies read the offset when they are built and shown, so after the window changed
+// shape (the 1600x900 default window maximised on a 2560x1440 monitor is about 2560x1369 inside: offset -28) the HUD shown later (a
+// challenge's) sat further out than the free skate HUD built at 16:9. Off here; the Movable HUD mod sets it (on unless the player turns
+// it off).
+void set_apt_hud_16_9(bool);
+bool apt_hud_16_9();
 // ==== language ==== the game's language (TU3 LanguageManager::mCurrentLanguage, FELanguage.GetLanguage; Flash string compares are
 // case-insensitive, the movies test lowercase names): english, french, italian, german, spanish or dutch. The boot's language select
 // (FE state 47) sets it; process-wide like the LanguageManager singleton. Default english.

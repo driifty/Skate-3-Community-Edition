@@ -78,6 +78,10 @@ HudLayout hud_layout();
 void set_hud_layout(const HudLayout&); // the mod's (all at retail: the mod off)
 
 float hud_view_width(); // the UI's width at a height of 720 (apt_screen's aspect): 1280 at 16:9
+// ==== 16:9 HUD Area ==== the part of the screen the HUD is laid out in, UI units {left, width}: the whole screen, or with the 16:9 HUD
+// Area on (apt_hud_16_9) and a screen wider than 16:9 the centred 16:9 frame. The game's own drawing that keeps to a screen edge (the
+// FPS counter, the controller cam: side -2 / +2) keeps to the area's edge instead (place_hud_vertices moves it there).
+std::array<float, 2> hud_area();
 std::array<float, 4> hud_retail_box(HudElement);                          // its 16:9 box on this screen
 std::array<float, 4> hud_place_box(HudElement, const std::array<float, 4>& box, const HudPlacement&); // a box as the placement moves it
 
@@ -102,6 +106,7 @@ struct HudEditorView {
     std::vector<HudEditorBox> boxes;
     std::string title, detail, help;
     std::optional<float> guide_x, guide_y; // a snap line in use: a vertical line at x, a horizontal one at y (UI units)
+    std::optional<std::array<float, 2>> area; // ==== 16:9 HUD Area ==== {left, right}: the HUD's area, when it is not the whole screen
 };
 const HudEditorView& hud_editor_view();
 void set_hud_editor_view(HudEditorView);
