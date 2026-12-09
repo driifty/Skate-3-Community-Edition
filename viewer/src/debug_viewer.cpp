@@ -1432,6 +1432,28 @@ struct DebugViewer::Impl {
     }
     float character_top = -INFINITY; // highest posed board / character / actor vertex (the park far set's 827FC4D0 scan)
     std::optional<FreeFlyCamera> gameplay_camera_previous; // set_gameplay_camera_previous: the motion blur's previous camera
+    std::vector<Mat4> other_decks;          // ==== online ==== set_other_decks: the other players' boards
+    std::uint64_t other_decks_frame = 0;    // ... and the frame they were set in
+    // f_Deck_Matrix maps the game's camera space to board space (camWorld x inverse(boardWorld), 827F1710); map.frag has world
+    // positions, so the rows are inverse(boardWorld) alone (HOST, same composition). Board-root space = model space minus the
+    // Skateboard_Root bind translation Y 0.0889999941 (RECOVERED, BOARD_RENDER_ASSETS.md); the game's board matrix is the model
+    // origin (INFERRED), so it is put back. None for a degenerate matrix.
+    static std::optional<std::array<std::array<float, 4>, 3>> deck_rows(const Mat4& board_world) {
+        const float a = board_world[0], b = board_world[4], c = board_world[8];
+        const float d = board_world[1], e = board_world[5], f = board_world[9];
+        const float g = board_world[2], h = board_world[6], k = board_world[10];
+        const float det = a * (e * k - f * h) - b * (d * k - f * g) + c * (d * h - e * g);
+        if (std::abs(det) < 1e-12f) return std::nullopt;
+        const float inv[3][3] = {{(e * k - f * h) / det, (c * h - b * k) / det, (b * f - c * e) / det},
+                                 {(f * g - d * k) / det, (a * k - c * g) / det, (c * d - a * f) / det},
+                                 {(d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det}};
+        const Vec3 t{board_world[12], board_world[13], board_world[14]};
+        std::array<std::array<float, 4>, 3> rows{};
+        for (int r = 0; r < 3; ++r)
+            rows[static_cast<std::size_t>(r)] = {inv[r][0], inv[r][1], inv[r][2], -(inv[r][0] * t.x + inv[r][1] * t.y + inv[r][2] * t.z)};
+        rows[1][3] += 0.0889999941f;
+        return rows;
+    }
 
     // Per-frame inputs of the retail shadows (research/SHADOWS.md). `board_world`
     // maps board-root bind space to world (the posed deck part).
@@ -1478,28 +1500,20 @@ struct DebugViewer::Impl {
             }
         }
         if (options.board_shadow) {
-            // f_Deck_Matrix maps the game's camera space to board space (camWorld x
-            // inverse(boardWorld), 827F1710); map.frag has world positions, so the
-            // rows here are inverse(boardWorld) alone (HOST, same composition).
-            const float a = board_world[0], b = board_world[4], c = board_world[8];
-            const float d = board_world[1], e = board_world[5], f = board_world[9];
-            const float g = board_world[2], h = board_world[6], k = board_world[10];
-            const float det = a * (e * k - f * h) - b * (d * k - f * g) + c * (d * h - e * g);
-            if (std::abs(det) < 1e-12f) return;
-            const float inv[3][3] = {{(e * k - f * h) / det, (c * h - b * k) / det, (b * f - c * e) / det},
-                                     {(f * g - d * k) / det, (a * k - c * g) / det, (c * d - a * f) / det},
-                                     {(d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det}};
-            const Vec3 t{board_world[12], board_world[13], board_world[14]};
-            for (int r = 0; r < 3; ++r)
-                params.deck_occlusion.rows[static_cast<std::size_t>(r)] = {inv[r][0], inv[r][1], inv[r][2],
-                    -(inv[r][0] * t.x + inv[r][1] * t.y + inv[r][2] * t.z)};
-            // Board-root space = model space minus the Skateboard_Root bind
-            // translation Y 0.0889999941 (RECOVERED, BOARD_RENDER_ASSETS.md); the
-            // game's board matrix is the model origin (INFERRED), so restore it.
-            params.deck_occlusion.rows[1][3] += 0.0889999941f;
+            const auto rows = deck_rows(board_world);
+            if (!rows) return;
+            params.deck_occlusion.rows = *rows;
             params.deck_occlusion.params = retail_shadows->deck_params;
             params.deck_occlusion.colour = retail_shadows->deck_colour;
             params.deck_occlusion.enabled = true;
+            // ==== online ==== (user 2026-12-09: "other players online dont get AO on there on the floor") the other players' boards
+            // handed over this frame or the last (set_other_decks), the same rows each
+            params.deck_occlusion.others.clear();
+            if (presented <= other_decks_frame + 1)
+                for (const auto& other : other_decks) {
+                    if (params.deck_occlusion.others.size() >= render::DeckOcclusionParams::kMaxOtherDecks) break;
+                    if (const auto other_rows = deck_rows(other)) params.deck_occlusion.others.push_back(*other_rows);
+                }
         }
     }
 
@@ -4651,6 +4665,7 @@ void DebugViewer::set_gameplay_camera(const render::FreeFlyCamera& camera) {
     impl_->gameplay_camera = camera; impl_->host_gameplay_camera = true; impl_->gameplay_camera_previous.reset();
 }
 void DebugViewer::set_gameplay_camera_previous(const render::FreeFlyCamera& camera) { impl_->gameplay_camera_previous = camera; }
+void DebugViewer::set_other_decks(std::vector<Mat4> boards) { impl_->other_decks = std::move(boards); impl_->other_decks_frame = impl_->presented; }
 void DebugViewer::set_follow_speed(float speed) { impl_->follow_speed = std::max(0.f, speed); }
 void DebugViewer::set_board_steering(std::array<float,2> radians) { impl_->board_steering=radians; }
 void DebugViewer::set_board_wobble(float tilt,float squish) { impl_->board_wobble_tilt=tilt;impl_->board_wobble_squish=squish; }
@@ -4815,6 +4830,30 @@ std::array<float, 6> DebugViewer::extra_actor_bind_bounds(std::size_t i) const {
     for (const auto& v : model.vertices)
         for (unsigned k = 0; k < 3; ++k) { b[k] = std::min(b[k], v.position[k]); b[3 + k] = std::max(b[3 + k], v.position[k]); }
     return b;
+}
+std::vector<std::array<float, 6>> DebugViewer::extra_actor_body_bounds(std::size_t i) const {
+    const auto& model = *impl_->extra_actors.at(i).model;
+    const auto grow = [](std::array<float, 6>& b, const std::array<float, 3>& p) {
+        for (unsigned k = 0; k < 3; ++k) { b[k] = std::min(b[k], p[k]); b[3 + k] = std::max(b[3 + k], p[k]); }
+    };
+    constexpr std::array<float, 6> empty{1e30f, 1e30f, 1e30f, -1e30f, -1e30f, -1e30f};
+    if (model.skin) { // a skinned bundle: each vertex in the bounds of the joint that weighs most on it
+        const auto& skin = *model.skin;
+        std::vector<std::array<float, 6>> out(skin.joint_names.size(), empty);
+        if (skin.joints.size() != model.vertices.size() || skin.weights.size() != model.vertices.size()) return {};
+        for (std::size_t v = 0; v < model.vertices.size(); ++v) {
+            std::size_t best = 0;
+            for (std::size_t k = 1; k < 4; ++k) if (skin.weights[v][k] > skin.weights[v][best]) best = k;
+            const std::size_t joint = skin.joints[v][best];
+            if (joint < out.size()) grow(out[joint], {model.vertices[v].position[0], model.vertices[v].position[1], model.vertices[v].position[2]});
+        }
+        return out;
+    }
+    if (model.rigid_bodies.size() != model.vertices.size()) return {};
+    std::vector<std::array<float, 6>> out(rigid_body_count(model), empty);
+    for (std::size_t v = 0; v < model.vertices.size(); ++v)
+        grow(out[model.rigid_bodies[v]], {model.vertices[v].position[0], model.vertices[v].position[1], model.vertices[v].position[2]});
+    return out;
 }
 void DebugViewer::set_extra_actor_poses(std::size_t i, std::vector<Mat4> poses) {
     auto& actor = impl_->extra_actors.at(i);

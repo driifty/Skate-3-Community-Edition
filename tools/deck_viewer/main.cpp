@@ -87,6 +87,7 @@ namespace party_ghost = skate3::viewer::party_ghost;
 #include "world_dmos.hpp"
 #include "discord_presence.hpp" // ==== discord ==== the Discord status
 #include "online_play.hpp" // ==== online ==== online play on the Skate 2 Rust port's servers
+#include "board_wheel_spin.hpp" // ==== online ==== the other players' boards roll their wheels
 #include "online_boundary.hpp" // ==== online ==== an online game's play-area boundary (static near its edge, sent back outside)
 #if defined(SKATE3_HAS_MISSIONS)
 #include "skate2_online_places.hpp" // ==== skate 2 world ==== Skate 2's own online places in San Vanelona
@@ -7854,6 +7855,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== online ==== the presentation skeleton as the wire's rig, the player's skin and each puppet's against it, the
         // central messages waiting to show (online_play.hpp)
         online_play::Rig online_rig;online_play::SkinBinding online_skin;std::vector<online_play::SkinBinding> online_puppet_skins;std::size_t online_board_slots=0;
+        board_wheel_spin::Rig online_wheel_rig;bool online_wheel_rig_read=false;std::vector<board_wheel_spin::State> online_wheel_spin; // ==== online ==== (board_wheel_spin.hpp)
         online_looks::Board online_look_board;online_look_board.reset(online_puppets,online_local_key); // ==== online ==== which skater each puppet shows (declared after the viewer: a build in flight ends before it)
         bool online_vote_asked=false;int online_vote_last=1; // ==== online ==== the local player's vote on the run being rated (OK until a press)
         bool online_lobby_board=false; // ==== online ==== the lobby panel is up (the leaderboard HUD outside a round)
@@ -8740,6 +8742,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     const Vec3 at{(*saved)[3][0],(*saved)[3][1],(*saved)[3][2]};
                     const auto hit=viewer.collision().debug_raycast({at.x,at.y+0.75f,at.z},{0.f,-1.f,0.f},500.f);
                     deck[3]={at.x,hit?at.y+0.75f-hit->distance+0.15f:at.y,at.z,0.f};
+                    if(!hit)std::cout<<"FREEPLAY_RESTORE no ground under the spot yet: its saved height kept (grounded when it was saved)\n";
                 }
                 drop_at(deck);
                 spawn={deck[3][0],deck[3][1],deck[3][2]};
@@ -17088,6 +17091,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             wheels.down[w]=riding->ground.parts[w].in_contact;}
                         const auto& deck=lab.body();
                         wheels.velocity={word(deck[8]),word(deck[9]),word(deck[10])};
+                        if(profile.board&&profile.board->wheel_radius>0.f)wheels.radius=profile.board->wheel_radius; // (the ground a radius below the centres: map.frag buries the wheels in lying snow)
                         wheels.valid=std::all_of(wheels.position.begin(),wheels.position.end(),[](const auto& p){return std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2]);});}
                     weather_system.board(wheels);
                     // the feet while off the board on them (BipedGround / OffBoardPushing): the solved pose's toe (15 left, 19 right) and
@@ -20392,6 +20396,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         // "closing edit skater doesnt take me back to where i was in the map"). Not from inside the set (the body there is the set's).
                         if(!scene_picker){
                             session.picker_transform=obo::board_pose::body_matrix(lab.body());
+                            // ==== Edit Skater return ==== (user 2026-12-09: "another bug that can still happen is spawning in the sky after
+                            // exiting edit skater") the spot is put on the ground HERE, by the same ray as the way back (0.75 m up, 500 m
+                            // down, + 0.15 m), where the world's collision around the player is surely in: the way back's ray runs on the
+                            // arrival, before the district has streamed its collision back in, and on a miss kept the deck's height, the
+                            // air the menu was opened in (an ollie, a bail, the board flung).
+                            {auto& t=*session.picker_transform;
+                                if(const auto hit=viewer.collision().debug_raycast({t[3][0],t[3][1]+0.75f,t[3][2]},{0.f,-1.f,0.f},500.f)){
+                                    const float grounded_y=t[3][1]+0.75f-hit->distance+0.15f;
+                                    if(std::abs(grounded_y-t[3][1])>0.05f)std::cout<<"CAS return spot grounded: "<<t[3][1]<<" -> "<<grounded_y<<"\n";
+                                    t[3][1]=grounded_y;}}
                             if(!session.active){session.career_map=options.map;session.career_character=character_model;session.career_transform=session.picker_transform;}
                             const auto& t=*session.picker_transform;std::cout<<"CAS return spot "<<t[3][0]<<','<<t[3][1]<<','<<t[3][2]<<'\n';
                         }
@@ -22366,6 +22380,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     // 1.3 m), in the player colours of the online HUD (PlayersBackEnd kOnlineColours).
                     static constexpr std::array<std::array<float,3>,8> online_colours{{{1.f,.25f,.25f},{.3f,.9f,.3f},{.35f,.55f,1.f},{1.f,.9f,.25f},{.75f,.4f,1.f},{1.f,.6f,.2f},{.25f,.85f,.85f},{.75f,.75f,.75f}}};
                     std::array<bool,online_play::max_remotes> online_drawn{};
+                    std::vector<Mat4> online_decks; // ==== online ==== the drawn players' boards: their floor shade (DebugViewer::set_other_decks)
                     std::vector<render::LabelVertex> online_labels;
                     const auto* online_font=menu?menu->fe_font("Futura Std Medium"):nullptr;
                     const Vec3 online_eye=frame_camera?frame_camera->position:viewer.camera().position;
@@ -22674,8 +22689,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         auto puppet=online_play::to_puppet(online_rig,skin,view.root,view.pose);
                         if(puppet.palette.empty())continue;
                         viewer.set_extra_actor_poses(instance,std::move(puppet.palette));
-                        viewer.set_extra_actor_poses(instance+1,std::vector<Mat4>(online_board_slots,puppet.board));
+                        // ==== online ==== (HOST, user 2026-12-09: "other clients wheels dont roll in online") the board's seven bodies on its one
+                        // matrix, the wheels turned by how far it rolled (board_wheel_spin.hpp); before, every body took the board's matrix
+                        if(!online_wheel_rig_read){online_wheel_rig_read=true;std::array<std::size_t,4> online_wheels{0,1,2,3};std::size_t online_deck_slot=6;
+                            if(board_wheel_spin::slots_of(viewer.extra_actor_joint_names(instance+1),online_wheels,online_deck_slot))
+                                online_wheel_rig=board_wheel_spin::make(viewer.extra_actor_body_bounds(instance+1),online_wheels,online_deck_slot);
+                            std::cout<<"ONLINE remote boards' wheels: "<<(online_wheel_rig.valid?"roll (radius "+std::to_string(online_wheel_rig.radius)+")":std::string("not turned (no wheel bodies in the board)"))<<"\n";}
+                        if(online_wheel_spin.size()<online_puppets)online_wheel_spin.resize(online_puppets);
+                        viewer.set_extra_actor_poses(instance+1,board_wheel_spin::palette(online_wheel_rig,puppet.board,online_wheel_spin[static_cast<std::size_t>(view.puppet)],online_board_slots));
                         online_drawn[static_cast<std::size_t>(view.puppet)]=true;
+                        online_decks.push_back(puppet.board);
                         if(online_play::Session::motion_log()) // diagnostic SKATE3_ONLINE_FRAME_LOG: what is drawn of this player this frame, and on which clocks
                             std::cout<<std::setprecision(9)<<"ONLINE_DRAW "<<viewer.presented_frames()<<" clock "<<online.frame_clock()<<" wall "<<online.wall_clock()<<" ticks "<<lab.ticks()<<" alpha "<<alpha
                                      <<' '<<view.name<<" moment "<<view.moment<<" root "<<view.root[12]<<' '<<view.root[13]<<' '<<view.root[14]<<" hips "<<puppet.hips[12]<<' '<<puppet.hips[13]<<' '<<puppet.hips[14]
@@ -22714,6 +22737,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(!online_spectate_camera&&online_spectating>=0){online_spectating=-1;std::cout<<"ONLINE_CHALLENGE view on this game's skater\n";}
                     if(!online_watching&&std::exchange(online_hud_watching,false)&&menu&&menu->trick_display_screen())menu->trick_display_screen()->publish(hud_input,{}); // this game's own trick display again
                     for(std::size_t k=0;k<online_puppets;++k)if(!online_drawn[k]&&online_first+2*k+1<viewer.extra_actor_count()){viewer.set_extra_actor_poses(online_first+2*k,{});viewer.set_extra_actor_poses(online_first+2*k+1,{});}
+                    viewer.set_other_decks(std::move(online_decks));
                     if(!(park_editor::hand&&park_editor::hand->active())&&(!online_labels.empty()||online_labels_shown)){online_labels_shown=!online_labels.empty();viewer.set_park_labels(std::move(online_labels));}
                     // Joins, leaves, chat and connection notices: one central message at a time (hud2/hudcentral), 2.5 s each.
                     // ==== EA Nation sign-in ==== (user 2026-11-24, online_play.hpp sign_in): TU3's popup 0x26 ID_EANATION /

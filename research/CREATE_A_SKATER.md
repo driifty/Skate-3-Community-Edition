@@ -941,3 +941,24 @@ special packs stay hidden and the rest is available. The skater is assembled in 
   (GetHairModelByStyle's fallback, as TU3).
 - Checked: the picture tool on the Skate 2 trucker's five styles before / after (Option 3 stretched before, a cap at 45 degrees after;
   the others identical); foreign_cosmetics "hat_rigid_on_head".
+
+## Edit Skater fixes of 2026-12-09 (branch `ce-bugs-dec09`)
+
+User: "switching genderes resets trucks and wheels", "in edit skater pretty much all the time you can rotate the player, sometimes in
+ours you cant", "in edit skater the preset colors gets stuck when selecting it seems to 3 at a time then get stuck".
+
+- **Gender switch keeps the board (HOST).** TU3's switch (research/BUGFIX_NOV20.md 5) gives the other gender's InitializePlayer
+  skater (GetDefaultPartID for every slot, the board too, truck / wheel 0.7) or the outfit stored in the closet. The board is not the
+  skater's: `keep_board` (create_skater.cpp) puts back the deck, trucks and wheels (and their extras), colour slots 11 / 16 / 17, the
+  griptape's colour and picture (24 / 25), the board graphic (stamp key 2, zone slot 3) and the truck / wheel feel, on both paths.
+  Checked (hidden): Trucks set to Tight with red wheels, switched to female: the main menu still reads Tight, the red wheels stay.
+- **The skater turns everywhere.** `CreateSkaterScreen::analog` applied LT / RT after three early returns: a Colour slider row
+  (116..118), the mouse holding a slider, and `swapping()` (a part rebuild: every highlight in an item list). The turn now comes
+  right after the ready / popup check. Not run with a pad: the scripted pad's triggers do not reach Edit Skater's analog input.
+- **Preset colours no longer stick.** A preset picked for an item tinted whole is stored as its hex; `colour_index` matched a hex
+  to the nearest preset by its UNCLAMPED colour, and a preset brighter than white in a channel (the clothing yellow, hex #FFFF4D)
+  was nearer another preset (tan), so Right picked yellow again and again: red -> tan -> yellow, stuck (the logged steps:
+  `1 -> 2 (was "#FFFF4D")`). Now the preset whose hex it is comes first, then the nearest on clamped colours; and with no swatch
+  highlighted (an item tinted whole in its own colours, a slider colour) the first press goes to the nearest swatch, not one past
+  it. Checked (hidden, the default tank top's Edit Clothing): red, tan, yellow, green ... black (all 10), the 11th press stays.
+  Skin (7 presets) and hair (10) were never stuck: they stop at the row's end (clamped, as GetColourIndex's row is).

@@ -2151,6 +2151,26 @@ want it automatic.
 - In a challenge nothing changed: set and use stay refused. Another map is another scene, so its marker never carries over.
 - No network change: each game sets its own marker.
 
+## The other players' wheels roll (2026-12-09, CE branch `ce-bugs-dec09`)
+
+User: "other clients wheels dont roll in online". A remote board is the retail board bundle as an extra actor, seven rigid bodies
+(0..3 wheels, 4 / 5 trucks, 6 deck), and every body took the board's one matrix (online_play::to_puppet's SKATEBOARD_ROOT): the
+wire has no wheel angle (frames.hpp: the root, the pose, the board's speed). `board_wheel_spin.hpp` turns each wheel about its own
+axle by how far the board moved along its length since the last drawn frame (angle += d / r; a jump over 3 m turns nothing); the
+axes and the radius come from the bundle's per-body bounds (`DebugViewer::extra_actor_body_bounds`). The log says
+`ONLINE remote boards' wheels: roll (radius ...)` once. The puppets' board is the skinned retail board (its joints by name:
+Right_WheelFront .. Left_WheelBack, Skateboard_Root; `board_wheel_spin::slots_of`, each vertex in its heaviest joint's bounds), a rigid
+one its bodies 0..3 / 6. ctest `board_wheel_spin` (axes, d / r, the contact point stays, teleport, the skinned slots, no rig).
+Checked online (two hidden clients on the local 0.3.7 server, the watcher spectating with SKATE3_ONLINE_TEST_SPECTATE=1):
+`roll (radius 0.031887)`, the remote wheels' shading turns frame to frame. Living-world skaters and NIS boards still draw one matrix
+for the board.
+
+The other players' floor shade (same day; user: "other players online dont get AO on there on the floor n shi it renderes weird"):
+the deck occlusion (map.frag s3_deck_occlusion, TU3's postfx_deck_AO) took the player's board only. The frame block now carries up to 8
+other boards' f_Deck_Matrix rows (`host_other_decks`, `host_other_deck_count`; DeckOcclusionParams::others; DebugViewer::set_other_decks,
+used for the frame they are set in and the next); main.cpp hands over the drawn puppets' boards; each shades the floor as the player's
+does (multiplied). Only with the deck occlusion itself on (the same setting). Checked online: the floor darkens under the remote deck.
+
 ## Custom maps on the Online Challenge Map; the Game filter (2026-12-09, branch online-sync)
 
 User: "allow on the online challenge map/spot battle to do filter by game like eg filter by like skate 1 skate 2 skate 3 or custom

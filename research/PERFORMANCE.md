@@ -401,6 +401,17 @@ programs on this PC (OBS, a testing build of the game) move these by 10-50%: com
 
   Tried and dropped: a lower render size (1152 x 648: ~1,550 / ~1,640 fps) at the user's word; the first version's 3/4 render size.
   Not measured cleanly: the last change (the water programs kept, keep_far), taken while a testing build of the game was running.
+- Hair (2026-12-09, user: "performance mode can we change the hair to render with a harsh threshold alpha measure the frame time
+  added"): the simple shader had no cut in the hair's core pass (the 0.7 test is in the translated character branch only), so the
+  core pass blended every card at its own alpha and wrote depth over all of it: thin strands, a grey fringe around the head, and
+  the two blended passes found nothing in front of it. Now hair_passes draws one pass in Performance Mode (the core pipeline,
+  depth write, pc.mode.w 3): map.frag cuts the strands at alpha 0.5 and draws them opaque; no blended passes.
+  `SKATE3_PERFORMANCE_HAIR=0` the old way, `=ab` both by turns (one GPU_PASSES window each; the line ends `hair cut|old`).
+  Measured by turns in one run (1440p, DownTown spawn, ~160 windows each, medians): the span holding the skater / board
+  (GPU_PASSES 11-12) 240 -> 213 us at the game camera, 42.5 -> 36.8 us with the camera on the head; the whole frame 6 and 4 us
+  less. It costs nothing: it is one draw instead of three. The fringe is gone; the edge is hard (no MSAA here). Seen with it:
+  the simple shader draws the skater without Edit Skater's colours (black hair and darker skin for the default skater's brown /
+  light): the translated character program applies them.
 - Open: University is short of 1,500 (its trees' overdraw: an alpha-tested pre-pass would take the albedo's alpha); the sky's
   program holds the world variant at ~110 registers; night and the custom maps / Skater XL maps not looked at in Performance Mode.
 
@@ -483,3 +494,102 @@ User: "ram usage is high asf like 10gb if thats needed then explain why otherwis
   stack, printed every `SKATE3_ALLOC_REPORT_SECONDS` (20) as ALLOC_REPORT lines. Function names need the exe's own PDB: Release
   builds write none, so link the measuring exe with the environment variable `LINK=/DEBUG:FULL` (a stale skate 3.pdb gives wrong
   names; /OPT:ICF still folds a few). The `LOADING cpu` / `LOADING gpu phase` lines now end with private_mb / peak_working_set_mb.
+
+## 13. After the RAM fix: the variant compile's threads; where the frame goes; shipping shaders (scope) (2026-12-09)
+
+User: "that ram fix you did yesterday something in yesterdays playtest EATS performance my guess is the ram fix, we in general need to
+get performance better wispps runs considerably better on the same maps", then "scope the work to make it possible to distribute
+precomped shaders to people as some people on low low low end hardware really struggle with the first boot".
+
+### The regression (fixed)
+
+- The user's playtest log (build 619025, the first session after the update): DownTown 13,293 frames and most of University drawn with
+  the base set (`MAP_VARIANT using off=0x0`), its own set `off=0xbf4b8 workers=1` ready after 211 s (six heavy pipelines at ~33 s each,
+  one after another: the pipeline cache misses after every map.frag change). Section 12 had cut the variant compile to one thread.
+- Now `map_variant_workers()`: every hardware thread (user: "make shader compilation use as much as the CPU threads as available on
+  the hardware"), as far as the free memory holds them (~1 GB a worker, 4 GB left over), one a pipeline at most
+  (`SKATE3_MAP_VARIANT_WORKERS=N` overrides). The start-up compile likewise takes every hardware thread now (was half of them; the
+  same memory guard, 3 GB left over). On this PC (28 threads) every pipeline of a set compiles at once: a cold set (0x807fd, Graphics
+  Overhaul off) was ready after **44 s** with 15 workers (its slowest pipeline), against 73-80 s with 6; the start-up compile already
+  had one worker a pipeline, so it is unchanged here and faster on CPUs with fewer threads.
+- Measured (RTX 4070 Ti SUPER, DownTown 2560x1440 uncapped, hidden, this branch):
+
+| run | set | fps |
+|---|---|---|
+| cold (map.frag changed) | base 0x0, then its own after **73 s** (6 workers; the start-up compile held the load 60 s) | 408 on base |
+| cold, every thread (Graphics Overhaul off) | base, own 0x807fd after **44 s** (15 workers) | 459 base, 583 own |
+| warm, default mod settings (A / B / A) | own set from the cache in 0.17 s / base only (`SKATE3_MAP_VARIANTS=0`) / own | 493 / 434 / 494 |
+| the user's settings (config.ini + Graphics Overhaul storage, cold) | base, own 0xbf030 after 80 s | 368 base, 381 own |
+| Performance Mode (cold variant) | 0xffffd after **6 s** | 1004 base, 1364 own |
+
+  So the base set costs ~12 % at the default settings and ~3.5 % with the user's (most blocks on); the playtest's loss was minutes of it.
+
+### Where the frame goes (the user's settings)
+
+`SKATE3_GPU_PASSES=1`: 2.6 ms GPU a frame; checkpoint 5-6, the world opaque pass, **1.6 ms (61 %)**; 11-12 (the characters' / blend
+passes) 0.5 ms; the rest < 0.2 ms each. CPU (`SKATE3_FRAME_PROFILE`): ~0.6 ms host, 0.54 ms record: GPU-bound. The depth pre-pass is
+already on, so the cost is the world uber-shader per covered pixel: every translated TU3 world program in one module (map_world.frag
+974,837 SPIR-V words, map_character.frag 1,218,638) behind a switch, plus the Graphics Overhaul blocks. Performance Mode, which leaves the
+translated programs out (OFF_PROGRAMS) and the blocks, runs 2.8x faster; that is the size of the lever.
+
+### Shipping precompiled shaders: scope
+
+- **What cannot be shipped.** The slow step is the driver's SPIR-V -> GPU code compile. Its result (VkPipelineCache, or
+  VK_KHR_pipeline_binary) is only valid for the same GPU (vendorID / deviceID), the same driver build (pipelineCacheUUID) and usually
+  the same driver version: a cache made here is rejected on any other PC, and on this PC after a driver update. Shipping caches would
+  mean one per GPU x driver combination, re-made at every driver release: not workable for testers. SPIR-V is already shipped (inside
+  the exe); pre-optimising it offline (spirv-opt with the spec constants frozen) buys little: the driver already drops the dead blocks
+  of a specialisation (the Performance Mode set: 974 k words in, compiled in 3 s).
+- **What makes the first boot bearable instead (recommended, in order):**
+  1. *Boot on the small set.* The start-up compile (`prepare_map_pipelines`, the loading screen waits for it) is the base set: 60 s on
+     this PC with 14 workers, and on a 4-core / 8 GB PC (2 workers by free memory) roughly 5-10 min. Compile the Performance Mode
+     specialisation first (OFF_PROGRAMS + the blocks: 3 s a pipeline here, 6 s the set) and start the game on it; compile the base set
+     (and the frame's own variant) behind it at low priority, workers by free memory; swap in when ready (the variant swap exists:
+     `use_map_set`). Needs: a "fallback" set that may draw a frame whose mask it does not cover (the look is Performance Mode's until the
+     full set is in; today a set is only used for masks it covers), a small "preparing shaders (first start)" note, and the start-up
+     wait limited to the small set. Estimate: 1-2 days, all in vk_renderer.cpp + a HUD line; risk low (the swap and the cache exist).
+  2. *Remember the user's mask across updates.* map-variants.txt already lists the masks a machine used; after an update the cache
+     misses, so the first set compiled after the small one should be that remembered mask (not the base set): the user's own look
+     arrives first. Small change on top of 1.
+  3. *Split the world uber-shader per TU3 program* (as the retail game compiles each program on its own): each pipeline small (seconds
+     to compile, fewer registers, better GPU occupancy: also the main runtime win, see above), compiled lazily for the programs in view
+     with the Performance Mode shading as the stand-in until each is ready. Large: the program dispatch, the material binding and the
+     variant system change (weeks); it is the real answer to both "first boot" and "Wispp's runs better".
+- Not worth it: per-GPU cache downloads (validity above); a launcher-side "warm-up" that runs the same compile (same time, just moved).
+
+### Shader libraries: each map shader compiled once a set (built 2026-12-09)
+
+User: "could we pack some prequisites into the exe to make the compilation faster too" -> "Yes, build it". Nothing more can be packed
+into the exe (it already carries SPIR-V, the last device-independent form), but the driver was asked for the same work many times: a
+set is 15 pipelines and 12 of them carry one of the two map fragment shaders (map_character.frag 1.22 M words: 5 pipelines;
+map_world.frag 0.97 M words: 7), differing only in blend, cull, depth and target states.
+
+- **How.** VK_EXT_graphics_pipeline_library (+ VK_KHR_pipeline_library), used only when the driver links fast
+  (`graphicsPipelineLibraryFastLinking`): `compile_map_pipelines` starts two tasks that compile the fragment shaders as
+  fragment-shader libraries (`make_fragment_library`, with the set's s3_frame_off), and each of the 12 pipelines builds a small library
+  of its own states (vertex input, vertex shader, rasterizer, blend, formats) and links the two (`make_pipeline`, through the
+  thread-local `map_fragment_libraries`). The fragment library holds the depth state, which those pipelines do not share: depth write
+  and compare are dynamic in it, and `bind_map_pipeline` (the 19 map bind sites) sets them from the pipeline's record
+  (`linked_pipelines`). A library lives until the last pipeline linked from it is destroyed (`destroy_map_pipeline`; the spec does not
+  say plainly that a linked pipeline outlives its libraries). No multisample state in the fragment library: the reflection cube links it
+  single-sampled. The park marks, the character mark and the depth pre-pass have their own small shaders and stay whole compiles.
+  Workers: at most 4 (two compiles, the rest small). The cache file gets a `-lib` suffix (the enabled feature changes the driver's key).
+  `SKATE3_PIPELINE_LIBRARIES=0`: whole compiles, as before; `SKATE3_SHADER_STATS` also uses whole compiles. The log line says
+  `PIPELINE_LIBRARIES on` and the compile lines give the two library times.
+- **Measured (RTX 4070 Ti SUPER, 28 threads, DownTown 1440p).**
+
+| | before (whole pipelines) | shader libraries |
+|---|---|---|
+| start-up set, cold | 14 workers, held the load ~60 s | 2 compiles: character 25 s, world 60 s (held the load 57 s) |
+| frame's variant, cold | 44 s with 15 workers (0x807fd), 73 s with 6, 211 s with 1 (user log) | 47.5 s (0x80138: character 27 s, world 47.5 s) |
+| driver compiles of the map shader a set | 12 | 2 |
+| variant from the cache | 0.7 s | 0.05 s |
+| frame rate, warm (median, A / B / A) | 490 | 488 / 491 |
+| image (tick-paced still, variant set) | | 0 px of 1.44 M differ |
+
+  On this PC the wall time is the same (it ran all 12 at once; the driver also shared some identical compiles: the old char blend and
+  hair times were equal to the 0.1 ms). The gain is on fewer threads and less memory: a 4-thread PC ran the 12 in three or more rounds
+  and now runs 2 at once (estimate ~2-3x sooner; 1-2 threads ~3-4x), with ~2 GB of compile memory instead of up to ~11 GB. The world
+  library compiles slower than the whole world pipeline did (47-60 s vs ~34 s): it is compiled without the vertex shader and outputs.
+  Validation (`--validation`, shader checks off): no library or dynamic-state messages; the one message, a depth texture's barrier
+  layout (VUID-VkImageMemoryBarrier2-oldLayout-01210), comes from older code.
