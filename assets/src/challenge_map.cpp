@@ -71,15 +71,7 @@ void ChallengeMapScreen::open() {
     closing_ = destroy_pending_ = intro_complete_ = legend_ = details_ = false;
     provider_ready_=false;parent_listings_.clear();
     search_.clear();unsearched_.reset(); // ==== menu search ==== every opening starts unfiltered (the host has just filled the model)
-    if(const int child=std::exchange(model_.open_child,-1);child>=0&&static_cast<std::size_t>(child)<model_.items.size()&&!model_.items[static_cast<std::size_t>(child)].children.empty()){
-        const auto row=model_.items[static_cast<std::size_t>(child)];parent_listings_.push_back({model_.items,child}); // as A on the row (input select)
-        model_.items=row.children;model_.sub_listing=true;model_.stuff_title=row.text;
-        const int at=model_.open_child_selected;
-        model_.selected=0;
-        if(at>=0&&static_cast<std::size_t>(at)<model_.items.size()&&!model_.items[static_cast<std::size_t>(at)].header)model_.selected=at;
-        else for(std::size_t i=0;i<model_.items.size();++i)if(!model_.items[i].header){model_.selected=static_cast<int>(i);break;}
-    }
-    model_.open_child_selected=-1;
+    enter_open_child();
     model_.teleport_request.clear();model_.signup_request=false;
     clock_ = 0.0;
     images_.clear();
@@ -94,6 +86,19 @@ void ChallengeMapScreen::open() {
     if(auto* clip=screen_clip_.clip())clip->goto_label("intro",true);
     screen_->flush_actions();
     initialize_listing();
+}
+// HOST: the top row model_.open_child's list, pushed as A on the row (input select) pushes it, on its row open_child_selected (-1 or a
+// header: the first row); both consumed. open() and relist() (==== game filter ====).
+void ChallengeMapScreen::enter_open_child(){
+    if(const int child=std::exchange(model_.open_child,-1);child>=0&&static_cast<std::size_t>(child)<model_.items.size()&&!model_.items[static_cast<std::size_t>(child)].children.empty()){
+        const auto row=model_.items[static_cast<std::size_t>(child)];parent_listings_.push_back({model_.items,child});
+        model_.items=row.children;model_.sub_listing=true;model_.stuff_title=row.text;
+        const int at=model_.open_child_selected;
+        model_.selected=0;
+        if(at>=0&&static_cast<std::size_t>(at)<model_.items.size()&&!model_.items[static_cast<std::size_t>(at)].header)model_.selected=at;
+        else for(std::size_t i=0;i<model_.items.size();++i)if(!model_.items[i].header){model_.selected=static_cast<int>(i);break;}
+    }
+    model_.open_child_selected=-1;
 }
 void ChallengeMapScreen::initialize_listing(){
     set_screen_state(model_.selected>=0&&static_cast<std::size_t>(model_.selected)<model_.items.size()&&!model_.items[static_cast<std::size_t>(model_.selected)].helper.empty()?show_helper_text:hide_info_component);
@@ -197,6 +202,7 @@ void ChallengeMapScreen::relist() {
     const std::size_t tab = static_cast<std::size_t>(model_.super_category);
     if (tab < model_.listings.size()) show_listing(model_.listings[tab]);
     parent_listings_.clear(); model_.sub_listing = false; model_.stuff_title.clear(); details_ = false;
+    enter_open_child(); // ==== game filter ==== back inside the list the player was in
     if (legend_) { set_screen_state(hide_legend); legend_ = false; }
     events_.push_back("listings filled again");
     if (ready()) refresh_listing();

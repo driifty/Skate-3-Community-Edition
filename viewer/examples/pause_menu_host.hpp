@@ -1270,7 +1270,9 @@ public:
     //   helpers ID_MAP_HELPER_OL_COMP_*). A type's list: retail's headings, each sorted by title (a title starting with a digit
     //   last): Spot Battles / Session Spots (CumulativeScoring), Hall of Meat, S.K.A.T.E., 1-Up (the DLC worlds' challenges with the
     //   rest, as retail lists them), then New San Van (Skate 2's own games) and San Van (Skate 1's Spot Battles).
-    //   Custom Maps (only with custom-map boxes): the online map's Custom Maps tab, a row a type, the boxes under their map's title.
+    //   Since 2026-12-09 (user: "dont have a seperate tab for custom maps") a custom map's boxes are parts of their type's list too,
+    //   under the map's title ("<map> Session Spots" for its Session Spots), and with two games or more each list opens with a Game
+    //   row ("party:filter", take_party_pick) that lists one game's places (party_game_filter_), as the Online Challenge Map's.
     // Party Play has no matchmaking: the Quick Match rows (and Versus: Ranked) are not listed. A row is "party:<event>:<index>"
     // (the setup page's lists); its details panel has one choice, Set Up Party. The career map fills its listings again after it
     // (take_party_listed, main.cpp's map_opening); the online one always does. It opens in the last pick's list on its row
@@ -1321,16 +1323,36 @@ public:
             {3,"ID_MAP_FILTER_CHALLENGETYPES_1UP","ID_MAP_HELPER_OL_COMP_1UP","ID_MAP_FILTER_CHALLENGETYPES_1UP"}}};
         model.items.clear();model.super_categories.clear();model.listings.clear();
         std::size_t total=0,customs=0;
+        // ==== game filter ==== (as the Online Challenge Map's, mission_host.hpp online_game_filter) the games of these lists: 1 Skate 1
+        // (San Van), 2 Skate 2 (New San Van), 3 Skate 3, 4 custom maps; the Game row lists one of them (party_game_filter_)
+        const auto game_of=[&](const assets::PartyPlaySetupScreen::Location& at){const auto k=kind_of(at);return k==Kind::custom?4:k==Kind::skate2?2:k==Kind::skate1?1:3;};
+        party_filter_games_={0};
+        for(const int game:{1,2,3,4})
+            if(std::any_of(lists.begin(),lists.end(),[&](const auto& l){return std::any_of(l.begin(),l.end(),[&](const auto& at){return game_of(at)==game;});}))party_filter_games_.push_back(game);
+        const int filter=std::find(party_filter_games_.begin(),party_filter_games_.end(),party_game_filter_)!=party_filter_games_.end()?party_game_filter_:0;
+        const bool filtering=party_filter_games_.size()>2;
+        const auto game_name=[](int game){static constexpr std::array<std::string_view,5> names{"All Games","Skate 1","Skate 2","Skate 3","Custom Maps"};return std::string(names[static_cast<std::size_t>(std::clamp(game,0,4))]);};
         { // ---- Versus ----
             Listing listing;
             listing.items.push_back(header("ID_MAP_COMMAND_UNRANKED_VERSUS"));
             for(const auto& type:types){
                 Item category;category.text=u16(std::string(type.label));category.helper=u16(std::string(type.helper));category.listed=0;
+                if(filtering){ // ==== game filter ==== the Game row (A: the next game), as the online map's Versus Options
+                    category.children.push_back(header("ID_MAP_HEADER_VERSUS_OPTIONS"));
+                    std::string games;for(std::size_t g=1;g<party_filter_games_.size();++g)games+=(g>1?", ":"")+game_name(party_filter_games_[g]);
+                    Item row;row.mission_id="party:filter";row.text=u16("Game: "+game_name(filter));row.helper=u16("Lists one game's places ("+games+") or all of them. A changes it.");
+                    row.immediate=true;row.can_sign_up=false;category.children.push_back(std::move(row));
+                }
+                const std::size_t places_from=category.children.size();
                 std::vector<Row> rows,session_rows,skate2_rows,skate1_rows;
+                std::map<std::string,std::pair<std::vector<Row>,std::vector<Row>>> custom_rows; // a custom map's title: its boxes, its Session Spots
                 const auto& list=lists[static_cast<std::size_t>(type.event)];
                 for(std::size_t i=0;i<list.size();++i){
+                    if(filter!=0&&game_of(list[i])!=filter)continue;
                     switch(kind_of(list[i])){
-                    case Kind::custom:++customs;continue; // the Custom Maps tab
+                    case Kind::custom:{ // ==== custom maps ==== in its type's list under its map's title (user 2026-12-09: no tab of their own)
+                        ++customs;const std::string map=list[i].world_title.empty()?std::filesystem::path(list[i].world.substr(7)).stem().string():list[i].world_title;
+                        (list[i].session_spot?custom_rows[map].second:custom_rows[map].first).push_back(row_of(type.event,i));break;}
                     case Kind::skate2:skate2_rows.push_back(row_of(type.event,i));break;
                     case Kind::skate1:skate1_rows.push_back(row_of(type.event,i));break;
                     case Kind::game:(list[i].session_spot?session_rows:rows).push_back(row_of(type.event,i));break;}
@@ -1340,34 +1362,12 @@ public:
                 part(category,"ID_PATH_NAME_SESSION_SPOT_BATTLE",std::move(session_rows));
                 part(category,"New San Van",std::move(skate2_rows)); // the online map's parts: the worlds' names (user 2026-11-29)
                 part(category,"San Van",std::move(skate1_rows));
-                if(category.listed>0)listing.items.push_back(std::move(category));
-            }
-            model.super_categories.push_back(u"ID_MAP_FILTER_VERSUS");model.listings.push_back(std::move(listing));
-        }
-        if(customs>0){ // ---- Custom Maps: the online map's tab (populate_online_map), the boxes under their map's title ----
-            Listing listing;
-            listing.items.push_back(header("Custom Maps"));
-            struct CustomType{int event;bool session;std::string_view label;};
-            static constexpr std::array<CustomType,5> custom_types{{{0,false,"ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE"},{0,true,"Session Spots"},
-                {2,false,"ID_MAP_FILTER_CHALLENGETYPES_HOMBATTLE"},{1,false,"ID_MAP_FILTER_CHALLENGETYPES_SKATE"},{3,false,"ID_MAP_FILTER_CHALLENGETYPES_1UP"}}};
-            for(const auto& type:custom_types){
-                const auto& list=lists[static_cast<std::size_t>(type.event)];
-                std::vector<std::pair<std::string,std::size_t>> boxes; // (the map's title, index)
-                for(std::size_t i=0;i<list.size();++i)
-                    if(kind_of(list[i])==Kind::custom&&list[i].session_spot==type.session)
-                        boxes.push_back({list[i].world_title.empty()?std::filesystem::path(list[i].world.substr(7)).stem().string():list[i].world_title,i});
-                if(boxes.empty())continue;
-                Item category;category.text=u16(std::string(type.label));category.helper=u"Challenges on your custom maps";category.listed=0;
-                std::stable_sort(boxes.begin(),boxes.end(),[](const auto& a,const auto& b){return a.first<b.first;});
-                for(std::size_t b=0;b<boxes.size();){
-                    std::vector<Row> rows;const auto& map=boxes[b].first;
-                    for(;b<boxes.size()&&boxes[b].first==map;++b)rows.push_back(row_of(type.event,boxes[b].second));
-                    part(category,"#"+map,std::move(rows));
-                }
-                total+=static_cast<std::size_t>(category.listed);
+                for(auto& [map,boxes]:custom_rows){part(category,"#"+map,std::move(boxes.first));part(category,"#"+map+" Session Spots",std::move(boxes.second));}
+                if(list.empty())continue; // (a type with no place in any game; one the filter leaves empty stays at its row)
+                if(category.children.size()==places_from){Item none;none.text=u16("No "+game_name(filter)+" games of this type");none.selectable=false;none.can_travel=false;category.children.push_back(std::move(none));}
                 listing.items.push_back(std::move(category));
             }
-            model.super_categories.push_back(u"Custom Maps");model.listings.push_back(std::move(listing));
+            model.super_categories.push_back(u"ID_MAP_FILTER_VERSUS");model.listings.push_back(std::move(listing));
         }
         // where it opens: the last pick's list, on its row (else the Versus tab's first type)
         int tab=0,category_row=-1,child_row=-1;
@@ -1381,7 +1381,7 @@ public:
         model.open_child=category_row;model.open_child_selected=child_row;
         model.sub_listing=false;model.teleport_request.clear();model.signup_request=false;model.option_request=0;model.stuff_title.clear();
         std::cout<<"PARTY_PLAY the Challenge Map lists "<<total<<" challenges (Versus: "<<lists[0].size()<<" Spot Battle, "<<lists[2].size()<<" Hall of Meat, "
-                 <<lists[1].size()<<" S.K.A.T.E., "<<lists[3].size()<<" 1-Up, with "<<customs<<" custom-map boxes in their own tab)"
+                 <<lists[1].size()<<" S.K.A.T.E., "<<lists[3].size()<<" 1-Up; "<<customs<<" custom-map boxes in their types' lists; game "<<game_name(filter)<<")"
                  <<(category_row>=0?", opening in the last pick's list":"")<<"\n";
         return true;}
     // A row's details without the mission host: Skate 2's area in the description.
@@ -1394,6 +1394,23 @@ public:
         auto& request=challenge_map_model.teleport_request;
         if(!request.starts_with("party:"))return false;
         const auto id=std::exchange(request,{});challenge_map_model.signup_request=false;challenge_map_model.option_request=0;
+        if(id=="party:filter"){ // ==== game filter ==== the Game row: the next game's places, the map stays up on the same list and row
+            auto& model=challenge_map_model;
+            auto* screen=mission_map_screen();
+            const int tab=model.super_category;const bool sub=model.sub_listing;
+            const int top=screen?screen->top_selected():model.selected,row=sub?model.selected:-1;
+            const auto& games=party_filter_games_;
+            const auto at=std::find(games.begin(),games.end(),party_game_filter_);
+            party_game_filter_=games.size()<2?0:at==games.end()||std::next(at)==games.end()?games.front():*std::next(at);
+            const auto keep_row=party_map_row_;party_map_row_.clear(); // (fill_party_map would open on the last pick)
+            fill_party_map();party_map_row_=keep_row;
+            if(tab>=0&&static_cast<std::size_t>(tab)<model.listings.size()){
+                auto& listing=model.listings[static_cast<std::size_t>(tab)];
+                if(top>=0&&static_cast<std::size_t>(top)<listing.items.size())listing.selected=top;
+                model.super_category=tab;model.items=listing.items;model.selected=listing.selected;
+                model.open_child=sub?listing.selected:-1;model.open_child_selected=row;}
+            if(screen)screen->relist();
+            return false;}
         int e=-1,i=-1;
         if(sscanf_s(id.c_str(),"party:%d:%d",&e,&i)!=2||!party_setup_||!party_setup_->choose(e,i)){std::cout<<"PARTY_PLAY map pick "<<id<<" is no challenge\n";return false;}
         party_map_row_=id;
@@ -4749,6 +4766,7 @@ private:
     std::unique_ptr<assets::TextEntryPopup> party_entry_;        // ==== Party Play setup ==== a player's name (Better Party Play)
     bool party_listed_=false;                                    // ==== Party Play setup ==== the map's model holds the Party Play listings
     std::string party_map_row_;                                 // ==== Party Play setup ==== the last pick's row
+    int party_game_filter_=0;std::vector<int> party_filter_games_{0}; // ==== game filter ==== the Party Play map's Game row (fill_party_map)
     std::unique_ptr<assets::CommonBrowserScreen> my_parks_;
     std::array<assets::AptTextureBinding,8> park_thumb_bindings_{}; // My Parks thumbnails (memcard_texture)
     std::array<std::uint32_t,8> park_thumb_ids_{};

@@ -1,3 +1,22 @@
+ONLINE CHALLENGE MAP: A GAME FILTER, CUSTOM MAPS IN THEIR TYPES' LISTS, A WHOLE-MAP FREE SKATE A CUSTOM MAP (2026-12-09, branch
+  `online-sync` from CE main 9ea20aff, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "allow on the online challenge
+  map/spot battle to do filter by game like eg filter by like skate 1 skate 2 skate 3 or custom maps, also dont have a seperate tab
+  for custom maps just put whatever challenge in its catagory and when a custom map is made make a freeskate for it that is the
+  entire map"). Details: research/ONLINE.md "Custom maps on the Online Challenge Map; the Game filter", PARTY_PLAY.md section 32.
+- mission_host.hpp populate_online_map: no Custom Maps tab (a map's boxes under its title in their type's Versus list, "<map>
+  Session Spots"); Freeskate Locations > Custom Maps (a whole-map free skate a map); "Game: <name>" rows in Freeskate Options and
+  each type's Versus Options (online_game_filter: All / Skate 1 / Skate 2 / Skate 3 / Custom Maps, only the games it has).
+- custom_free_skate.hpp + online_play.hpp: set_custom_free_skates (each a District of one location; key "skate3-native/" + name +
+  "/map=<gameplay hash>"), each_location visits them, Session::refresh_locations; main.cpp: built with the custom boxes, arrival at
+  the map's default spawn (slots: skate1_free_spawn), "online:filter" refills the map in place; challenge_map.cpp relist honours
+  open_child (+ top_selected). pause_menu_host.hpp fill_party_map: the same for the Party Play map ("party:filter").
+- Checks: hidden runs (local 0.3.7 server, map_filter_run.ps1): filter on both tabs and inside lists, the cursor kept; ExamplePlaza:
+  5 boxes in their lists, its free skate created ("type 8"), arrival at its spawn, no play area, lobby "Freeskate / Example Plaza";
+  Party Play map 181 / 26 / 63 / 87 / 5 by game. ctest online_places_tests (custom places), -E world_query_candidate 255/255.
+- NOT RUN: a second player in a custom map's free skate, travelling to it from another map, by hand on a pad.
+- State: committed on `online-sync` (637f2957) and MERGED into CE main on the user's word ("Merge it", 2026-12-09, after CE main
+  57724b8f was merged into the branch). Not pushed.
+
 SKATE 1 + SKATE 2 PEDS AND TRAFFIC ON THEIR OWN MAPS (2026-12-07, branch `classic-peds` from CE main f85bcbb4, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "pull all skate 1 and 2 peds and traffic and make them work, wispp has the peds
   working in skate 2 and the skate 1 code exists too make all this togglable normal settings page idk which section to put it in you

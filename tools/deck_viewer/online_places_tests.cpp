@@ -49,6 +49,24 @@ int main(int argc, char** argv) try {
     std::string stem(assets::kSkate1WorldStem);
     for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     check(op::world_of(stem) == assets::kSkate1WorldStem, "San Van's map is Skate 1's world");
+    { // ==== custom map free skates ==== a custom map's whole-map free skate: listed after the others, a key of this port's own with
+      // the map's gameplay hash (two copies of a map that differ meet apart), its map the .blend's stem (no world: travel finds the
+      // .blend), its title the map's; gone once the maps are set again without it
+        op::set_custom_free_skates({{"custom_free_exampleplaza", "Example Plaza", "exampleplaza", "/map=0123456789abcdef"},
+                                    {"custom_free_other", "Other", "other", "/map=fedcba9876543210"}});
+        std::vector<std::pair<std::string, std::uint64_t>> custom;
+        op::each_location([&](const op::District& district, std::string_view name) {
+            if (name.starts_with(op::custom_free_prefix)) custom.push_back({std::string(district.map_stem), op::free_skate_key(district, name, &assets::attrib_hash64)});
+        });
+        check(custom.size() == 2 && custom[0].first == "exampleplaza" && custom[1].first == "other", "each custom map's free skate is offered on its map");
+        check(!custom.empty() && custom[0].second == assets::attrib_hash64("skate3-native/custom_free_exampleplaza/map=0123456789abcdef"), "a custom map free skate's key holds the map's hash");
+        check(op::world_of("exampleplaza").empty(), "a custom map has no world (travel finds its .blend)");
+        check(op::free_skate_title("custom_free_exampleplaza") == "Example Plaza", "a custom map free skate's title is the map's");
+        op::set_custom_free_skates({});
+        std::size_t left = 0;
+        op::each_location([&](const op::District&, std::string_view name) { left += name.starts_with(op::custom_free_prefix); });
+        check(left == 0 && !op::custom_free_skate("custom_free_exampleplaza"), "no custom map free skates once the maps are gone");
+    }
 
     if (argc < 2) { // the map's rows need the retail catalogue
         if (!failures) std::cout << "online_places_tests: the list passed (" << places << " locations); no game data given, the map not checked\n";

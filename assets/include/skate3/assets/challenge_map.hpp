@@ -108,8 +108,11 @@ public:
     void open();  // OnEnter sub_82628B28: OpenScreen(ChallengeMap)
     void close(); // OnExit sub_82629AF0: SetScreenState(70), CloseScreen
     // HOST: the model's listings were filled again while the screen is up (==== EA Nation sign-in ==== the Online Challenge
-    // Map opened signed out gets its online rows once the sign-in finishes): the open tab's top listing, drawn again.
+    // Map opened signed out gets its online rows once the sign-in finishes): the open tab's top listing, drawn again; inside the
+    // top row ChallengeMapModel::open_child when the host set it (==== game filter ==== the Game row keeps the player's place).
     void relist();
+    // ==== game filter ==== the row of the open tab's top listing the cursor is on, or is inside (a pushed listing's top row)
+    int top_selected() const { return parent_listings_.empty() ? model_.selected : parent_listings_.front().selected; }
     bool is_open() const { return static_cast<bool>(screen_); }
     bool closing() const { return closing_; }
     bool ready() const { return intro_complete_ && !closing_; }
@@ -159,6 +162,7 @@ private:
     bool closing_ = false, destroy_pending_ = false, intro_complete_ = false, legend_ = false;
     bool details_ = false, provider_ready_=false;
     std::vector<ChallengeMapModel::Listing> parent_listings_;
+    void enter_open_child(); // ==== game filter ==== open() / relist(): inside model_.open_child's list
     void initialize_listing();
     void refresh_listing(); // the movie's list, title, helper box and cursor from the model (after the rows changed)
     // ==== menu search ====
