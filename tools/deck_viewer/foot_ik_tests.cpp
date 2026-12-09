@@ -13,6 +13,7 @@
 #include <limits>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -218,6 +219,69 @@ void post_physics_puts_the_contact_foot_on_the_board() {
     const auto none = ik::post_physics_update(state, air, geometry, settings, post, in);
     CHECK(!none[0] && !air.written[15]);
 }
+// research/FOOT_FLOAT.md: a planted foot whose leg is a little short of the deck. The physics pose stays TU3's (no correction);
+// the pose to draw has the foot on the deck, the other foot where it was and the body lowered by the shortfall alone.
+void a_planted_foot_out_of_reach_is_drawn_on_the_deck() {
+    std::array<int, 24> parents{};
+    parents.fill(-1);
+    parents[16] = 14;
+    parents[14] = 13;
+    parents[20] = 18;
+    parents[18] = 17;
+    std::array<Frame, 24> frames{};
+    frames.fill(ref::kIdentity);
+    const auto geometry = ik::Geometry::make(parents, frames);
+    const auto run = [&](float deck_y) {
+        ik::FootIkState state;
+        ik::Settings settings;
+        ik::SettingsPost post{0.5f, 0.f, 0.1f};
+        ik::PhysicalPose body;
+        body.pose.fill(ref::kIdentity);
+        for (const std::size_t hip : {std::size_t{13}, std::size_t{17}}) { // two 0.4 m bones, slightly bent
+            const float x = hip == 13 ? -0.1f : 0.1f, half = hip == 13 ? 0.395f : 0.38f;
+            body.pose[hip][3] = {x, 1.f, 0.f, 0.f};
+            body.pose[hip + 1][3] = {x, 1.f - half, std::sqrt(0.16f - half * half), 0.f};
+            body.pose[hip + 3][3] = {x, 1.f - 2.f * half, 0.f, 0.f};
+            body.pose[hip + 2][3] = {x, 1.f - 2.f * half, 0.1f, 0.f};
+        }
+        body.pose[23][3] = {0.f, 1.1f, 0.f, 0.f};
+        state.limbs[0].mode = ik::Mode::on_deck;
+        state.limbs[1].external_target_set = true; // the right foot: left alone
+        state.frames[0].within_contact_bounds = true;
+        state.frames[0].board[3] = {-0.1f, deck_y, 0.1f, 0.f};
+        state.frames[0].parent_board[3] = {-0.1f, deck_y, 0.f, 0.f};
+        ik::PostPhysicsInput in;
+        in.state_id = 100;
+        in.category_id = 100;
+        const auto before = body.pose;
+        const auto updated = ik::post_physics_update(state, body, geometry, settings, post, in);
+        const auto drawn = ik::planted_feet_for_drawing(state, body, geometry);
+        return std::tuple{before, body, updated[0], drawn};
+    };
+    { // 35 mm short
+        const auto [before, body, updated, drawn] = run(0.165f);
+        CHECK(!updated && body.out_of_reach[0] && !body.out_of_reach[1]);
+        CHECK(body.pose == before); // physics: as TU3
+        CHECK(drawn.has_value());
+        if (drawn) {
+            const auto& p = drawn->pose;
+            CHECK(distance(p[16][3], {-0.1f, 0.165f, 0.f, 0.f}) < 1e-6f && distance(p[15][3], {-0.1f, 0.165f, 0.1f, 0.f}) < 1e-6f);
+            CHECK(p[19] == before[19] && p[20] == before[20] && p[0] == before[0]);
+            CHECK(std::fabs(drawn->moved[1] + 0.0355f) < 1e-4f && std::fabs(drawn->moved[0]) + std::fabs(drawn->moved[2]) < 1e-6f);
+            CHECK(std::fabs(p[23][3][1] - (1.1f + drawn->moved[1])) < 1e-6f);
+            for (const std::size_t hip : {std::size_t{13}, std::size_t{17}})
+                CHECK(std::fabs(distance(p[hip][3], p[hip + 1][3]) - 0.4f) < 1e-4f && std::fabs(distance(p[hip + 1][3], p[hip + 3][3]) - 0.4f) < 2e-3f);
+        }
+    }
+    { // at the edge of the reach the move fades to nothing: no step against TU3's own correction
+        const auto [before, body, updated, drawn] = run(0.1999f);
+        CHECK(!updated && drawn && std::fabs(drawn->moved[1]) < 1e-3f);
+    }
+    { // in reach: TU3's correction, nothing more to draw
+        const auto [before, body, updated, drawn] = run(0.205f);
+        CHECK(updated && !body.out_of_reach[0] && !drawn);
+    }
+}
 // ==== hippy ==== SkeletonIK::FillPhysOut_FeetDeckInteraction 82BF22A0 (PhysOut skeleton +600 / +601 ->
 // Processed2480 bits 10 / 9, the LandingOnDeck gate 82D8B214..B238). The first two cases are skate-core
 // foot_physical_output.rs's own test; the rest follow the TU3 listing: the box's Y half extent is the padding
@@ -325,6 +389,7 @@ int main(int argc, char** argv) {
     mode_machine_follows_the_native_transitions();
     drive_stage_moves_the_chain_end_and_keeps_segment_lengths();
     post_physics_puts_the_contact_foot_on_the_board();
+    a_planted_foot_out_of_reach_is_drawn_on_the_deck();
     feet_deck_box_follows_82BF22A0();
     foot_queries_start_raised_and_sweep_down();
     if (failures) {

@@ -414,7 +414,21 @@ void unit_tests() {
                 expect((o.collision_3481 != 0u) == (valid && surface == 12u), "plant water");
                 if (valid && surface == 12u) expect(o.collision_28 == 7.f, "plant water height");
             }
-    // input_phase tests.rs surface_selector_and_effective_transform_match_recovered_switches.
+    // HOST (Mods > Other "Skate Out of Bounds"): surfaces 6 and 9 do nothing on the board, on foot and in a ragdoll; water still does.
+    for (const std::uint32_t state : {100u, 500u, 300u, 601u})
+        for (const std::uint32_t surface : {6u, 9u, 12u}) {
+            sf::SpecialSurfaceFrame f;
+            f.skate_out_of_bounds = true;
+            f.collision_surface_16 = surface;
+            f.offboard_306_307[0] = true;
+            f.line_tests_960_1008_1056[0] = {(surface << 7) | 37u, 7.f, true};
+            f.air_448 = true;
+            f.footplant_surface_224 = (surface << 7) | 37u;
+            f.collision_214 = surface == 6u;
+            const auto o = run(f, state);
+            expect(!o.state_69, "skate out of bounds: no teleport");
+            if (state != 300u) expect(o.state_65 == (surface == 12u), "skate out of bounds: only water bails");
+        }
     {
         std::array<bool, 5> variants{};
         variants[2] = true;

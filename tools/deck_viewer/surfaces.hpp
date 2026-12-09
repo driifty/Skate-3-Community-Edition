@@ -126,6 +126,9 @@ struct SpecialSurfaceFrame {
     bool collision_214{}, collision_217{};         // SkeletonCollision Fill 82BD60C8: material 6 / 12 contact
     float collision_surface_height_208{};          // SkeletonCollision: the y of the last material-12 report
     bool collision_3483{};                         // Wipeout300 Fill: imminent surface 12
+    // HOST (Community Edition, Mods > Other "Skate Out of Bounds"): surface 6 (out of bounds: the teleport back) and 9 (grass:
+    // the bail) do nothing, so the skater can ride and walk on them. Water (12) still reacts.
+    bool skate_out_of_bounds{};
     float collision_predicted_position_64_y{};     // Wipeout300 Fill: predicted position y
     std::array<bool, 2> offboard_306_307{};        // OffBoard 306 / 307 (the feet bytes)
     std::uint32_t offboard_word_144{};             // BipedAir Fill: the selected landing surface category
@@ -142,7 +145,8 @@ struct SpecialSurfaceOutput {
     float collision_28{};
 };
 namespace detail {
-inline void react(SpecialSurfaceOutput& out, std::uint32_t surface) {
+inline void react(SpecialSurfaceOutput& out, std::uint32_t surface, bool skate_out_of_bounds = false) {
+    if (skate_out_of_bounds && (surface == 6u || surface == 9u)) return;
     switch (surface) {
     case 6: out.state_69 = true; break;
     case 9: case 12: out.state_65 = true; break;
@@ -160,7 +164,7 @@ inline void publish_special_surface(const SpecialSurfaceFrame& f, SpecialSurface
     const float probe_time = bits(kProbeTimeBits);
     switch (f.state_2508) {
     case 100: case 101: case 102: case 103: case 104: case 503:
-        react(out, f.collision_surface_16);
+        react(out, f.collision_surface_16, f.skate_out_of_bounds);
         out.collision_3481 = static_cast<std::uint8_t>((f.board_flags_808 >> 25) & 1u);
         out.collision_28 = f.board_height; // the native branch copies the height even when the flag is zero
         break;
@@ -171,7 +175,7 @@ inline void publish_special_surface(const SpecialSurfaceFrame& f, SpecialSurface
         }
         break;
     case 300:
-        if (f.collision_214) out.state_69 = true;
+        if (f.collision_214 && !f.skate_out_of_bounds) out.state_69 = true;
         if (f.collision_217) water(out, f.collision_surface_height_208);
         else if (f.collision_3483) water(out, f.collision_predicted_position_64_y);
         break;
@@ -180,10 +184,10 @@ inline void publish_special_surface(const SpecialSurfaceFrame& f, SpecialSurface
         const auto& right = f.line_tests_960_1008_1056[1];
         const std::uint32_t a = (left.surface >> 7) & 31u, b = (right.surface >> 7) & 31u;
         if (f.offboard_306_307[0]) {
-            react(out, a);
+            react(out, a, f.skate_out_of_bounds);
             if (a == 12u) water(out, left.position_y);
         } else if (f.offboard_306_307[1]) {
-            react(out, b);
+            react(out, b, f.skate_out_of_bounds);
             if (b == 12u && out.collision_3481 == 0u) water(out, right.position_y);
         } else if (a == 12u && b == 12u) {
             out.state_65 = true;
@@ -203,7 +207,7 @@ inline void publish_special_surface(const SpecialSurfaceFrame& f, SpecialSurface
     case 601:
         if (f.air_448) {
             const std::uint32_t surface = (f.footplant_surface_224 >> 7) & 31u;
-            react(out, surface);
+            react(out, surface, f.skate_out_of_bounds);
             if (surface == 12u) water(out, f.footplant_surface_height_216);
         }
         break;
@@ -211,7 +215,7 @@ inline void publish_special_surface(const SpecialSurfaceFrame& f, SpecialSurface
         const auto& line = f.line_tests_960_1008_1056[2];
         if (line.valid) {
             const std::uint32_t surface = (line.surface >> 7) & 31u;
-            react(out, surface);
+            react(out, surface, f.skate_out_of_bounds);
             if (surface == 12u) water(out, line.position_y);
         }
         break;
