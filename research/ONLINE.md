@@ -2171,6 +2171,52 @@ other boards' f_Deck_Matrix rows (`host_other_decks`, `host_other_deck_count`; D
 used for the frame they are set in and the next); main.cpp hands over the drawn puppets' boards; each shades the floor as the player's
 does (multiplied). Only with the deck occlusion itself on (the same setting). Checked online: the floor darkens under the remote deck.
 
+## 1-Up time limits: a stalled player, an unanswered hold (2026-12-09, CE branch `ce-bugs-dec09`)
+
+User: "when a player joins a 1up it stalls the lobby on a black screen", "the 1up needs to be started and frozen on a round and
+infinite rounds on", then "Yes, add it" to a time limit (no run log of the stall: it was not reproduced, see below). HOST: TU3
+has no online 1-Up join, and the Rust port's 0.3.7 has no limit for a 1-Up either (its `ClientMessage::Stalled` is sent and
+counted for S.K.A.T.E. alone: online_challenge.rs `stall_reports = game_type == Some(SKATE)`, server.rs `stalled` returns for
+any other type). A host kick (`request::KICK_PLAYER`) is no way out: the 0.3.7 server then takes no one from that player's
+address into the game again.
+
+**Why it can stay black.** A round runs a tick only once every pacing player's facts for it are in (`next_tick`). Where a
+player's facts stop after the restart's teleports have faded the screen out ("All teleports not yet complete"), every game
+of the round waits at that tick, faded out, for as long as that player's game is connected (the server drops a connection
+that sends nothing at all after 2 s, but a game whose connection still says Busy or sends free-skate frames stays). A
+probe that loads the 1-Up and never sends facts (`skate3_online_probe --join 1 --frames --load`) held both games at tick 0 for
+80 s, until it quit (2026-12-09 run `lock2`; at tick 0 the world still shows, nothing has faded yet).
+
+**Here.**
+- Stall limit (`online_challenge::Host`, `kStallLimitTicks` = 15 s of simulation ticks): a 1-Up (type 32) round that has run no
+  tick for that long while one pacing player's facts for its next tick are missing (`awaited()`, as `next_tick` looks; never
+  at a sync point) takes that player as gone: the seat is marked left, so the next tick disconnects it (`playerdisconnected`,
+  as for a player who left the game) and the 1-Up goes on. Not written into this game's facts' notes: every game of the
+  round waits at the same tick for the same missing facts, so each one drops the player at that tick on its own. The game
+  shows "<name> stopped responding: the 1-Up goes on without them". The player stays in the game (no kick); its later
+  facts are ignored (disconnected), and the server's own round barriers time out for it (results 60 s).
+- Hold limit (`kHoldLimitTicks` = 600 round ticks): a 1-Up held for a joiner (`Online.OneUpHold` 1) that the server has not
+  loaded again by then sets its run up (`pc_one_up_unhold` in `kOneUpJoinSource` runs setup_run's original stateenter);
+  the hold reads 0 from then on and the joiner waits for the 1-Up's end. Round ticks, not seconds: the games that held at
+  the same tick go on at the same tick.
+- A 1-Up whose state cannot be encoded for the server (a player its table has not) no longer holds: it held before with
+  nothing sent, so nothing could load it again (`one_up_carry` returns false and the run is set up).
+
+**RUN.**
+- Headless (ctest `online_one_up_join`): after the 1-Up held in setup_run for 600 updates, `pc_one_up_unhold` sets the run up:
+  `ONE_UP_JOIN unheld: taken, setup_run -> countdown`.
+- Two hidden games on the local 0.3.7 `skate2-server` (`1up_univ_02`, Round Lock 2) and `skate3_online_probe --join 1 --frames
+  --load` joining 30 s into the 1-Up (it loads the 1-Up and never sends facts; scratch run `limit1`): the hold, the restart with 3
+  players ("goes on from start 2, 3 players in it, 1 joined"), then on both games "the round waited 15 s at tick 0 for player 3's
+  facts: it goes on without them" and "player 3 disconnected at tick 0"; the 1-Up played on to the end of the run, both games
+  at the same ticks (setup_run at 2593, 4294, 5995, 7696, 9397 on each). The notice showed over the restart's fade, then "It's
+  TurnB's turn." (screenshots). Before this change the same probe held both games at tick 0 for 80 s, until it quit.
+- Not run: the hold limit in a real round (the server answered every hold at once); a real joiner that stops mid-fade.
+
+**Open.** The stall itself was not reproduced with real games (same-map joiners with Round Lock 1 and 2 worked, three hidden
+games, 2026-12-09); a joiner travelling from another map was not run. Spot Battles (the other join in play) have no such
+limit yet.
+
 ## Custom maps on the Online Challenge Map; the Game filter (2026-12-09, branch online-sync)
 
 User: "allow on the online challenge map/spot battle to do filter by game like eg filter by like skate 1 skate 2 skate 3 or custom

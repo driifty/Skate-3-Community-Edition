@@ -493,6 +493,8 @@ public:
             spawn_on_board_ = !(off && off->truthy());
             // Turn-based: S.K.A.T.E. 4, Spot Battle 53 (and Own the Spot 9), Hall of Meat 31 / 33, 1-Up 32.
             turn_based_ = challenge_.type == 4 || challenge_.type == 9 || challenge_.type == 53 || challenge_.type == 31 || challenge_.type == 33 || challenge_.type == 32;
+            one_up_ = challenge_.type == 32; // ==== CE 1-Up time limits ====
+            stalled_out_.clear();
             random_.seed(seed);
             context_ = std::make_unique<sm::ChallengeContext>();
             context_->game_mode = 5; // Challenge.GameMode.OnlineChallenge
@@ -726,7 +728,35 @@ public:
         if (!pinned_) run_lead_max_ = std::max(run_lead_max_, display_lead());
         waiting_ = ran ? 0 : waiting_ + 1;
         if (waiting_ == 240) log.push_back("ONLINE_CHALLENGE waiting at tick " + std::to_string(processed_) + " for another player's facts");
+        // ==== CE 1-Up time limits ==== a 1-Up stuck on one player's facts goes on without them (kStallLimitTicks): taken as
+        // having left, the player is disconnected at this tick (next_tick) and the script hears playerdisconnected.
+        if (one_up_ && waiting_ >= kStallLimitTicks)
+            if (const auto p = awaited()) {
+                Seat& s = seats_[static_cast<std::size_t>(*p)];
+                s.left = true; // no note of it in this game's facts: every game of the round decides it for itself, at this tick
+                stalled_out_.push_back(s.name);
+                log.push_back("ONLINE_CHALLENGE the round waited " + std::to_string(kStallLimitTicks / 60) + " s at tick " + std::to_string(processed_) + " for player " +
+                              std::to_string(*p + 1) + "'s facts: it goes on without them");
+                waiting_ = 0;
+            }
     }
+    // ==== CE 1-Up time limits ==== the remote player whose facts the round's next tick waits on (the first, as next_tick
+    // looks); none at a sync point (the server's barrier) or once the tick can run.
+    std::optional<int> awaited() const {
+        if (!runtime_ || stopped_ || sync_round_) return std::nullopt;
+        const std::uint32_t tick = processed_;
+        for (int i = 0; i < player_count(); ++i) {
+            const Seat& s = seats_[static_cast<std::size_t>(i)];
+            if (i == local_ || s.disconnected || s.left || !paces(i)) continue;
+            if (s.frames.contains({s.stint, tick})) continue;
+            if (s.syncing && s.syncing->first == s.stint && s.syncing->second <= tick) continue;
+            if (const auto later = s.frames.upper_bound({s.stint, tick}); later != s.frames.end() && later->first.first == s.stint) continue;
+            return i;
+        }
+        return std::nullopt;
+    }
+    // The players the stall limit took out since the last call (their names), for the game's notice.
+    std::vector<std::string> take_stalled_out() { return std::exchange(stalled_out_, {}); }
 
     // ---- sm::ChallengeGame
     int player_count() const override { return static_cast<int>(seats_.size()); }
@@ -1462,6 +1492,15 @@ private:
                 log.push_back("ONLINE_CHALLENGE tick " + std::to_string(tick) + ": the challenge took the host's end (state " + runtime_->state() + ")");
             }
         }
+        // ==== CE 1-Up time limits ==== a hold the server has not answered: the 1-Up sets its run up (kHoldLimitTicks)
+        if (parked_ && one_up_join_ && tick >= parked_at_ + kHoldLimitTicks) {
+            parked_ = false;
+            carry_wanted_ = false;
+            const auto unheld = runtime_->call_with_tables("pc_one_up_unhold", runtime_->state());
+            log.push_back("ONLINE_CHALLENGE tick " + std::to_string(tick) + ": the server did not load the 1-Up again for the joining player in " +
+                          std::to_string(kHoldLimitTicks / 60) + " s: it goes on without them (" +
+                          (unheld && unheld->truthy() ? std::string("the run is set up") : "state " + runtime_->state() + ", nothing to set up") + ")");
+        }
         std::erase_if(frames, [this](const net::MissionFrame& f) { return seats_[static_cast<std::size_t>(f.player)].disconnected; });
         for (const auto& f : frames) seats_[static_cast<std::size_t>(f.player)].standing = net::standing_frame(f);
         if (skate2_graph_) {
@@ -1728,7 +1767,21 @@ private:
     bool spot_battle_join_ = false, infinite_rounds_ = false, ended_ = false, end_pending_ = false, end_due_ = false, end_taken_ = false;
     bool join_wanted_ = false, carry_wanted_ = false, parked_ = false;
     bool one_up_join_ = false; // ==== online 0.3.7 1-Up join ==== the round is a 1-Up whose graph takes the join's wrappers
-    std::optional<V> restore_;                               // the carried state for Online.TakeCarry (pc_spot_battle_restore)
+    // ==== CE 1-Up time limits ==== (user 2026-12-09: "when a player joins a 1up it stalls the lobby on a black screen", then
+    // "Yes, add it" to a time limit). HOST: neither TU3 nor the Rust port has one for a 1-Up (the 0.3.7 server's Stalled
+    // report counts in S.K.A.T.E. alone, and a host kick bars the player's address from the game for good).
+    // - kStallLimitTicks: a 1-Up round that waits this long at one tick for one player's facts takes that player as gone
+    //   (as if they left: playerdisconnected at that tick). Every game of the round waits on the same tick for the same
+    //   missing facts, so each one drops the player at that tick.
+    // - kHoldLimitTicks: a 1-Up held for a joiner (Online.OneUpHold 1) that the server has not loaded again this many round
+    //   ticks after the hold sets its run up as it would have (pc_one_up_unhold); the joiner waits for the 1-Up's end. The
+    //   games that held at the same tick go on at the same tick.
+    static constexpr int kStallLimitTicks = 15 * 60;
+    static constexpr std::uint32_t kHoldLimitTicks = 10 * 60;
+    bool one_up_ = false;           // the round is a 1-Up (type 32)
+    std::uint32_t parked_at_ = 0;   // the round tick the 1-Up held at
+    std::vector<std::string> stalled_out_; // the names of players the stall limit took out, for the game's notice
+    std::optional<V> restore_;                              // the carried state for Online.TakeCarry (pc_spot_battle_restore)
     std::optional<std::vector<std::uint8_t>> carry_out_;     // the held battle's state for the server
     // A decoded carry as pc_spot_battle_restore reads it (runtime.rs carry_table): the script's own one-based players.
     V carry_value(const net::SpotBattleCarry& carry) const {
@@ -1760,15 +1813,17 @@ private:
             log.push_back("ONLINE_CHALLENGE tick " + std::to_string(processed_) + ": the 1-Up's state does not read as one between two runs: it goes on, the player waits");
             return false;
         }
-        parked_ = true;
         carry_wanted_ = false;
-        if (auto bytes = net::encode_one_up_carry(*carry, users_)) {
-            log.push_back("ONLINE_CHALLENGE tick " + std::to_string(processed_) + ": the 1-Up holds at start " + std::to_string(carry->start) + " for a player joining it (" +
-                          std::to_string(bytes->size()) + " bytes)");
-            carry_out_ = std::move(*bytes);
-        } else {
-            log.push_back("ONLINE_CHALLENGE the 1-Up's state names a player its table has not: not sent");
+        auto bytes = net::encode_one_up_carry(*carry, users_);
+        if (!bytes) { // ==== CE 1-Up time limits ==== no hold without a state on its way: nothing would load the 1-Up again
+            log.push_back("ONLINE_CHALLENGE tick " + std::to_string(processed_) + ": the 1-Up's state names a player its table has not: not sent, the 1-Up goes on, the player waits");
+            return false;
         }
+        parked_ = true;
+        parked_at_ = processed_;
+        log.push_back("ONLINE_CHALLENGE tick " + std::to_string(processed_) + ": the 1-Up holds at start " + std::to_string(carry->start) + " for a player joining it (" +
+                      std::to_string(bytes->size()) + " bytes)");
+        carry_out_ = std::move(*bytes);
         return true;
     }
     // Online.SpotBattleCarry(pc_spot_battle_capture's table): the battle holds (parked) and its state goes to the server,

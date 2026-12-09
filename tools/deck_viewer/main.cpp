@@ -23472,6 +23472,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(const auto online_carry=online_host->take_carry())online.send_carry(*online_carry); // ==== online 0.3.6 ==== a Spot Battle held for a joiner
                         if(const auto online_result=online_host->take_result())online.round_result(online_result->ranking,online_result->score,online_result->time,online_result->finish_reason,online_result->players_choice);
                         for(const auto& l:std::exchange(online_host->log,{}))std::cout<<'['<<viewer.presented_frames()<<"] "<<l<<'\n';
+                        for(const auto& online_gone:online_host->take_stalled_out())online_notices.push_back(online_gone+" stopped responding: the 1-Up goes on without them"); // ==== CE 1-Up time limits ====
                         if(menu&&online_host->running()){auto& ctx=online_host->context();
                             { // test aids (HOST): SKATE3_ONLINE_SHOTS=<dir> + SKATE3_ONLINE_SHOT_EVERY=<frames> takes a PNG of the round every so many frames; the HUD groups' state is logged as it changes
                                 static const std::string online_shot_dir=[]{char* e=nullptr;std::size_t n=0;std::string v;if(_dupenv_s(&e,&n,"SKATE3_ONLINE_SHOTS")==0&&e)v=e;std::free(e);return v;}();
