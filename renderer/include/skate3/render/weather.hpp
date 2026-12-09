@@ -119,9 +119,11 @@ public:
             frame_.overcast = covered ? 1.f : 0.f;
             frame_.sunshine = setting == weather_kind_sunny ? 1.f : 0.f;
             if (covered) blend_look(sky_look(setting, intensity), 1.f);
+            frame_.ground = {}; // (the last scene's ground)
         }
         frame_.time = std::fmod(frame_.time + step, 1200.f); // the drops' clock (kept small for the shader's precision)
         steps(step);
+        find_ground();
         splash(step, intensity);
         // ---- lightning
         const bool storm = frame_.kind == 3 && frame_.amount > 0.5f;
@@ -457,6 +459,59 @@ private:
         if (frame_.footprints.size() > 16) frame_.footprints.erase(frame_.footprints.begin());
         foot_[i].print = toe;
         foot_[i].printed = true;
+    }
+    // The ground under the player (HostWeatherGround: map.frag buries what stands in the snow's layer there), only while snow lies. The
+    // board's wheels on the ground give it: three or four, the plane through their centres (its normal up: a wall's wheels give none) a
+    // wheel's radius below them; one or two (a manual), its height again from them; none (in the air, a grind), the last one kept. While
+    // walking (the board carried or left) the last one is kept as long as the lower toe is near it (the toe a little above the sole:
+    // -5 .. +12 cm), else it is dropped until the wheels are down again. It goes round the board, or round the walker's feet.
+    void find_ground() {
+        auto& g = frame_.ground;
+        if (frame_.snow <= 0.f) { g = {}; return; }
+        const auto& w = frame_.wheels;
+        const auto& f = frame_.feet;
+        const auto height = [&](const std::array<float, 3>& p) { return g.normal[0] * p[0] + g.normal[1] * p[1] + g.normal[2] * p[2] - g.d; };
+        if (f.walking) {
+            g.centre = {0.25f * (f.toe[0][0] + f.toe[1][0] + f.heel[0][0] + f.heel[1][0]), 0.25f * (f.toe[0][2] + f.toe[1][2] + f.heel[0][2] + f.heel[1][2])};
+            if (g.valid) {
+                const float low = std::min(height(f.toe[0]), height(f.toe[1]));
+                if (low < -0.05f || low > 0.12f) g.valid = false;
+            }
+            return;
+        }
+        if (!w.valid) { g.valid = false; return; }
+        g.centre = {0.25f * (w.position[0][0] + w.position[1][0] + w.position[2][0] + w.position[3][0]),
+                    0.25f * (w.position[0][2] + w.position[1][2] + w.position[2][2] + w.position[3][2])};
+        std::array<std::size_t, 4> on{};
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < 4; ++i) if (w.down[i]) on[count++] = i;
+        if (count >= 3) { // every three of them a triangle; their normals (turned up) summed: whatever order the wheels come in
+            std::array<float, 3> n{};
+            for (std::size_t a = 0; a < count; ++a)
+                for (std::size_t b = a + 1; b < count; ++b)
+                    for (std::size_t c = b + 1; c < count; ++c) {
+                        const auto& pa = w.position[on[a]];
+                        const auto& pb = w.position[on[b]];
+                        const auto& pc = w.position[on[c]];
+                        const std::array<float, 3> u{pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]}, v{pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]};
+                        std::array<float, 3> x{u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+                        const float s = x[1] < 0.f ? -1.f : 1.f;
+                        for (std::size_t k = 0; k < 3; ++k) n[k] += s * x[k];
+                    }
+            const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            if (length > 1e-8f && n[1] / length > 0.5f) {
+                g.normal = {n[0] / length, n[1] / length, n[2] / length};
+                g.valid = true;
+            } else g.valid = false;
+        }
+        if (count > 0 && g.valid) {
+            float d = 0.f;
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto& p = w.position[on[i]];
+                d += g.normal[0] * p[0] + g.normal[1] * p[1] + g.normal[2] * p[2];
+            }
+            g.d = d / static_cast<float>(count) - w.radius;
+        }
     }
     void steps(float step) {
         foot_events_.clear();

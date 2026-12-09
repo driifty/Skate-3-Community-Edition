@@ -2192,15 +2192,18 @@ static std::optional<std::filesystem::path> marquee_recipe_model(const std::stri
 // ==== cutscenes ==== a living-world recipe of content/livingworld.big (a cutscene's `livingworld` prop, zprop_rail ...: one Accessory
 // part skinned to its ZPROP_* rig), the same run-time build as a marquee character (cached beside the marquee builds, private/cas/marquee/<recipe>.s3skater: zprop_* names are not marquee recipes)
 // ==== retail direct ==== `category` "vehicle": a car of the same archive (recipe/vehicle/<name>.xml, content root vehicle/).
+// ==== classic worlds ==== `classic_big`: another game's livingworld.big (Skate 2's or Skate 1's content/livingworld.big: the same recipe /
+// model / texture layout), its builds cached apart in private/cas/marquee/<classic_dir> (Skate 3 has recipes of the same names).
 static std::optional<std::filesystem::path> livingworld_recipe_model(const std::string& recipe,const std::optional<std::filesystem::path>& game_big_dir,
-                                                                     std::string_view category="livingworld"){
+                                                                     std::string_view category="livingworld",const std::filesystem::path& classic_big={},
+                                                                     std::string_view classic_dir="classic"){
     const auto marquee=marquee_big_path(game_big_dir);
     std::error_code ec;
-    const auto big=marquee.empty()?std::filesystem::path():marquee.parent_path()/"livingworld.big";
+    const auto big=!classic_big.empty()?classic_big:marquee.empty()?std::filesystem::path():marquee.parent_path()/"livingworld.big";
     if(big.empty()||!skate3::io::exists(big,ec)){std::cout<<"LIVINGWORLD_RECIPE no content/livingworld.big: "<<recipe<<" is not built\n";return std::nullopt;}
     const auto built=viewer::host::marquee_skater_cached(recipe,big,
         [&]()->const assets::CasBankContext*{return open_cas_live(game_big_dir)?cas_live_skater().banks():nullptr;},
-        std::filesystem::path("private/cas/marquee"),std::nullopt,category);
+        classic_big.empty()?std::filesystem::path("private/cas/marquee"):std::filesystem::path("private/cas/marquee")/std::string(classic_dir),std::nullopt,category);
     if(built)std::cout<<"LIVINGWORLD_RECIPE "<<recipe<<" from livingworld.big ("<<built->string()<<")\n";
     return built;
 }
@@ -2208,7 +2211,13 @@ static std::optional<std::filesystem::path> livingworld_recipe_model(const std::
 // (private/livingworld/peds|vehicles, tools/livingworld/convert_peds.py / convert_vehicles.py) when it has one, else the recipe built
 // from livingworld.big at run time (livingworld_recipe_model; the material names carry the recipe type for the colourised
 // clothes and paint). Empty when neither is there.
+// ==== classic worlds ==== a Skate 2 / Skate 1 world's population comes from that game's livingworld.big (set with the world; empty in a
+// Skate 3 one; g_classic_livingworld_dir its cache folder), Skate 3's build of the name when that recipe does not build.
+static std::filesystem::path g_classic_livingworld_big;
+static std::string g_classic_livingworld_dir="classic";
 static std::filesystem::path living_world_model(const std::string& recipe,bool vehicle,const std::optional<std::filesystem::path>& game_big_dir){
+    if(!g_classic_livingworld_big.empty())
+        if(const auto built=livingworld_recipe_model(recipe,game_big_dir,vehicle?"vehicle":"livingworld",g_classic_livingworld_big,g_classic_livingworld_dir))return *built;
     const auto converted=std::filesystem::path(vehicle?"private/livingworld/vehicles":"private/livingworld/peds")/(recipe+".s3skater");
     if(skate3::io::exists(converted))return converted;
     if(const auto built=livingworld_recipe_model(recipe,game_big_dir,vehicle?"vehicle":"livingworld"))return *built;
@@ -2956,6 +2965,9 @@ std::optional<bool> g_session_colour_grade; // ==== colour grade toggle ==== swi
 std::optional<bool> g_session_mods_view_icons; // ==== mods list ==== Game Settings > Mods' view (Y) switched this launch
 std::optional<bool> g_session_performance_mode; // ==== performance mode ==== the Video Settings row's choice this launch
 std::optional<int> g_session_fov_percent; // ==== field of view ==== the Video Settings row's choice this launch
+// ==== classic worlds ==== Video Settings > Skate 1 & 2 Pedestrians / Traffic (config.ini classic_pedestrians / classic_traffic):
+// the launch's values, read by the living world each tick; g_classic_world: the map is a Skate 2 / Skate 1 world.
+bool g_classic_pedestrians = true, g_classic_traffic = true, g_classic_world = false;
 // ==== mods ==== The mods the player switched in Game Settings > Mods during this launch (mod id -> on): they win over config.ini
 // [mods] and --mod in every later run_viewer of the process, as the exposure above.
 std::map<std::string,bool> g_session_mods;
@@ -3763,6 +3775,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if (config.fps_counter) fps_counter = *config.fps_counter;
                 if (config.advanced_replay_editor) menu_options.advanced_replay_editor = *config.advanced_replay_editor; // ==== replay studio ====
                 if (config.colour_grade) colour_grade_setting = *config.colour_grade;
+                if (config.classic_pedestrians) g_classic_pedestrians = *config.classic_pedestrians; // ==== classic worlds ====
+                if (config.classic_traffic) g_classic_traffic = *config.classic_traffic;
                 if (config.mods_view_icons) mods_view_icons = *config.mods_view_icons; // ==== mods list ====
                 if (config.performance_mode) performance_mode = *config.performance_mode;
                 if (config.fov_percent) fov_percent = *config.fov_percent;
@@ -4213,11 +4227,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             // A map saved in Blender after its last export is exported again first (custom_map_last_markers): its boxes are listed
             // with their titles as saved, and its key with the map as it will load.
             {std::size_t online_custom=0;
+                std::vector<online_play::CustomFreeSkate> online_custom_free; // ==== custom map free skates ==== a map, the whole of it
                 for(const auto& online_blend:viewer::find_custom_maps(viewer::custom_maps_folder()))if(const auto online_file=viewer::custom_map_last_markers(online_blend,custom_map_list_settings(blender_path))){
                     std::string online_stem=online_blend.stem().string();for(char& online_ch:online_stem)online_ch=static_cast<char>(std::tolower(static_cast<unsigned char>(online_ch)));
                     // a box's own rules (its turn time, a Session Spot's scoring) are part of its key: only the same rules meet
                     const auto online_boxes=party_play::custom_online(*online_file,viewer::custom_map_name(online_blend));
                     const std::string online_map="/map="+viewer::custom_map_gameplay_hash(online_blend).substr(0,16);
+                    online_custom_free.push_back({std::string(online_play::custom_free_prefix)+online_stem,online_file->title.empty()?viewer::custom_map_name(online_blend):online_file->title,online_stem,online_map});
                     for(const auto& [online_list_index,online_row]:party_play::custom_locations(*online_file,viewer::custom_map_name(online_blend),online_blend)){
                         const int online_type=party_play::custom_party_list_type(online_list_index);
                         const auto online_net=online_play::challenge_net_type(online_type);
@@ -4228,7 +4244,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         online_c.custom=true;online_c.game_type=online_type;online_c.session_spot=online_box!=online_boxes.end()&&online_box->second.session_spot;
                         online_c.map_title=online_file->title.empty()?viewer::custom_map_name(online_blend):online_file->title;
                         online_list.push_back(std::move(online_c));++online_custom;}}
-                if(online_custom)std::cout<<"ONLINE "<<online_custom<<" custom map challenges (Community Edition players with the same map)\n";}
+                if(online_custom)std::cout<<"ONLINE "<<online_custom<<" custom map challenges (Community Edition players with the same map)\n";
+                if(!online_custom_free.empty())std::cout<<"ONLINE "<<online_custom_free.size()<<" custom map free skate(s), the whole map each\n";
+                online_play::set_custom_free_skates(std::move(online_custom_free));
+                online_play::Session::instance().refresh_locations();} // (configure read this map's places before the custom maps were known)
             // ==== Skate 1 Spot Battles ==== San Van (user 2026-12-04: "skate 2 /1 challenges moved to there respective san van and new
             // san van parts"): Skate 1's own Spot Battles, the ones Party Play runs (skate1_party_play.hpp: its spot, volumes, rounds and
             // turn time on the retail Spot Battle graph), as games of this port's own key (challenge_wire_key's "skate3-native/" +
@@ -4790,6 +4809,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         const std::size_t lw_system_first=options.extra_actor_models.size();
         if(lw_enabled&&lw_peds&&lw_test_specs.empty()&&lw_car_count==0&&lw_test_ai.empty()&&options.skinned_character_model)try{
             const auto lw_file=[&](std::string_view ext){return living_world_file(options.map.stem().string(),ext,options.game_big_dir,session.retail_executable);};
+            g_classic_world=assets::is_skate2_world(options.map.stem().string())||options.map.stem().string()==assets::kSkate1WorldStem; // ==== classic worlds ====
+            if(assets::is_skate2_world(options.map.stem().string()))if(const auto data=assets::find_skate2_data()) // ==== classic worlds ====
+                if(skate3::io::exists(*data/"content"/"livingworld.big")){g_classic_livingworld_big=*data/"content"/"livingworld.big";g_classic_livingworld_dir="skate2";}
+            if(options.map.stem().string()==assets::kSkate1WorldStem)if(const auto data=assets::find_skate1_data())
+                if(skate3::io::exists(*data/"content"/"livingworld.big")){g_classic_livingworld_big=*data/"content"/"livingworld.big";g_classic_livingworld_dir="skate1";}
             if(const auto f=lw_file(".s3census");!f.empty())lw_census=lw::Census::load(f);
             if(const auto f=lw_file(".s3rain");!f.empty())lw_roads=lw::Roads::load(f);
             if(const auto f=lw_file(".s3navmesh");!f.empty())lw_nav=lw::NavMesh::load(f); // pedestrians walk the game's navmesh
@@ -6153,6 +6177,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     playtest_config::save_setting(config, "performance_mode", enabled ? "on" : "off", playtest_config::performance_mode_description);
             });
             // ==== field of view ==== lives only in Mods > Other (no Video Settings row: set_fov_percent is never called)
+            // ==== classic worlds ==== Video Settings > Skate 1 & 2 Pedestrians / Traffic: the next living-world tick applies it
+            video->set_classic_population(g_classic_pedestrians, g_classic_traffic, [config = exposure_config](bool peds, bool traffic) {
+                const bool peds_changed = peds != g_classic_pedestrians;
+                g_classic_pedestrians = peds;
+                g_classic_traffic = traffic;
+                std::cout << "CLASSIC_POPULATION pedestrians " << (peds ? "on" : "off") << ", traffic " << (traffic ? "on" : "off") << '\n';
+                if (!config.empty())
+                    playtest_config::save_setting(config, peds_changed ? "classic_pedestrians" : "classic_traffic",
+                                                  (peds_changed ? peds : traffic) ? "on" : "off", playtest_config::classic_population_description);
+            });
         }
         if (menu) // ==== mods list ==== Game Settings > Mods opens in the view picked last (Y switches; config.ini mods_view)
             menu->set_mod_list_icons(g_session_mods_view_icons.value_or(mods_view_icons), [config = exposure_config](bool icons) {
@@ -7328,9 +7362,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         }catch(const std::exception& e){std::cout<<"LIVING_WORLD test AI skater "<<k<<" unavailable: "<<e.what()<<'\n';}
         // ==== living world ==== recorded AI skater lines (<map>.s3aipath, tools/livingworld/pack_aipaths.py): each test AI skater
         // plays the line whose first node is nearest the spawn (HOST choice until the spawner rules are ported), looping.
+        // ==== classic worlds ==== Skate 2's / Skate 1's world asset is their stream ("BAM"): their living world data goes by the map stem
+        const std::string lw_world_name=assets::is_skate2_world(options.map.stem().string())||options.map.stem().string()==assets::kSkate1WorldStem?options.map.stem().string():world.asset().name;
         std::optional<lw::AiPaths> lw_paths;struct LwAiLine{const lw::AiPath* path=nullptr;float seconds=0.f;};std::vector<LwAiLine> lw_ai_lines;
         if(!lw_ai_skaters.empty())try{
-            const auto file=living_world_file(world.asset().name,".s3aipath",options.game_big_dir,session.retail_executable);
+            const auto file=living_world_file(lw_world_name,".s3aipath",options.game_big_dir,session.retail_executable);
             if(!file.empty()){lw_paths=lw::AiPaths::load(file);
                 std::vector<std::pair<float,const lw::AiPath*>> nearest;
                 for(const auto& path:lw_paths->paths)if(!path.nodes.empty()){const auto& n=path.nodes.front().position;
@@ -7341,7 +7377,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 std::cout<<"LIVING_WORLD AI lines "<<file.string()<<": "<<lw_paths->paths.size()<<" paths\n";}
         }catch(const std::exception& e){std::cout<<"LIVING_WORLD AI lines unavailable: "<<e.what()<<'\n';}
         if(lw_system)try{ // ==== living world ==== bind the population pools (and load the lines for the AI skaters)
-            const auto file=lw_system->ai_skater_slots()&&!lw_paths?living_world_file(world.asset().name,".s3aipath",options.game_big_dir,session.retail_executable):std::filesystem::path{};
+            const auto file=lw_system->ai_skater_slots()&&!lw_paths?living_world_file(lw_world_name,".s3aipath",options.game_big_dir,session.retail_executable):std::filesystem::path{};
             if(!file.empty())lw_paths=lw::AiPaths::load(file);
             // ==== Call Skater / skin ancestry ==== a skater actor's palette roots ride on their presentation-skeleton ancestor, as the
             // player's and the picker's do (most pros store their face joints as roots: the called pros' faces fell off their heads)
@@ -15594,6 +15630,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 settings.traffic=assets::FreeSkateOptionsScreen::displayed_bars(m.traffic);settings.pedestrians=assets::FreeSkateOptionsScreen::displayed_bars(m.pedestrians);settings.ai_skaters=!session.active||m.ai_skaters;} // the AI byte counts only in Free Play (aiOption 8245C708: gameMode 3, else 1)
             if(demo_lw_settings){const auto& a=*demo_lw_settings;settings.pedestrians=a[0];settings.traffic=a[1];settings.ai_skaters=a[2]!=0;
                 settings.zombie=a[3]!=0;settings.miniskaters=a[4]!=0;settings.hoverboards=a[5]!=0;}
+            if(g_classic_world&&!demo_lw_settings){ // ==== classic worlds ==== Video Settings > Skate 1 & 2 Pedestrians / Traffic off: none
+                if(!g_classic_pedestrians)settings.pedestrians=0;
+                if(!g_classic_traffic)settings.traffic=0;}
             return settings;};
         const auto lw_settings_text=[](const lw::Settings& s){return std::to_string(s.pedestrians)+","+std::to_string(s.traffic)+","+(s.ai_skaters?"1":"0")+","
             +(s.zombie?"1":"0")+","+(s.miniskaters?"1":"0")+","+(s.hoverboards?"1":"0");};
@@ -17038,6 +17077,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             wheels.down[w]=riding->ground.parts[w].in_contact;}
                         const auto& deck=lab.body();
                         wheels.velocity={word(deck[8]),word(deck[9]),word(deck[10])};
+                        if(profile.board&&profile.board->wheel_radius>0.f)wheels.radius=profile.board->wheel_radius; // (the ground a radius below the centres: map.frag buries the wheels in lying snow)
                         wheels.valid=std::all_of(wheels.position.begin(),wheels.position.end(),[](const auto& p){return std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2]);});}
                     weather_system.board(wheels);
                     // the feet while off the board on them (BipedGround / OffBoardPushing): the solved pose's toe (15 left, 19 right) and
@@ -20678,7 +20718,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(mission_host&&anywhere_start_at&&viewer.presented_frames()==*anywhere_start_at&&!mission_host->start_anywhere(anywhere_test))
                     std::cout<<"ANYWHERE_PHOTO test: "<<anywhere_test<<" not startable (locked or not an Anywhere photo)"<<'\n';
                 if(mission_host){const WORD pb=found_slot>=0?pad_state.Gamepad.wButtons:0;mission_host->set_bumpers((pb&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0,(pb&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0);}
-                if(menu->mission_map_model().teleport_request.starts_with("online:")){ // ==== online ==== a row of the Online Challenge Map: the session plays it
+                if(mission_host&&menu->mission_map_model().teleport_request=="online:filter"){ // ==== game filter ==== the Game row: the next
+                    // game's places (mission_host.hpp online_game_filter); the map stays up, on the same tab, list and row
+                    auto& online_fm=menu->mission_map_model();
+                    online_fm.teleport_request.clear();online_fm.signup_request=false;online_fm.option_request=0;
+                    auto* online_fs=menu->mission_map_screen();
+                    const int online_ftab=online_fm.super_category;const bool online_fsub=online_fm.sub_listing;
+                    const int online_ftop=online_fs?online_fs->top_selected():online_fm.selected,online_frow=online_fsub?online_fm.selected:-1;
+                    mission_host->next_online_game_filter();
+                    if(menu->pause_frontend().map_opening)menu->pause_frontend().map_opening(true);
+                    if(online_ftab>=0&&static_cast<std::size_t>(online_ftab)<online_fm.listings.size()){
+                        auto& online_fl=online_fm.listings[static_cast<std::size_t>(online_ftab)];
+                        if(online_ftop>=0&&static_cast<std::size_t>(online_ftop)<online_fl.items.size())online_fl.selected=online_ftop;
+                        online_fm.super_category=online_ftab;online_fm.items=online_fl.items;online_fm.selected=online_fl.selected;
+                        online_fm.open_child=online_fsub?online_fl.selected:-1;online_fm.open_child_selected=online_frow;}
+                    if(online_fs)online_fs->relist();
+                    std::cout<<"ONLINE map game filter: "<<viewer::host::MissionHost::kOnlineGames[static_cast<std::size_t>(std::clamp(mission_host->online_game_filter,0,4))]
+                             <<" (tab "<<online_ftab<<(online_fsub?", inside row "+std::to_string(online_ftop):std::string())<<")\n";
+                }
+                else if(menu->mission_map_model().teleport_request.starts_with("online:")){ // ==== online ==== a row of the Online Challenge Map: the session plays it
                     online_menu_state->picked=std::exchange(menu->mission_map_model().teleport_request,{}).substr(7);
                     online_menu_state->option=std::exchange(menu->mission_map_model().option_request,0);
                     if(const auto online_at=online_menu_state->picked->rfind('@');online_at!=std::string::npos){ // SKATE3_TEST_TELEPORT "online:<row>@<option>"
@@ -21991,6 +22049,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(online_c.session_spot)online_data.session_spots.push_back(online_c.name);}
                         online_play::each_location([&](const online_play::District& online_d,std::string_view online_l){
                             if(online_l.starts_with(online_play::skate1_free_prefix))online_data.skate1_free.push_back({std::string(online_l),online_play::free_skate_title(online_l)}); // ==== Skate 1 free skates ==== a Freeskate Locations row of their own
+                            else if(online_l.starts_with(online_play::custom_free_prefix))online_data.custom_free.push_back({std::string(online_l),online_play::free_skate_title(online_l)}); // ==== custom map free skates ====
                             else online_data.free_skate.push_back({std::string(online_l),online_play::world_of(online_d.map_stem)});});
                         // ==== skate 2 world ==== New San Van: San Vanelona's free skate locations and Skate 2's own challenges this build
                         // plays online (skate2_online_places.hpp; titles from Skate 2's own string tables, the localizer's last fallback)
@@ -22008,6 +22067,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::string online_place=online_g.title_id.empty()?std::string():online_g.title_id.starts_with('#')?online_g.title_id.substr(1):menu->localize_utf8(online_g.title_id);
                             if(online_place.empty()||(online_place==online_g.title_id&&!online_g.title_id.starts_with('#'))){ // a free skate location: freeskate_<district>_<area>
                                 online_place=online_g.name;if(const auto online_cut=online_place.rfind('_');online_cut!=std::string::npos&&online_place.starts_with("freeskate_"))online_place=online_place.substr(online_cut+1);
+                                if(const auto online_ft=online_play::free_skate_title(online_g.name);!online_ft.empty())online_place=online_ft; // Skate School, San Van's, a custom map's
                                 if(!online_place.empty())online_place[0]=static_cast<char>(std::toupper(static_cast<unsigned char>(online_place[0])));}
                             const std::string online_kind=online_t>=0?menu->localize_utf8(online_data.types[static_cast<std::size_t>(online_t)].label):menu->localize_utf8("ID_FREESKATEOPTION_START");
                             const bool online_skate1_map=online_g.map=="sanvanelonaskate1"; // ==== Skate 1 Spot Battles ==== SanVanelonaSkate1 in lower case
@@ -22256,6 +22316,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             for(std::size_t online_n=0;online_n<online_play::net::MAX_PLAYERS;++online_n){const auto online_m=online_play::skate1_free_spawn(viewer.collision(),online_s1->transform,online_n);
                                 std::cout<<(online_n?" | ":"ONLINE San Van slots, metres from the locator: ")<<online_m[12]-online_s1->transform[12]<<' '<<online_m[13]-online_s1->transform[13]<<' '<<online_m[14]-online_s1->transform[14];}
                             std::cout<<'\n';}
+                        else if(online_play::custom_free_skate(online_arrival->first)){ // ==== custom map free skates ==== the map's default spawn
+                            // marker, the other slots on free ground around it (skate1_free_spawn's rule); no marker: where the map put the skater
+                            if(const auto* online_sp=custom_map?custom_map->file.default_spawn():nullptr)
+                                online_place=online_play::skate1_free_spawn(viewer.collision(),viewer::host::custom_challenges::placement(online_sp->origin,online_sp->heading()),online_arrival->second);}
                         else if(!online_place&&std::string_view(online_arrival->first).starts_with(party_play::skate1::prefix))try{
                             const auto online_b=party_play::skate1::load(std::string_view(online_arrival->first).substr(party_play::skate1::prefix.size()));
                             for(const auto& online_l:online_b.world_locations)if(online_l.name==online_b.observer_locator){

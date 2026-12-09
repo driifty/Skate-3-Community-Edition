@@ -1,5 +1,5 @@
 CE BUGS 2026-12-09: GENDER SWITCH KEEPS THE BOARD, REMOTE WHEELS ROLL + FLOOR SHADE, EDIT SKATER TURNS EVERYWHERE, PRESET COLOURS DON'T
-  STICK, NO SKY AFTER EDIT SKATER, MAP VARIANTS COMPILE ON 6 THREADS AGAIN (branch `ce-bugs-dec09` from CE main 9ea20aff, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "switching
+  STICK, NO SKY AFTER EDIT SKATER, SHADER COMPILES ON EVERY THREAD + SHADER LIBRARIES, NOW-PLAYING CARD'S STRAY TEXT (branch `ce-bugs-dec09` from CE main 9ea20aff, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "switching
   genderes resets trucks and wheels / other clients wheels dont roll in online / in edit skater ... sometimes in ours you cant [rotate] /
   the preset colors gets stuck ... 3 at a time / spawning in the sky after exiting edit skater").
 - Gender: create_skater.cpp keep_board after the switch (board parts, colours 11/16/17/24/25, board graphic, truck / wheel feel).
@@ -34,7 +34,70 @@ CE BUGS 2026-12-09: GENDER SWITCH KEEPS THE BOARD, REMOTE WHEELS ROLL + FLOOR SH
 - WARNING: a hidden run on 2026-12-09 pressed Finish by accident: the CE clone's private/cas/record.txt (git-ignored, the dev
   runs' Edit Skater mirror) was overwritten with a test skater (red wheels, Tight trucks); older copies of private/cas from
   2026-11-30 are in the bug-fix session's scratch (cas.bak); the user was asked.
-- State: not committed; asking the user to commit and merge into CE main.
+- State: MERGED into CE main on the user's "Commit and merge" (2026-12-09), not pushed. Left uncommitted in the worktree (not this
+  branch's): assets/tests/foreign_cosmetics_tests.cpp diagnostics (SKATE3_MESH_OBJ_DIR / SKATE3_TOP_STYLES) and a rebuilt
+  launcher/assets/runtime/SCEPatchRuntime.dll (2026-12-02).
+
+WEATHER: THE WHEELS, TRUCKS AND SHOES ARE BURIED IN DEEP SNOW'S LAYER (2026-12-09, branch `after-rain-dry` at CE main 8a986ca5,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-after-rain; user: "cause of the POM on the floor for snow in low cam the wheels dont get
+  occluded by the fake depth and look off is that something you can fix?"). Details: research/modding/WEATHER.md "Buried in the layer".
+- The layer is parallax on the ground (the depth buffer holds the real ground), so characters drew whole over it. Not world depth
+  writes (a second 2.7 MB world module with depth replacing, ~45 s cold compile, no early depth test in snow): the character pixels
+  test themselves. map.frag (map_character.frag / characterplain only): `host_snow_buries` discards a pixel the layer's surface lies
+  in front of along the eye ray, recomputing the ground pixel's layer with the ground's own functions (`host_snow_cover`,
+  `host_snow_layer`, `host_snow_march`: the ground's snow code now calls them too, same numbers).
+- The ground: render/weather.hpp WeatherSystem::find_ground -> HostWeatherFrame::ground (plane through the board's down wheels a
+  wheel radius below the centres; HostWeatherWheels::radius from the board profile in main.cpp; kept in the air / while walking near
+  it; round the board or feet within 2 m) -> ShadowUniform host_snow_ground / host_snow_reach. `SKATE3_WEATHER_PARTS=16` leaves it out.
+- Checks: ctest -E world_query_candidate 251/251; weather_system (the plane on a slope, any wheel order, three wheels, a manual's height, kept in the air, a wall gives none,
+  walking keeps / drops it, cleared when the snow melts); hidden runs at University spawn, Snow 10, the low cam, standing and rolling
+  (scripted pushes), A / B with SKATE3_WEATHER_PARTS=16, validation 0 (sheet: CE main session notes, ce-snow-burial.jpg).
+- Not tried: walking in deep snow (the shoes' burial uses the kept plane), other people / cars (buried only within 2 m of the player
+  on the same ground), Skate 1 / 2 worlds, a hand-played look.
+
+ONLINE CHALLENGE MAP: A GAME FILTER, CUSTOM MAPS IN THEIR TYPES' LISTS, A WHOLE-MAP FREE SKATE A CUSTOM MAP (2026-12-09, branch
+  `online-sync` from CE main 9ea20aff, worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "allow on the online challenge
+  map/spot battle to do filter by game like eg filter by like skate 1 skate 2 skate 3 or custom maps, also dont have a seperate tab
+  for custom maps just put whatever challenge in its catagory and when a custom map is made make a freeskate for it that is the
+  entire map"). Details: research/ONLINE.md "Custom maps on the Online Challenge Map; the Game filter", PARTY_PLAY.md section 32.
+- mission_host.hpp populate_online_map: no Custom Maps tab (a map's boxes under its title in their type's Versus list, "<map>
+  Session Spots"); Freeskate Locations > Custom Maps (a whole-map free skate a map); "Game: <name>" rows in Freeskate Options and
+  each type's Versus Options (online_game_filter: All / Skate 1 / Skate 2 / Skate 3 / Custom Maps, only the games it has).
+- custom_free_skate.hpp + online_play.hpp: set_custom_free_skates (each a District of one location; key "skate3-native/" + name +
+  "/map=<gameplay hash>"), each_location visits them, Session::refresh_locations; main.cpp: built with the custom boxes, arrival at
+  the map's default spawn (slots: skate1_free_spawn), "online:filter" refills the map in place; challenge_map.cpp relist honours
+  open_child (+ top_selected). pause_menu_host.hpp fill_party_map: the same for the Party Play map ("party:filter").
+- Checks: hidden runs (local 0.3.7 server, map_filter_run.ps1): filter on both tabs and inside lists, the cursor kept; ExamplePlaza:
+  5 boxes in their lists, its free skate created ("type 8"), arrival at its spawn, no play area, lobby "Freeskate / Example Plaza";
+  Party Play map 181 / 26 / 63 / 87 / 5 by game. ctest online_places_tests (custom places), -E world_query_candidate 255/255.
+- NOT RUN: a second player in a custom map's free skate, travelling to it from another map, by hand on a pad.
+- State: committed on `online-sync` (637f2957) and MERGED into CE main on the user's word ("Merge it", 2026-12-09, after CE main
+  57724b8f was merged into the branch). Not pushed.
+
+SKATE 1 + SKATE 2 PEDS AND TRAFFIC ON THEIR OWN MAPS (2026-12-07, branch `classic-peds` from CE main f85bcbb4, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "pull all skate 1 and 2 peds and traffic and make them work, wispp has the peds
+  working in skate 2 and the skate 1 code exists too make all this togglable normal settings page idk which section to put it in you
+  pick"). Details: research/LIVING_WORLD.md "Classic worlds".
+- living_world_data.cpp builds the census / roads / navmesh / AI paths of the Skate 2 (SanVanelona) and Skate 1 (SanVanelonaSkate1)
+  maps from their own data: palette regions -> census keys (skate2_world_palette.hpp from Wispp's port, skate1_world_palette.hpp
+  generated from the Skate 1 source), their vaults, model GROUPS (an entity's Model is a parent, its loadable leaves are the recipes:
+  Wispp's RecipeMan), Skate 2's NavMesh2 from its Pres stream (101 tiles / 133,326 cells, the count Wispp found), Skate 1's grid
+  navmesh (pegasus tNavMeshData, 231 tiles) and its per-kind census entries (Pedestrians / Vehicles).
+- main.cpp: those maps' people and cars are built from that game's own content/livingworld.big (private/cas/marquee/skate2|skate1);
+  marquee_skater.hpp + cas_part_geometry: a part of two meshes (Skate 1's car bodies) is read mesh by mesh.
+- Game Settings > Video Settings > "Skate 1 & 2 Pedestrians" / "Skate 1 & 2 Traffic" (after Performance Mode; config.ini
+  classic_pedestrians / classic_traffic, unset = on). Not Difficulty Settings: Play Mode swallows up / down there (retail).
+- Checks: hidden runs: San Vanelona 17 peds + 6-7 cars by a road, San Van 15-17 peds + 10 cars, toggles off -> none; mods_check PASS;
+  Skate 3 maps' living-world files byte-identical (skate3_living_world_data_check OK); ctest -E world_query_candidate 246/246.
+- FIXED 2026-12-09 (user: "do the skate 2/1 peds things"; CE main 9ea20aff merged in first): Skate 1's red / blue peds and blue-painted
+  cars. Its colourised types are pedNormalSpecMapClothMaterialClass / vehicleMaterialClass (Skate 1's pedcharacterspec.psh /
+  vehiclematerial.psh: green < 0.035 -> R * red + B * blue, RECOVERED); they matched a native character program that drew the raw
+  masks, so a colourised living-world material is now always drawn by map.frag's stand-in path (Skate 2 / 3: no such material had a
+  native program, unchanged), and the census writes Skate 1's colours squared (cache key skate1 2). Diagnostic SKATE3_ACTOR_LOOK_TRACE=1.
+  Details: research/LIVING_WORLD.md Skate 1 "Colours". Open: Skate 1's AI paths / AI skaters left out; cars only appear on roads 80-100 m from you (the census rule), so a spawn far from
+  a road has none until you move; not played by a person.
+- State: MERGED into CE main on the user's "Merge it" (2026-12-09), not pushed. The hold (2026-12-07) is lifted: the red / blue
+  peds are fixed (4b9d0397).
 
 MODS LIST UI OVERHAUL: CARDS WITH THE LAUNCHER'S ICONS, AN ICON GRID ON Y, THE MOUSE (2026-12-08, branch `mods-list-ui` from CE main
   67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-mods-ui; user: "right time to make a ui overhaul for the mods list, so this as the bg",
@@ -438,9 +501,8 @@ A CONTROLLER LOST ON A BAD CONNECTION COMES BACK WITHOUT A REPLUG (2026-12-07, b
 - Checks: pad_input_tests (reconnect_tests), ctest -E world_query_candidate 247/247; a hidden game run reads its pad as before. Not checked with a real pad (none on this PC).
 - State: committed on `controller-reconnect` (01b596cc) and merged into CE main on the user's "Commit to main" (not pushed).
 
-DO NOT MERGE `classic-peds` (c2dea8c8 + this hold, Skate 1 / 2 peds and traffic), NOT EVEN ON "MERGE ALL" (user, 2026-12-07:
-  "mark that as a none merge even if merge all is said until thats resolved"): Skate 1's peds draw in flat red / blue. It is
-  merged only once that is fixed and the user names the branch.
+(Lifted) `classic-peds` was held (user, 2026-12-07: "mark that as a none merge even if merge all is said until thats
+  resolved") until Skate 1's red / blue peds were fixed: fixed 2026-12-09 (4b9d0397) and merged into CE main on the user's "Merge it".
 
 SWAP SKATER HOVER CRASH (DEVICE LOST) FIXED (2026-12-07, branch `swap-hover-crash` from CE main 94ce3020, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "hovering over a saved skater in swap skater after saving another crashes the

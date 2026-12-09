@@ -1199,3 +1199,14 @@ User: "the press a to start toggle doesnt work in 1 up my guy fix that shi".
 - 1-Ups: every one (15 base, 5 DLC) has empty SpotVolumes / ScoringBoundary / ChallengeBoundary and the objective
   `1up_sequence_anywhere`. missions.big still holds per-round boxes for two of them, `_1up_univ_01` (5) and `_1up_univ_04` (14);
   no record in db.big holds their ids (a byte search), so they look like leftovers of a cut rule and are not drawn.
+
+## 32. The Party Play map: no Custom Maps tab, the Game row (2026-12-09, branch `online-sync`)
+
+User (for the Online Challenge Map, which this map copies): "filter by like skate 1 skate 2 skate 3 or custom maps, also dont have a
+seperate tab for custom maps just put whatever challenge in its catagory". `fill_party_map`: a custom map's boxes are in their type's
+list under the map's title ("<map> Session Spots" for its Session Spots), so the map has the Versus tab only. With two games or more
+each type's list opens with Versus Options > "Game: <name>" ("party:filter"); A goes to the next game (`party_game_filter_`, the
+games the lists have places of), `take_party_pick` fills the map again and puts the cursor back in the same list on the same row
+(it opens no setup page). HOST. Checked (hidden run, pause > Party Play): 181 challenges; Skate 1 26, Skate 2 63, Skate 3 87,
+Custom Maps 5 (Example Plaza: Ledge Lord, Bank Session under "Example Plaza Session Spots"). research/ONLINE.md "Custom maps on the
+Online Challenge Map; the Game filter".

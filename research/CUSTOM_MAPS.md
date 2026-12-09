@@ -389,7 +389,10 @@ one travels to the `.blend` (`custom:` world) and `party->customs = custom_games
 first scene load): key `StringHash64("skate3-native/" + id)` (this port's own, so only players whose Content lists the same id,
 i.e. who have the same map file and box names, are offered the game), map = the lower-case `.blend` stem. The Online
 Challenge Map's **Custom Maps** tab (mission_host.hpp `populate_online_map`: a category a type, rows by map) uses the other
-tabs' rows (`online:<id>`). Travel: a map stem that is no district is looked up among `find_custom_maps(custom_maps_folder())`.
+tabs' rows (`online:<id>`). SINCE 2026-12-09 there is no Custom Maps tab: the boxes are in their type's Versus list under the
+map's title, each map has a whole-map online free skate under Freeskate Locations > Custom Maps, and a Game row filters by game
+(research/ONLINE.md "Custom maps on the Online Challenge Map; the Game filter"). The Party Play map lists the boxes the same way.
+Travel: a map stem that is no district is looked up among `find_custom_maps(custom_maps_folder())`.
 Round: `online_challenge::Host::load_custom` (template + place_custom + custom_data, TU3's graph, no scene). Arrival: the box's
 start marker (+1.2 m a slot). Runs (hidden, local Rust 0.3.6 server): one client, a whole three-round custom Spot Battle and
 its rematch; two clients on the map (B joining after 45 s): both 73 state changes, the same sync points, "Round 1..3",

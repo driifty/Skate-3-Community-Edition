@@ -120,6 +120,17 @@ struct HostWeatherWheels {
     std::array<std::array<float, 3>, 4> position{};
     std::array<bool, 4> down{};
     std::array<float, 3> velocity{};
+    float radius = 0.03f; // the wheels' (the board's physicswheels.WheelRadius): a wheel on the ground has its centre this far above it
+    bool valid = false;
+};
+// ground: the ground under the player while snow lies (WeatherSystem: the plane through the board's wheels on the ground, a radius
+// below their centres, kept while they are off it; while walking, kept while the feet stand on it): normal . x = d, round `centre`
+// (world X / Z) within `reach` m. map.frag buries what stands in the snow's layer there (the wheels, the shoes: host_snow_buries).
+struct HostWeatherGround {
+    std::array<float, 3> normal{0.f, 1.f, 0.f};
+    float d = 0.f;
+    std::array<float, 2> centre{};
+    float reach = 2.f;
     bool valid = false;
 };
 // feet: the player's feet while off the board on them (main.cpp: the solved pose's toe and foot parts, world; walking false otherwise)
@@ -162,6 +173,7 @@ struct HostWeatherFrame {
     std::array<float, 3> cloud{0.58f, 0.60f, 0.64f};
     float sun_loss = 0.f, sky_lift = 0.f, cover = 0.f, broken = 0.f;
     HostWeatherWheels wheels;
+    HostWeatherGround ground;
     std::vector<HostWeatherSplash> splashes;
     HostWeatherFeet feet;
     std::vector<HostWeatherFootprint> footprints; // the last few (a missed frame loses none)
