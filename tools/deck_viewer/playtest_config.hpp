@@ -172,6 +172,7 @@ struct Config {
     std::optional<std::string> online_server;      // "host:port"; empty = the build's default server
     std::optional<std::string> online_challenge;   // a challenge to play online (1up_univ_02 ...); empty = online free skate
     std::optional<bool> skate_barrier_break;       // ==== barrier break ==== Skate 2's S.K.A.T.E. rule: getting off the board does not fail the attempt
+    std::optional<bool> skate_out_of_bounds;       // ==== skate out of bounds ==== out-of-bounds (teleport) and grass (bail) surfaces do nothing
     std::optional<std::string> skate2_data;        // ==== online ==== the user's Skate 2 data folder (holds data/db/db.big); empty = look beside the game's folders
     std::optional<std::string> skate1_data;        // ==== skate 1 world ==== the user's Skate 1 disc image, or a folder holding content/world/stream/BAM.xst; empty = no Skate 1
     std::optional<std::string> cosmetics_sources;  // ==== foreign cosmetics ==== the Edit Skater filter (Y): "skate3,skate2,skate1,custom", the ones that are on; unset = all
@@ -365,6 +366,10 @@ inline const char* default_text =
     "# then set your trick anywhere outside the area. On brings that back for your own skater (and for everyone in Party\n"
     "# Play). Games played with Skate 2 PC port players run Skate 2's own rules and always allow it.\n"
     "skate_barrier_break = off\n"
+    "\n"
+    "# Skate out of bounds (on / off): the out-of-bounds ground that teleports you back and the grass that makes you bail\n"
+    "# do nothing, so you can skate and walk on them. Water still makes you bail. Never in an online game.\n"
+    "skate_out_of_bounds = off\n"
     "\n"
     "# Controllers. Xbox pads work as always. PlayStation pads (DualShock 4, DualSense, DualShock 3 with the DsHidMini\n"
     "# driver) work too, with RPCS3's default layout. To use your RPCS3 controller settings, copy what is inside RPCS3's\n"
@@ -569,6 +574,9 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "skate_barrier_break") { // ==== barrier break ====
             config.skate_barrier_break = parse_bool(value);
             if (!config.skate_barrier_break) std::cout << "CONFIG line " << number << ": skate_barrier_break needs on or off, got \"" << value << "\"\n";
+        } else if (key == "skate_out_of_bounds") { // ==== skate out of bounds ====
+            config.skate_out_of_bounds = parse_bool(value);
+            if (!config.skate_out_of_bounds) std::cout << "CONFIG line " << number << ": skate_out_of_bounds needs on or off, got \"" << value << "\"\n";
         } else if (key == "living_world") { // ==== iso playtest ====
             config.living_world = parse_bool(value);
             if (!config.living_world) std::cout << "CONFIG line " << number << ": living_world needs on or off, got \"" << value << "\"\n";
