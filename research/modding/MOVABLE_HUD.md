@@ -49,6 +49,33 @@ folder `ce-new-mods\hud_elements.png`) and the user's answers:
   / mouse position is kept apart from the snapped one so a move goes on past a line; the snapped place is kept when the move ends.
   An element always keeps 24 units on screen.
 
+## 16:9 HUD Area (2026-12-09)
+
+User: "the widescreen fix breaks with the ui placement where its supposed to be 16:9 which it is when it loads in firstly its fine
+however when going into a challenge n shi, can we make it so the area for rendering UI elements can be forced to 16:9 in the hud
+location UI".
+
+- Cause: the widescreen fix gives the gameplay HUD movies `_global.Screen_EdgeOffset` = `apt_hud_edge_offset()` (negative on a
+  screen wider than 16:9: their edge clips go out to the screen edges), and the movies read it when they are built and shown. The
+  first scene's HUD is laid out for the configured window (main.cpp: `set_apt_screen` before the viewer exists; default 1600x900,
+  16:9: offset 0). A window that then changes shape (maximised on a 2560x1440 monitor: about 2560x1369 inside, offset -28; dragged
+  wider; Alt+Enter on an ultrawide) gives a HUD shown later (a challenge's leaderboard, timer, score to beat) the new offset, so it
+  sits further out than the free skate HUD. Not reproduced on the user's PC (no log asked for); the arithmetic is in
+  rendering_tests.
+- The switch: Movable HUD's page, **16:9 HUD Area** (after Snap to Edges), **on by default**, storage `area_16_9`.
+  `assets::set_apt_hud_16_9` (apt_renderer): on, `apt_hud_edge_offset()` follows the menus' rule (`apt_screen_edge_offset`: 0 on a
+  wider screen, so the HUD stays in the centred 16:9 frame; TU3's own positive offset below 16:9, e.g. 136 at 4:3). The mod off: the
+  switch is off (the widescreen fix as before).
+- `assets::hud_area()` (hud_layout): the HUD's area {left, width}: the centred 16:9 frame on a wider screen with the switch on, else
+  the whole screen. The game's own drawing at a screen edge (FPS counter, controller cam: side -2 / +2) is moved to the area's edge in
+  `place_hud_vertices` (before its box is noted: that is its retail place now); `hud_retail_box` puts them there too. The save icon
+  follows the offset already.
+- Edit Layout: snap lines (edges, 7.5 %, middle) and the 24 units kept on screen are the area's; the editor dims the sides outside it
+  and draws its edges (`HudEditorView::area`).
+- `PauseMenuHost::update_hud_edge` (each frame, as `update_hud_style`): the switch flipped where it changes the offset: the HUD screens
+  (`build_hud_screens`) are built again, so the change shows at once. A window changing shape alone does not rebuild them (with the
+  switch off the old mismatch is still possible).
+
 ## Checks
 
 - ctest `mods_builtin` (tests/rendering/mods_check.cpp, "Movable HUD"): the page, the layouts, the vertex move, Edit Layout's stick /

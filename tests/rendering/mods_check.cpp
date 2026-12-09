@@ -1127,6 +1127,50 @@ int main() {
             press(assets::FeInput::down); // Layout
             for (int k = 0; k < 3; ++k) press(assets::FeInput::right); // round to Retail
             check(has(u"Retail") && assets::hud_layout() == assets::HudLayout{}, "and back to Retail for the rest");
+            // ==== 16:9 HUD Area ==== (user, 2026-12-09: "can we make it so the area for rendering UI elements can be forced to 16:9 in
+            // the hud location UI") on to start with: on a screen wider than 16:9 the HUD keeps the menus' edge offset (0), its area is
+            // the centred 16:9 frame and the game's own corner drawing keeps to it; off: the widescreen fix's offset and the whole
+            // screen. The switch is saved and the host builds the HUD screens again with the new offset.
+            {
+                const auto fps_at = [&] { // the FPS counter's left edge (18 units in) as the game draws it, through place_hud_vertices
+                    const float w = assets::hud_view_width();
+                    std::vector<render::UiVertex> v(1);
+                    v[0].position[0] = 2.f * 18.f / w - 1.f;
+                    assets::hud_layout_frame();
+                    assets::place_hud_vertices(HudElement::fps_counter, v, 0);
+                    return (v[0].position[0] + 1.f) * w * .5f;
+                };
+                const auto screen = assets::apt_screen();
+                check(has(u"16:9 HUD Area") && assets::apt_hud_16_9(), "Movable HUD's page has 16:9 HUD Area, on to start with");
+                assets::set_apt_screen({2560, 1080}); // 21:9: 1706.7 units wide, the widescreen fix's HUD offset -181
+                tick(2);
+                const auto area = assets::hud_area();
+                std::cout << "    21:9, 16:9 HUD Area on: area " << area[0] << " + " << area[1] << ", FPS counter at " << fps_at() << '\n';
+                check(assets::apt_hud_edge_offset() == 0.0 && std::abs(area[0] - 213.33f) < .05f && area[1] == 1280.f &&
+                          std::abs(fps_at() - (213.33f + 18.f)) < .05f &&
+                          std::abs(assets::hud_retail_box(HudElement::controller_cam)[0] - (213.33f + 1018.f)) < .05f,
+                      "on, 21:9: the HUD's edge offset is 0, its area the centred 16:9 frame, the FPS counter and controller cam in its corners");
+                for (int k = 0; k < 3; ++k) press(assets::FeInput::down); // Edit Layout, Snap to Edges, 16:9 HUD Area
+                press(assets::FeInput::right);
+                std::cout << "    off: HUD offset " << assets::apt_hud_edge_offset() << ", HUD built at " << host->hud_built_edge_for_test() << '\n';
+                check(has(u"Off") && !assets::apt_hud_16_9() && assets::apt_hud_edge_offset() == -181.0 && assets::hud_area()[0] == 0.f &&
+                          std::abs(fps_at() - 18.f) < .05f && hud_storage().find("area_16_9\tb:0") != std::string::npos &&
+                          host->hud_built_edge_for_test() == -181.0,
+                      "Right: off, saved; the widescreen fix's offset (-181) and the whole screen; the HUD screens built again with it");
+                press(assets::FeInput::right);
+                check(assets::apt_hud_16_9() && hud_storage().find("area_16_9\tb:1") != std::string::npos && host->hud_built_edge_for_test() == 0.0,
+                      "Right again: on, saved, the HUD built again at 0");
+                assets::set_apt_screen({960, 720});
+                check(assets::apt_hud_edge_offset() == 136.0 && assets::hud_area()[0] == 0.f, "below 16:9 it is TU3's own offset (136 at 4:3)");
+                assets::set_apt_screen(screen);
+                tick(2);
+                mm.set_enabled("movable-hud", false);
+                pump();
+                check(!assets::apt_hud_16_9(), "Movable HUD off: no 16:9 HUD Area");
+                mm.set_enabled("movable-hud", true);
+                pump();
+                check(assets::apt_hud_16_9(), "on again: the saved On");
+            }
         }
 
         // ==== Custom Font ==== (research/modding/CUSTOM_FONT.md) its page, a dropped font, the sizes, the title font, a file that is

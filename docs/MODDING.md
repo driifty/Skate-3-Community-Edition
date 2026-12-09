@@ -664,6 +664,10 @@ Game Settings > Mods > Movable HUD (`movable-hud`, on by default; on the Retail 
 - **Snap to Edges** (On by default): while you move an element its edges and middle snap to the screen edges, the game's safe frame
   (7.5 % in from each edge, where the retail HUD sits) and the middle of the screen; a yellow line shows the one in use. An element
   always keeps 24 units on screen.
+- **16:9 HUD Area** (On by default): on a screen or window wider than 16:9 (an ultrawide, a maximised window) the HUD stays in the
+  middle 16:9 of it, as the menus do, the FPS counter and controller cam in that frame's corners. Off: the HUD reaches out to the
+  screen edges (the widescreen fix), and HUD parts built at different window shapes can disagree. Edit Layout snaps to that frame and
+  dims the sides outside it. A 16:9 screen looks the same either way; below 16:9 the HUD keeps the game's own 4:3 rule.
 - **Reset Layout** puts every element of the Custom layout back; on a built-in layout it goes back to Retail.
 
 The elements move as a whole, after the game has drawn them, so their own animation (the trick names sliding up, the leaderboard

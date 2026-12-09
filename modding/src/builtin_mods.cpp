@@ -2672,6 +2672,9 @@ public:
 // display as one block, controller + mouse, resize, snap to edges and presets (no hiding). Layouts: Retail, Minimal and Streamer built in,
 // Custom 1 to 3 the player's. Edit Layout holds the game and draws a box round every element (assets::HudEditorView): LB / RB pick, the
 // left stick, the D-pad or the mouse move, LT / RT (or - / +) size, Y puts the element back, X snaps, A saves, B cancels.
+// ==== 16:9 HUD Area ==== (user, 2026-12-09: "can we make it so the area for rendering UI elements can be forced to 16:9 in the hud
+// location UI") the page's 16:9 HUD Area, on by default: assets::set_apt_hud_16_9 (the HUD in the centred 16:9 frame of a wider screen,
+// as the menus), the editor's edges and snap lines in that frame.
 class MovableHud final : public Mod {
 public:
     static constexpr const char* kLayouts[] = {"Retail", "Minimal", "Streamer", "Custom 1", "Custom 2", "Custom 3"};
@@ -2723,6 +2726,7 @@ public:
     void start() override {
         layout_ = std::clamp(static_cast<int>(std::lround(storage.number("layout", 0))), 0, kLayoutCount - 1);
         snap_ = storage.flag("snap", true);
+        area_16_9_ = storage.flag("area_16_9", true);
         for (int c = 0; c < kCustom; ++c) custom_[c] = decode(storage.text("custom" + std::to_string(c + 1), ""));
         apply();
         assets::HostSettingRow edit;
@@ -2742,12 +2746,16 @@ public:
                          [this](int i) { layout_ = std::clamp(i - 1, 0, kLayoutCount - 1); save(); apply(); }),
             std::move(edit),
             toggle_row("Snap to Edges", [this] { return snap_; }, [this](bool on) { snap_ = on; save(); }),
+            // ==== 16:9 HUD Area ==== (assets::set_apt_hud_16_9) the HUD in the centred 16:9 frame on a wider screen; the HUD screens
+            // are built again with it (PauseMenuHost::update_hud_edge)
+            toggle_row("16:9 HUD Area", [this] { return area_16_9_; }, [this](bool on) { area_16_9_ = on; save(); apply(); }),
             std::move(reset),
         }));
     }
     void stop() override {
         if (editing_) close_editor();
         assets::set_hud_layout({});
+        assets::set_apt_hud_16_9(false);
     }
     void frame(double dt) override {
         if (editing_) edit(std::clamp(dt, 0.0, 0.1));
@@ -2756,6 +2764,7 @@ public:
 private:
     int layout_ = 0;
     bool snap_ = true;
+    bool area_16_9_ = true; // ==== 16:9 HUD Area ====
     std::array<assets::HudLayout, kCustom> custom_{};
     // the editor
     bool editing_ = false;
@@ -2769,10 +2778,14 @@ private:
     std::optional<float> guide_x_, guide_y_;
 
     assets::HudLayout chosen() const { return layout_ < kBuiltIn ? preset(layout_) : custom_[static_cast<std::size_t>(layout_ - kBuiltIn)]; }
-    void apply() const { assets::set_hud_layout(chosen()); }
+    void apply() const {
+        assets::set_hud_layout(chosen());
+        assets::set_apt_hud_16_9(area_16_9_);
+    }
     void save() {
         storage.set("layout", static_cast<double>(layout_));
         storage.set("snap", snap_);
+        storage.set("area_16_9", area_16_9_);
         for (int c = 0; c < kCustom; ++c) storage.set("custom" + std::to_string(c + 1), encode(custom_[c]));
         storage.save();
     }
@@ -2822,13 +2835,15 @@ private:
     // within 10 units. The stick / mouse position is kept apart from the snapped one, so a move goes on past a line.
     void place(int i, bool moving) {
         auto& raw = raw_[static_cast<std::size_t>(i)];
-        const float w = assets::hud_view_width();
+        // ==== 16:9 HUD Area ==== the screen's left edge and width here are the HUD's area (the centred 16:9 frame with it on)
+        const auto area = assets::hud_area();
+        const float left = area[0], w = area[1];
         guide_x_.reset(); guide_y_.reset();
         const auto keep_on_screen = [&](assets::HudPlacement& q) {
             constexpr float keep = 24.f;
             const auto b = box(i, q);
-            if (b[0] + b[2] < keep) q.x += keep - (b[0] + b[2]);
-            if (b[0] > w - keep) q.x -= b[0] - (w - keep);
+            if (b[0] + b[2] < left + keep) q.x += left + keep - (b[0] + b[2]);
+            if (b[0] > left + w - keep) q.x -= b[0] - (left + w - keep);
             if (b[1] + b[3] < keep) q.y += keep - (b[1] + b[3]);
             if (b[1] > 720.f - keep) q.y -= b[1] - (720.f - keep);
         };
@@ -2845,7 +2860,7 @@ private:
                     }
                 return move;
             };
-            p.x += snap_axis(b[0], b[2], {0.f, .075f * w, w * .5f, w - .075f * w, w}, guide_x_);
+            p.x += snap_axis(b[0], b[2], {left, left + .075f * w, left + w * .5f, left + w - .075f * w, left + w}, guide_x_);
             p.y += snap_axis(b[1], b[3], {0.f, 54.f, 360.f, 666.f, 720.f}, guide_y_);
             keep_on_screen(p);
         }
@@ -2950,6 +2965,8 @@ private:
         v.help = "LB / RB  Pick     Left Stick, D-pad or Mouse  Move     LT / RT (- / +)  Size     Y  Reset     X  Snap     A  Save     B  Cancel";
         v.guide_x = guide_x_;
         v.guide_y = guide_y_;
+        // ==== 16:9 HUD Area ==== its edges, when it is not the whole screen
+        if (const auto area = assets::hud_area(); area[0] > 0.f) v.area = std::array<float, 2>{area[0], area[0] + area[1]};
         assets::set_hud_editor_view(std::move(v));
     }
 };
@@ -3263,7 +3280,7 @@ const std::vector<Entry>& entries() {
             "leaderboard, 3-2-1, centre messages, S.K.A.T.E. trick column, Hall of Meat score, online event log and voting, FPS counter, "
             "save icon and controller cam. Game Settings > Mods > Movable HUD > Edit Layout: LB / RB pick an element, the left stick, "
             "D-pad or mouse move it, LT / RT size it, Y puts it back, X snaps to the screen edges, A saves. Layouts: Retail, Minimal "
-            "and Streamer, and three of your own.",
+            "and Streamer, and three of your own. 16:9 HUD Area (on) keeps the HUD in the middle 16:9 of a wider screen or window.",
             make_mod<MovableHud>);
         add("party-play-plus", "party_play_plus", "Better Party Play", "2.0.0", // id / config key kept: saved choices and configs stay valid
             "Party Play for 1 to 4 players (1 to start with), with The Legend (your own skater: your look, gestures, stance and style) as every player's first skater. The Party Play setup page also sets the difficulty (Easy, Normal or Hardcore physics), for a 1-Up the round (All Rounds or one round), whether to play the cutscenes, and each player's name (A on a player): the game says the names instead of Player 1 to 4. 1-Up works with one player, there is no 3-2-1 before a run (3-2-1 Countdown brings it back), LB + D-pad Up resets the round, and Press A to Start (on) keeps the ready screen between turns. The cutscenes, the 3-2-1, the ready screen, difficulty and names are kept, and are on Game Settings > Mods > Better Party Play too.", make_mod<PartyPlayPlus>);

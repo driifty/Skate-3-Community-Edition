@@ -622,7 +622,22 @@ public:
             contest_dpo_=std::make_unique<assets::DpoHudScreen>(m);contest_dpo_->leaderboard_height=[this]{return contest_leaderboard_?contest_leaderboard_->height():0.f;};});
         retire(contest_leaderboard_);hud_screen("source/screens/hud2/leaderboardhud","HUD leaderboardhud movie",[&](const Movie& m){contest_leaderboard_=std::make_unique<assets::LeaderboardHudScreen>(m);});
         retire(hud_timer_);hud_screen("source/screens/hud2/hudtimer","HUD Timer",[&](const Movie& m){hud_timer_=std::make_unique<assets::HudTimerScreen>(m);}); // ==== missions ====
+        hud_16_9_built_=assets::apt_hud_16_9();hud_edge_built_=assets::apt_hud_edge_offset(); // ==== 16:9 HUD Area ==== (update_hud_edge)
     }
+    // ==== 16:9 HUD Area ==== the HUD screens lay their edge clips out from Screen_EdgeOffset when they are built: Movable HUD's 16:9 HUD
+    // Area switched (assets::apt_hud_16_9) where that changes the offset (a screen wider than 16:9), they are built again, as for a HUD
+    // Style change. True when the UI texture table grew (the caller uploads it). A window changing shape alone does not rebuild them.
+    bool hud_16_9_built_=false;double hud_edge_built_=0.0;
+    bool update_hud_edge(){
+        const bool on=assets::apt_hud_16_9();
+        if(on==hud_16_9_built_)return false;
+        hud_16_9_built_=on;
+        if(const double edge=assets::apt_hud_edge_offset();edge==hud_edge_built_)return false;
+        build_hud_screens();
+        std::cout<<"HUD_AREA 16:9 HUD Area "<<(on?"on":"off")<<": the HUD screens built again (edge offset "<<hud_edge_built_<<")\n";
+        return std::exchange(hud_textures_added_,false);
+    }
+    bool hud_built_16_9_for_test()const{return hud_16_9_built_;}double hud_built_edge_for_test()const{return hud_edge_built_;}
     // The mod's game, when it changed: the HUD screens built again. True when the UI texture table grew (the caller uploads it).
     bool update_hud_style(){
         const auto& request=assets::hud_style_request();
@@ -2046,7 +2061,7 @@ public:
     bool in_crossbar()const{return pause_fe->in_crossbar();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
     void toggle() { pause_fe->toggle(); }
-    void update_for_test(double seconds){update_custom_fonts();update_hud_style();pause_fe->update(seconds);update_name_box_preview(seconds);}
+    void update_for_test(double seconds){update_custom_fonts();update_hud_style();update_hud_edge();pause_fe->update(seconds);update_name_box_preview(seconds);}
     // test hook (mods_check): one frame of the now-playing card alone, as render() draws it (==== Movable HUD ==== its place)
     void now_playing_frame_for_test(double seconds,std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b){
         if(chyron){chyron->update(seconds);chyron->render(v,b);}}
@@ -2104,6 +2119,7 @@ public:
         using assets::FeInput;
         if(update_custom_fonts())upload(viewer); // ==== Custom Font ==== a new font's atlases into the UI texture table
         if(update_hud_style())upload(viewer); // ==== HUD Style ==== another game's HUD (its textures into the UI table)
+        if(update_hud_edge())upload(viewer); // ==== 16:9 HUD Area ==== switched: the HUD screens built again
         update_mod_icons(viewer); // ==== mods list ==== the entries' icons (uploads when new ones were made)
         if(!deferred_.empty()){auto run=std::move(deferred_);deferred_.clear();for(auto& f:run)f();}
         if(party_setup_)for(const auto& line:std::exchange(party_setup_->events,{}))std::cout<<"PARTY_PLAY "<<line<<'\n'; // ==== Party Play setup ====
@@ -4702,6 +4718,13 @@ public:
             quad(x - 1.f, y, tw + 10.f, 20.f, {ink[0], ink[1], ink[2], ink[3] * opacity});
             draw_hud_label(b.name, x + 4.f, y + 2.f, 15.f, false, opacity);
         };
+        if (view.area) { // ==== 16:9 HUD Area ==== the sides outside it dimmed, its edges drawn
+            const auto [left, right] = *view.area;
+            quad(0.f, 0.f, left, 720.f, {ink[0], ink[1], ink[2], .45f});
+            quad(right, 0.f, w - right, 720.f, {ink[0], ink[1], ink[2], .45f});
+            quad(left - 1.f, 0.f, 2.f, 720.f, {edge[0], edge[1], edge[2], .55f});
+            quad(right - 1.f, 0.f, 2.f, 720.f, {edge[0], edge[1], edge[2], .55f});
+        }
         for (const auto& b : view.boxes) {
             if (b.selected) continue;
             outline(b.box, 3.f, {ink[0], ink[1], ink[2], b.drawn ? .7f : .35f});

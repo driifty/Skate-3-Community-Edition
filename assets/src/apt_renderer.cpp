@@ -839,16 +839,20 @@ void AptPlayer::run_action(AptInstance& self, std::uint32_t offset) {
 
 namespace {
 render::Extent apt_screen_extent = render::parity_extent; // set_apt_screen
-}
-void set_apt_screen(render::Extent internal) { if (internal.width && internal.height) apt_screen_extent = internal; }
-render::Extent apt_screen() { return apt_screen_extent; }
-double apt_hud_edge_offset() {
+bool apt_hud_16_9_on = false;                              // ==== 16:9 HUD Area ==== set_apt_hud_16_9
+double screen_edge_offset() {
     const auto& e = apt_screen_extent;
     if (std::uint64_t{e.width} * 9 == std::uint64_t{e.height} * 16) return 0.0;
     const double shown = 720.0 * e.width / e.height; // stage units across the image at the 720-line scale
     return std::round((1280.0 - shown) / 2.0 - (96.0 - 0.075 * shown));
 }
-double apt_screen_edge_offset() { return std::max(0.0, apt_hud_edge_offset()); }
+}
+void set_apt_screen(render::Extent internal) { if (internal.width && internal.height) apt_screen_extent = internal; }
+render::Extent apt_screen() { return apt_screen_extent; }
+double apt_hud_edge_offset() { return apt_hud_16_9_on ? apt_screen_edge_offset() : screen_edge_offset(); }
+double apt_screen_edge_offset() { return std::max(0.0, screen_edge_offset()); }
+void set_apt_hud_16_9(bool on) { apt_hud_16_9_on = on; }
+bool apt_hud_16_9() { return apt_hud_16_9_on; }
 namespace { std::string& language_slot() { static std::string language = "english"; return language; } }
 const std::string& apt_language() { return language_slot(); }
 void set_apt_language(std::string language) { language_slot() = std::move(language); }
