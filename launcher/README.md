@@ -52,7 +52,10 @@ and, after an update, Roll back to the build before it (`backend/updater.py`, `g
 - A release is two exes, `launcher.exe` and `skate 3.exe` (GitHub shows `skate.3.exe`), and its signature `sce-release-<build>.sig`
   (or the same text in an HTML comment in its notes), written by `tools/sign_release.py` with the release signing key, which is never in
   the repository. The launcher carries only the public key (`backend/release_signing.py`, `backend/ed25519.py`: RFC 8032, pure Python)
-  and installs a file only when the signature verifies and the file has the signed SHA-256.
+  and installs a file only when the signature verifies and the file has the signed SHA-256. A release whose signature is not up yet is
+  not offered: Settings shows it as "on GitHub but not signed yet".
+- Downloaded by hand from the release page, the game is `skate.3.exe`: the launcher renames it to `skate 3.exe` when it starts, and
+  puts it over an older `skate 3.exe` it was copied beside (`backend/game_folder.py` take_github_game_name).
 - Build ids are random, so the folder's exes are matched to a release by SHA-256: a folder on an older release is offered the latest;
   a build that is no release (a test or dev build) is never prompted at start, only told on Check now.
 - Only `launcher.exe`, `skate 3.exe`, `gamedata\sce-build.json` and `gamedata\launcher\update\` are written (never `config.ini`, the

@@ -4,6 +4,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from .game_folder import take_github_game_name
+
 
 @dataclass(frozen=True)
 class AppPaths:
@@ -20,6 +22,7 @@ class AppPaths:
             root = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
         root = root.resolve()
         resources = Path(getattr(sys, "_MEIPASS", root)).resolve()
+        take_github_game_name(root)  # a release downloaded from GitHub: its skate.3.exe is the folder's skate 3.exe
         # The Community Edition game folder (launcher.exe beside skate 3.exe and gamedata\): the launcher's settings, profiles,
         # logs and installed mods live in gamedata\launcher, so the folder itself holds only the two exes and gamedata.
         gamedata = root / "gamedata"

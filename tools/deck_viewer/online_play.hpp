@@ -522,12 +522,16 @@ struct District {
     std::array<std::string_view, 22> locations; // the first is where a new game is made
     bool own_key = false; // the Skate 2 port has no such place: its games are Community Edition only (free_skate_key)
     std::string_view key_suffix{}; // ==== custom map free skates ==== the map's gameplay hash ("/map=..."), part of an own key
+    // ==== whole-map free skates ==== (user 2026-12-09: "allow full maps/districts eg like skate 2 is a full map you can skate around
+    // all of it online same with like industrial district") the place that is all of this map: no play area (miscload.big has no
+    // boundary of its name), players put at the map's first location (whole_anchor), a key of this port's own (free_skate_key)
+    std::string_view whole{};
 };
 
 inline constexpr std::array<District, 6> districts{{
-    {"university", {"freeskate_university_central", "freeskate_university_east", "freeskate_university_south", "freeskate_university_west", "freeskate_university_megapark", ""}},
-    {"downtown", {"freeskate_downtown_central", "freeskate_downtown_commercial", "freeskate_downtown_memorial", "freeskate_downtown_north", "freeskate_downtown_south", "freeskate_downtown_west"}},
-    {"industrial", {"freeskate_industrial_docks", "freeskate_industrial_east", "freeskate_industrial_north", "freeskate_industrial_south", "freeskate_industrial_spillway", ""}},
+    {"university", {"freeskate_university_central", "freeskate_university_east", "freeskate_university_south", "freeskate_university_west", "freeskate_university_megapark", ""}, false, {}, "whole_university"},
+    {"downtown", {"freeskate_downtown_central", "freeskate_downtown_commercial", "freeskate_downtown_memorial", "freeskate_downtown_north", "freeskate_downtown_south", "freeskate_downtown_west"}, false, {}, "whole_downtown"},
+    {"industrial", {"freeskate_industrial_docks", "freeskate_industrial_east", "freeskate_industrial_north", "freeskate_industrial_south", "freeskate_industrial_spillway", ""}, false, {}, "whole_industrial"},
     // ==== skate 2 world ==== Skate 2's own online free skates in San Vanelona (research/SKATE2_WORLD.md "Online"): its challenge bank's
     // type 22 online challenges (the Rust port's FreeskateMatch locations, net type 8, key = StringHash64 of the name), CHECKED
     // 2026-11-17 against Skate 2's db.big; their locations are in the world's BAM_Sim.loc. freeskate_training is left out (its
@@ -535,7 +539,7 @@ inline constexpr std::array<District, 6> districts{{
     {"sanvanelona", {"freeskate_waterfront", "freeskate_downtown_east", "freeskate_downtown_west", "freeskate_lighthousepark", "freeskate_lower_svm",
                      "freeskate_megapark", "freeskate_oldspillway", "freeskate_oldtown", "freeskate_projects", "freeskate_projects_skatepark",
                      "freeskate_slappys", "freeskate_soho", "freeskate_soho_west", "freeskate_stadium", "freeskate_upper_svm", "freeskate_urbanres",
-                     "freeskate_urbanres_upper"}},
+                     "freeskate_urbanres_upper"}, false, {}, "whole_sanvanelona"},
     // ==== Skate School ==== TU3's own free skate there (type 22, title "skate.School"). The Skate 2 port offers the three districts
     // only, so it is a place of this port's own.
     {"skateschool", {"freeskate_sksc_hub"}, true},
@@ -544,7 +548,7 @@ inline constexpr std::array<District, 6> districts{{
     {"sanvanelonaskate1", {"skate1_free_z_community", "skate1_free_z_artgallery", "skate1_free_z_cathedral", "skate1_free_z_cityhall", "skate1_free_z_diypark", "skate1_free_z_dyrdek",
                            "skate1_free_z_joel", "skate1_free_z_library", "skate1_free_z_matrix", "skate1_free_z_megapark", "skate1_free_z_monument", "skate1_free_z_parkade",
                            "skate1_free_z_pjmansion", "skate1_free_z_planb", "skate1_free_z_regs", "skate1_free_z_school", "skate1_free_z_skateplaza", "skate1_free_z_slappys",
-                           "skate1_free_z_urbanrestop", "skate1_free_z_warehouse", "skate1_free_z_xgames", "skate1_free_z_zen"}, true},
+                           "skate1_free_z_urbanrestop", "skate1_free_z_warehouse", "skate1_free_z_xgames", "skate1_free_z_zen"}, true, {}, "whole_sanvanelonaskate1"},
 }};
 // Whether this install has the place: San Vanelona needs the user's Skate 2 world (assets/skate2_world.hpp), San Van the user's Skate 1;
 // the server offers, and this game lists, only the places it can go to.
@@ -559,7 +563,8 @@ inline bool location_available(const District& district, std::string_view name) 
 // own where that port has no such place. The server offers a player only the keys its build listed (Content), so neither Skate 2
 // port players nor older Community Edition builds are offered those games.
 inline std::uint64_t free_skate_key(const District& district, std::string_view name, std::uint64_t (*hash)(std::string_view)) {
-    return district.own_key ? hash("skate3-native/" + std::string(name) + std::string(district.key_suffix)) : hash(name);
+    const bool own = district.own_key || (!district.whole.empty() && name == district.whole); // ==== whole-map free skates ====
+    return own ? hash("skate3-native/" + std::string(name) + std::string(district.key_suffix)) : hash(name);
 }
 // ==== custom map free skates ==== (custom_free_skate.hpp) each custom map's whole-map free skate as a district of one location, its
 // views into custom_free_skate_list(); both replaced together by set_custom_free_skates (nothing keeps a District past a call).
@@ -579,19 +584,77 @@ inline void set_custom_free_skates(std::vector<CustomFreeSkate> places) {
         custom_free_districts().push_back(district);
     }
 }
+// ==== skate 2 dlc ==== each Skate 2 DLC world's online free skate places (net type 8 collections of its pack's vault: the
+// collection key, as the Rust port's, so its players meet in them) as a district of the world, with its whole-map place
+// ("whole_<map stem>", this port's own key). main.cpp sets them from the Skate 2 places catalog (skate2_online_places.hpp).
+struct Skate2DlcFreeSkates {
+    std::string stem;               // the map stem: the world's stream in lower case (dlc_community_center)
+    std::string title;              // the world's title (Community Center)
+    std::vector<std::string> names; // its free skate places (at most 22)
+    std::string whole;              // whole_<stem>
+};
+inline std::vector<Skate2DlcFreeSkates>& skate2_dlc_free_list() {
+    static std::vector<Skate2DlcFreeSkates> list;
+    return list;
+}
+inline std::vector<District>& skate2_dlc_districts() {
+    static std::vector<District> list;
+    return list;
+}
+inline void set_skate2_dlc_free_skates(std::vector<Skate2DlcFreeSkates> worlds) {
+    skate2_dlc_districts().clear();
+    skate2_dlc_free_list() = std::move(worlds);
+    for (const auto& world : skate2_dlc_free_list()) {
+        District district{};
+        district.map_stem = world.stem;
+        for (std::size_t i = 0; i < world.names.size() && i < district.locations.size(); ++i) district.locations[i] = world.names[i];
+        district.whole = world.whole;
+        skate2_dlc_districts().push_back(district);
+    }
+}
 // visit(district, name) for every free skate location this install has.
 template <class Visit>
 void each_location(Visit&& visit) {
-    for (const District& district : districts)
+    const auto one = [&](const District& district) {
+        bool any = false;
         for (const std::string_view name : district.locations)
-            if (location_available(district, name)) visit(district, name);
+            if (location_available(district, name)) any = true, visit(district, name);
+        if (any && !district.whole.empty()) visit(district, district.whole); // ==== whole-map free skates ==== with a place of the map
+    };
+    for (const District& district : districts) one(district);
+    for (const District& district : skate2_dlc_districts()) one(district); // ==== skate 2 dlc ====
     for (const District& district : custom_free_districts()) visit(district, district.locations[0]); // ==== custom map free skates ====
+}
+// ==== whole-map free skates ==== the district a whole-map place covers; nullptr when the name is not one
+inline const District* whole_district(std::string_view name) {
+    for (const District& district : districts)
+        if (!district.whole.empty() && district.whole == name) return &district;
+    for (const District& district : skate2_dlc_districts()) // ==== skate 2 dlc ====
+        if (!district.whole.empty() && district.whole == name) return &district;
+    return nullptr;
+}
+// where a whole-map place's game puts its players: the map's first location this install has (its slots as that place lays them out);
+// the name itself when it is no whole-map place
+inline std::string whole_anchor(std::string_view name) {
+    if (const District* district = whole_district(name))
+        for (const std::string_view location : district->locations)
+            if (location_available(*district, location)) return std::string(location);
+    return std::string(name);
 }
 // A location's title where TU3's strings have none, or one that is only drawn right in its own font (Skate School's logo letter).
 inline std::string free_skate_title(std::string_view name) {
     if (name == "freeskate_sksc_hub") return "Skate School";
     if (const auto* place = skate1_free_skate(name)) return place->title;
     if (const auto* place = custom_free_skate(name)) return place->title; // ==== custom map free skates ==== the map's title
+    if (name == "whole_university") return "All of University"; // ==== whole-map free skates ====
+    if (name == "whole_downtown") return "All of Downtown";
+    if (name == "whole_industrial") return "All of Industrial";
+    if (name == "whole_sanvanelona") return "All of New San Van";
+    if (name == "whole_sanvanelonaskate1") return "All of San Van";
+    for (const auto& world : skate2_dlc_free_list()) { // ==== skate 2 dlc ==== a DLC world's places: the world's title
+        if (name == world.whole) return "All of " + world.title;
+        for (const auto& place : world.names) if (name == place) return world.title;
+    }
     return {};
 }
 // The world (db.big WorldStream) of a map this port knows online; empty for a custom map.
@@ -602,6 +665,7 @@ inline std::string world_of(std::string_view map_stem) {
     if (map_stem == "skateschool") return "DIST_SkateSchool";
     if (map_stem == "sanvanelona") return std::string(skate3::assets::kSkate2WorldStem);
     if (map_stem == "sanvanelonaskate1") return std::string(skate3::assets::kSkate1WorldStem);
+    if (const auto* dlc = skate3::assets::find_skate2_dlc_world(map_stem)) return dlc->stream; // ==== skate 2 dlc ====
     return {};
 }
 

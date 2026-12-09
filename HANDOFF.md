@@ -11,6 +11,38 @@ RESOLUTION + RESOLUTION SCALE; WORLD SHADER SPLIT MEASURED (2026-12-09, branch `
 - State: MERGED into CE main on the user's "Ye commit those changes" (2026-12-09), not pushed. ctest -E world_query_candidate
   256/256; 50 / 75 / 200 % and 1280x720 checked in hidden runs.
 
+SKATE 2 DLC WORLDS AND CHALLENGES IN PARTY PLAY AND ONLINE (2026-12-09, branch `online-sync` from CE main 57724b8f, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "btw the skate 2 dlc maps and challenges dont show up in party play or online").
+  Details: research/SKATE2_WORLD.md section 7.
+- The user's Skate 2 packs (<Skate 2 data>/../dlc, BIGF): Community Center, Oliver Elementary, The Parkade, Rob Dyrdek's Fantasy
+  Plaza, Maloof Money Cup load as maps (assets skate2_dlc_worlds; debug_viewer DistrictStream::skate2_dlc: no hulls / proxy, own
+  start); Skate2Database reads the pack vaults; skate2_online_places finds their locations (DLC Sim.loc, pack global locators,
+  Place::world); online: map = the world, free skates as districts with All of ..., travel and arrival; map rows / parts a DLC world;
+  Party Play rows, map parts, spatial index, challenge sets from the packs; the packs' English strings.
+- Checks: hidden runs: Community Center and Maloof load (pictures); 36 DLC places, 25 online DLC challenges + 5 free skate worlds;
+  Party Play "Poolside Kill" runs on Community Center; online game created from University travelled there and arrived at its
+  locator; both maps list the DLC parts (screenshots). ctest -E world_query_candidate 255/255.
+- NOT RUN: a two-player online DLC round, against the Rust port, by hand. NOT DONE: DLC worlds' own sky / lighting, Maloof's
+  start (geometric), jams / best tricks.
+- State: committed on `online-sync` and MERGED into CE main on the user's word ("Merge it", 2026-12-09, after CE main c115f404
+  was merged into the branch). Not pushed.
+
+ONLINE: WHOLE-MAP FREE SKATES ("ALL OF INDUSTRIAL", "ALL OF NEW SAN VAN" ...) (2026-12-09, branch `online-sync` from CE main 57724b8f,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "can you add a option as well in the freeskates to allow full
+  maps/districts eg like skate 2 is a full map you can skate around all of it online same with like industrial district"). Details:
+  research/ONLINE.md "Whole-map free skates".
+- online_play.hpp District::whole (University, Downtown, Industrial, San Vanelona, San Van): visited by each_location, this port's
+  own key, no play area, arrival at the map's first location (whole_anchor); mission_host.hpp: an "All of ..." row first in each
+  district's / New San Van's / San Van's list; main.cpp: OnlineMap::whole, the arrival through whole_anchor.
+- Checks: hidden run: All of University listed; All of Industrial created from University, travelled, arrived at the Docks, no play
+  area; ctest online_places_tests, -E world_query_candidate 255/255. NOT RUN: a second player, the San Van / New San Van ones.
+- Also found (not done): Skate 2's DLC is on this PC (skate 2 data\dlc: Classic pack = Community Center / School / Parkade, Dyrdek's
+  Fantasy Plaza, Maloof Money Cup, + unlock-only packs) but CE reads none of it (Skate2Database opens db.big only; the places
+  catalog keeps BAM_Sim.loc locations only; the Skate 2 world loader knows SanVanelona only). The Rust port's crates/skate2-core
+  /src/dlc/dlc.rs loads the DLC vaults and locators; DLC games use the normal Skate 2 keys and net types.
+- State: committed on `online-sync` and MERGED into CE main on the user's word ("Merge it", 2026-12-09, after CE main c115f404
+  was merged into the branch). Not pushed.
+
 PERFORMANCE MODE HAIR: ONE ALPHA-TESTED PASS (2026-12-09, branch `ce-bugs-dec09` after CE main 9c786500; user:
   "performance mode can we change the hair to render with a harsh threshold alpha measure the frame time added by making the hair
   look slightly better so i can evaluate if its worth it").
@@ -391,7 +423,11 @@ LAUNCHER AUTO-UPDATER FROM GITHUB RELEASES, SIGNED (2026-12-08, branch `launcher
   after the normal close. The tray's Exit (QApplication.quit) probably has the same exit crash: not looked into.
 - Not done: a real GitHub release with a .sig (the next published playtest is the first); Roll back through the GUI (unit-tested only).
 - Video of the update (local fake GitHub): session notes ce-launcher-update.mp4.
-- State: committed on `launcher-updater` (user: "Commit it"); not merged into CE main.
+- State: in CE main since 8a4725fb (user: "Commit it", "merge into main").
+- 2026-12-09 follow-up (user: "the link for skate 3.exe should also search for skate.3.exe in the root folder as github changes that",
+  and an "Update failed ... not signed" box: v.0.2.0 = build 619025 went up without build-dist\sce-release-619025.sig, which matches
+  its exes): the launcher renames GitHub's skate.3.exe to skate 3.exe at start, or puts it over an older skate 3.exe when newer and a
+  playtest exe (game_folder.py take_github_game_name); a release without a .sig is "unsigned" and not offered. Pytest 260 on main.
 
 BETTER PARTY PLAY: SCORING BOXES ON / OFF (2026-12-07/08, branch `party-scoring-boxes` from GitHub main 84f0c238, worktree
   .claude/worktrees/party-scoring-boxes; user: "i want the actual retail scoring boxes to be visable on all the spot battles and 1upx",

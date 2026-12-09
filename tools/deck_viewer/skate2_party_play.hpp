@@ -92,10 +92,10 @@ inline std::size_t append_locations(std::array<std::vector<skate3::assets::Party
         skate3::assets::PartyPlaySetupScreen::Location row;
         row.challenge = std::string(prefix) + p.name;
         row.title = "#" + text;
-        row.world = std::string(skate3::assets::kSkate2WorldStem);
+        row.world = p.world; // ==== skate 2 dlc ==== San Vanelona, or a DLC world's stream (its map)
         row.start = at;
         row.arrival_heading = std::atan2(spawn.transform[8], spawn.transform[10]); // the spawn's forward (+Z row)
-        row.world_title = p.area.empty() ? "New San Van" : "New San Van: " + p.area;
+        row.world_title = p.world != skate3::assets::kSkate2WorldStem ? p.area + " (Skate 2 DLC)" : p.area.empty() ? "New San Van" : "New San Van: " + p.area;
         lists[static_cast<std::size_t>(list)].push_back(std::move(row));
         ++added;
     }
@@ -113,23 +113,34 @@ struct Spatial {
 inline Spatial spatial(const std::filesystem::path& skate2_data) {
     namespace sa = skate3::assets;
     Spatial out;
-    out.index = sa::load_mission_spatial_index(skate2_data / "content", {});
-    try {
-        const sa::BigArchive globals(skate2_data / "big" / "globallocators.big");
-        for (const auto& e : globals.entries()) {
-            std::string l = e.path;
-            for (auto& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (!l.starts_with("data/content/global_locators/") || !l.ends_with(".rx2")) continue;
-            try { for (auto& loc : sa::parse_arena_locations(globals.read(e))) out.global_locators += out.index.locations.try_emplace(loc.name, std::move(loc)).second; }
-            catch (const std::exception& x) { out.notes.push_back("Skate 2 locator " + e.path + ": " + x.what()); }
-        }
-    } catch (const std::exception& x) { out.notes.push_back(std::string("Skate 2 global locators: ") + x.what()); }
-    try {
-        sa::WorldArchive world(sa::skate2_world_location(skate2_data));
-        const auto xml = world.read_stream_file(world.district() + "_Sim.loc");
-        for (auto& loc : sa::parse_location_table_xml(std::string_view(reinterpret_cast<const char*>(xml.data()), xml.size())))
-            out.world_locators += out.index.locations.try_emplace(loc.name, std::move(loc)).second;
-    } catch (const std::exception& x) { out.notes.push_back(std::string("Skate 2 world locations: ") + x.what()); }
+    // ==== skate 2 dlc ==== the DLC packs' mission folders (data/content/missions/<challenge>: their volumes and locators), global
+    // locators and worlds' <stream>_Sim.loc join the base game's (a DLC game's places are in its pack)
+    const auto packs = sa::skate2_dlc_packs(skate2_data);
+    out.index = sa::load_mission_spatial_index(skate2_data / "content", packs);
+    std::vector<std::filesystem::path> locator_archives{skate2_data / "big" / "globallocators.big"};
+    locator_archives.insert(locator_archives.end(), packs.begin(), packs.end());
+    for (const auto& archive : locator_archives) {
+        try {
+            const sa::BigArchive globals(archive);
+            for (const auto& e : globals.entries()) {
+                std::string l = e.path;
+                for (auto& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (!l.starts_with("data/content/global_locators/") || !l.ends_with(".rx2")) continue;
+                try { for (auto& loc : sa::parse_arena_locations(globals.read(e))) out.global_locators += out.index.locations.try_emplace(loc.name, std::move(loc)).second; }
+                catch (const std::exception& x) { out.notes.push_back("Skate 2 locator " + e.path + ": " + x.what()); }
+            }
+        } catch (const std::exception& x) { out.notes.push_back("Skate 2 global locators (" + archive.filename().string() + "): " + x.what()); }
+    }
+    std::vector<sa::WorldStreamLocation> worlds{sa::skate2_world_location(skate2_data)};
+    for (const auto& w : sa::skate2_dlc_worlds()) worlds.push_back({w.pack, w.stream});
+    for (const auto& location : worlds) {
+        try {
+            sa::WorldArchive world(location);
+            const auto xml = world.read_stream_file(world.district() + "_Sim.loc");
+            for (auto& loc : sa::parse_location_table_xml(std::string_view(reinterpret_cast<const char*>(xml.data()), xml.size())))
+                out.world_locators += out.index.locations.try_emplace(loc.name, std::move(loc)).second;
+        } catch (const std::exception& x) { out.notes.push_back("Skate 2 world locations (" + location.directory + "): " + x.what()); }
+    }
     return out;
 }
 
@@ -139,6 +150,7 @@ struct Game {
     std::filesystem::path data;           // the Skate 2 data folder: big/ (scenes), content/missions.big (arena splines)
     std::shared_ptr<const skate3::missions::Skate2OnlineChallenge> built; // its own records (`data`), Skate 2 type, hulls
     std::string title_id, location, area; // the online place's (skate2_places::catalog)
+    std::string world{skate3::assets::kSkate2WorldStem}; // ==== skate 2 dlc ==== the place's world (a DLC world's stream)
     Spatial spatial;
     std::string error;                    // why it cannot run (built empty)
 };
@@ -155,7 +167,7 @@ inline std::shared_ptr<Game> prepare(std::string_view name) {
         auto built = skate3::missions::build_skate2_own_challenge(db, name, &why);
         if (!built) { game->error = why; return game; }
         game->built = std::make_shared<const skate3::missions::Skate2OnlineChallenge>(std::move(*built));
-        if (const auto* p = skate2_places::catalog(db).find(name)) { game->title_id = p->title_id; game->location = p->location; game->area = p->area; }
+        if (const auto* p = skate2_places::catalog(db).find(name)) { game->title_id = p->title_id; game->location = p->location; game->area = p->area; game->world = p->world; }
         else game->title_id = game->built->skate3.title_id;
         game->spatial = spatial(*data);
     } catch (const std::exception& e) { game->built.reset(); game->error = e.what(); }
