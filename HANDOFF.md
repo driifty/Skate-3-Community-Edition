@@ -1,3 +1,19 @@
+OBJECT DROPPER DOES NOT PAUSE TIME: THE SKATE.PARK EDITOR TICKS THE GAME TOO (2026-12-09, branch `dropper-time` from main f62972c2,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-dropper-time (.deps / local are junctions to the main checkout's: rmdir them, never a
+  recursive delete); user: "make it so object dropper dont pause time"). Details: research/OBJECT_DROPPER.md "Update (2026-12-09".
+- Found: the open-world dropper (LB + B outside a park, FE 55) already ticked since 2026-12-04 (University: every frame 1..300 advanced,
+  entry and leave included). The skate.Park editor (LB + B in a park, FE 53) held the game: tick stuck from entry to leave, only props
+  stepped, world sound off, the per-tick audio and challenge work stopped. No time-of-day clock exists in the port.
+- Fix (main.cpp): `held` leaves out FE 53 as FE 55 (TU3 runs SimUpdate1 under both, RECOVERED). HOST: 53's skater is kept (TU3
+  destroys him), pinned (set_pinned: ForceBrake; pads already neutral) and not drawn; the leave respawns him as before. Props step
+  with the ticks; challenge objectives step on the tick (the editor's own step only while held); world DMO census skips in the editor.
+- Checked (build/game Release of the branch): ctest -E world_query_candidate 254/254; StartPark editor ticks (366 -> 626 in it),
+  catalogue / pick / raise / place twice (`PARK_EDITOR placed 1 item(s)` x2), leave respawns, skater stays in state 100 throughout;
+  University FE 55 unchanged (299 / 299 frames tick). NOT tried by hand.
+- Open (HOST): the kept skater still collides while unspawned (a piece placed on his spot, a prop dropped on him); his sounds play
+  from his spot.
+- State: committed on `dropper-time` (not merged, not pushed). Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Dropper Time`.
+
 BACK FOOT NO LONGER FLOATS ON BANKS (DRAWING ONLY) (2026-12-08, branch `foot-float` from GitHub main 9e728902, worktree
   .claude/worktrees/foot-float; user: "the back foot on the board will float slightly when the board is at a slight angle", then "Yes, fix
   it"). Details: research/FOOT_FLOAT.md.
