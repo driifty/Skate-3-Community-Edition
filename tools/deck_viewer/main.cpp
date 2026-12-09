@@ -16435,8 +16435,14 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             return "";
         };
         // The file is written on a worker (packing the clip's recorded frames takes seconds): `done` is the notice once it is on disk.
-        struct PendingSave{std::future<replay::demo::History::Saved> written;std::filesystem::path file;std::uint64_t from=0,to=0;std::string done;};
+        struct PendingSave{std::future<replay::demo::History::Saved> written;std::filesystem::path file;std::uint64_t from=0,to=0;std::string done;bool rename=false;};
         std::vector<PendingSave> pending_saves; // (a run that ends waits for them: the futures' destructors)
+        // ==== demo names ==== (user, 2026-12-09: "after a demo is saved allow the user popup the text input thing to type where it has the
+        // default text that a demo gets set too and allow the user to change it ... Saving Run.... saved run (wait like half a second so they
+        // read saved run) then text input come up with a title saying "Rename Demo"") a demo the game named itself (F9 / F10 into the demos
+        // folder, not --demo-record's file), once it is on disk: Rename Demo opens over the game half a second after the saved notice
+        // (PauseMenuHost::open_demo_name; waits while a menu or another typed entry is up). Enter renames the file, Esc keeps the name.
+        std::optional<std::filesystem::path> demo_rename_file;std::chrono::steady_clock::time_point demo_rename_at{};
         const auto finish_saves=[&](bool wait){
             for(auto it=pending_saves.begin();it!=pending_saves.end();){
                 if(!wait&&it->written.wait_for(std::chrono::seconds(0))!=std::future_status::ready){++it;continue;}
@@ -16445,9 +16451,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                          <<replay::demo::length_text(it->to)<<", "<<(saved.ok?std::to_string(saved.bytes)+" bytes":saved.error)<<", written in "<<saved.milliseconds<<" ms"
                          <<(saved.unverifiable.empty()?std::string():"; NOT VERIFIABLE: "+saved.unverifiable)<<std::endl;
                 if(!it->done.empty())demo_notice_text=saved.ok?it->done:std::string("The demo could not be saved");
+                if(saved.ok&&it->rename&&!wait){demo_rename_file=it->file;demo_rename_at=std::chrono::steady_clock::now()+std::chrono::milliseconds(500);} // ==== demo names ====
                 it=pending_saves.erase(it);}};
         const auto save_clip=[&](std::uint64_t from,std::uint64_t to,std::filesystem::path file,const char* suffix,std::string done={})->std::optional<std::filesystem::path>{
             if(!history.on())return std::nullopt;
+            const bool named_here=file.empty(); // ==== demo names ==== the game's own name: Rename Demo offers to change it
             if(file.empty())file=replay::demo::History::clip_file(demos_folder(),options.map.stem().string(),suffix);
             // ==== demo player ==== the clip's recorded frames (the editor's recording of these ticks) as the file's track: the Replay
             // Editor plays it at once (Load Demo). Not while the editor shows something else (the recording is not the game's then).
@@ -16468,7 +16476,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(!spot.empty()&&!career)copy->header.set("spot",spot);
                 std::cout<<"DEMO recorded in "<<in<<(spot.empty()||career?std::string():", spot "+spot)<<'\n';}
             std::cout<<"DEMO track: "<<track_frames<<" recorded frame(s) of the clip's "<<(to-from)<<" ticks, "<<track.size()<<" bytes before packing; writing "<<file.string()<<'\n';
-            pending_saves.push_back({std::async(std::launch::async,[copy=std::move(*copy),file,track=std::move(track)]{return replay::demo::History::write_clip(copy,file,track);}),file,from,to,std::move(done)});
+            pending_saves.push_back({std::async(std::launch::async,[copy=std::move(*copy),file,track=std::move(track)]{return replay::demo::History::write_clip(copy,file,track);}),file,from,to,std::move(done),named_here});
             return file;};
         // ==== demo render ==== each presented frame's image goes into the video while the demo's ticks run. The viewer draws a
         // frame at the top of the loop from what the pass before set up: render_take says whether that frame belongs to the demo.
@@ -17312,7 +17320,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             gs::Pads frame_pads{};
             // ==== online chat ==== the chat prompt has the keyboard this frame (it is typed over the running game): the keys are
             // letters, so a keyboard-driven pad holds nothing and the game's own keys (exposure, the vote's 1..4, Enter) are not read.
-            const bool online_chat_keys=menu&&menu->chat_typing();
+            const bool online_chat_keys=menu&&(menu->chat_typing()||menu->demo_name_typing()); // (==== demo names ==== Rename Demo too)
             if(g_pads){ // ==== controllers ==== the four slots' pad words (XInput pads unchanged; PS pads / RPCS3 configs mapped)
                 // ==== pad poll rate ==== read now? (pad_poll_hz; the accumulator already holds this frame's time)
                 bool read=pad_poll_hz<=0||!pad_read_at,clock_read=false;
@@ -17435,6 +17443,31 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 { // ==== demo files v2 ==== F9: a clip starts here, F9 again saves it; F10: the last two minutes (the replay buffer). Both are
                   // instant: the run's history holds every tick since the load (no restart, the game goes on as it is).
                     finish_saves(false); // a clip written on its worker: its notice once it is on disk
+                    // ==== demo names ==== Rename Demo half a second after the saved notice, with the demo's name in it (not over a menu,
+                    // another typed entry, a demo playing or the picker: it waits for them). Its outcome's notice goes through a static:
+                    // the menu host (and the open prompt) can outlive this scene's locals.
+                    static std::string demo_rename_notice;
+                    if(!demo_rename_notice.empty())demo_notice_text=std::exchange(demo_rename_notice,std::string());
+                    if(demo_rename_file&&menu&&std::chrono::steady_clock::now()>=demo_rename_at&&!menu_up&&!menu->typing()&&!demo_file&&!scene_picker&&!demo_render){
+                        const auto file=*demo_rename_file;
+                        const auto rename_demo=[file](const std::string& typed){
+                            auto& demo_notice_text=demo_rename_notice;
+                            std::string why;
+                            const auto name=replay::demo::History::clean_name(typed,&why);
+                            if(!name){demo_notice_text="Demo name not changed: "+why;std::cout<<"DEMO rename refused ("<<why<<"): \""<<typed<<"\"\n";return;}
+                            const std::string stem=file.stem().string();
+                            if(*name==stem){std::cout<<"DEMO name kept: "<<stem<<'\n';return;}
+                            const auto to=file.parent_path()/(*name+".s3demo");
+                            const auto lower=[](std::string s){for(auto& c:s)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return s;};
+                            std::error_code ec;
+                            if(lower(*name)!=lower(stem)&&skate3::io::exists(to,ec)){ // (only the case changed: the same file, renamed)
+                                demo_notice_text="A demo named "+*name+" already exists";std::cout<<"DEMO rename refused: "<<to.filename().string()<<" exists\n";return;}
+                            skate3::io::rename(file,to,ec);
+                            if(ec){demo_notice_text="The demo could not be renamed";std::cout<<"DEMO rename failed: "<<ec.message()<<'\n';return;}
+                            demo_notice_text="Demo renamed: "+*name;
+                            std::cout<<"DEMO renamed "<<file.filename().string()<<" to "<<to.filename().string()<<'\n';};
+                        if(menu->open_demo_name(file.stem().string(),rename_demo)){demo_rename_file.reset();std::cout<<"DEMO Rename Demo open: "<<file.filename().string()<<'\n';}
+                    }
                     // (take_key_press: kept until read, so a press on a frame that skips this block is not lost; F10 on a window
                     // procedure that did not hand it to the system menu: viewer/src/win32_window.cpp)
                     const bool f9=viewer.take_key_press(VK_F9)||(demo_start_at&&viewer.presented_frames()==*demo_start_at);
@@ -19597,14 +19630,22 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(menu->open_chat())std::cout<<"ONLINE chat prompt open\n";
                 }
                 const bool online_chat_typing=menu->chat_typing()&&!menu->active();
+                const bool demo_naming=menu->demo_name_typing()&&!menu->active(); // ==== demo names ==== Rename Demo, typed as the chat is
                 // The menus take the pad only: the keyboard types in the open text entry below and nothing else.
-                if(!menu->active()&&!online_chat_typing&&!tas_screen.is_open()&&!realistic_screen.typing())viewer.set_text_input(false); // (==== TAS ==== the TAS editor keeps it on; ==== Realistic Mod ==== its name box)
+                if(!menu->active()&&!online_chat_typing&&!demo_naming&&!tas_screen.is_open()&&!realistic_screen.typing())viewer.set_text_input(false); // (==== TAS ==== the TAS editor keeps it on; ==== Realistic Mod ==== its name box)
                 if(online_chat_typing){ // the chat prompt: the keyboard alone (the pad is the skater's)
                     viewer.set_text_input(true);
                     const auto clipboard=viewer.text_clipboard();
                     for(const auto& key:viewer.consume_text_keys())menu->typing()->key(key,clipboard);
                     if(viewer.key_pressed(VK_RETURN))menu->chat_input(assets::FeInput::select);
                     else if(viewer.key_pressed(VK_ESCAPE)){menu->chat_input(assets::FeInput::back);std::cout<<"ONLINE chat prompt cancelled\n";}
+                }
+                else if(demo_naming){ // Rename Demo: the keyboard alone; Enter renames, Esc keeps the name
+                    viewer.set_text_input(true);
+                    const auto clipboard=viewer.text_clipboard();
+                    for(const auto& key:viewer.consume_text_keys())menu->typing()->key(key,clipboard);
+                    if(viewer.key_pressed(VK_RETURN))menu->demo_name_input(assets::FeInput::select);
+                    else if(viewer.key_pressed(VK_ESCAPE)){menu->demo_name_input(assets::FeInput::back);std::cout<<"DEMO Rename Demo cancelled: the name stays\n";}
                 }
                 if(menu->active()) {
                     // ==== text entry ==== Every typed entry is a TextEntryPopup over its screen (Extras' cheat code, Edit Skaters'
@@ -19738,7 +19779,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(auto* entry=menu->typing()){
                                 if(!entry->ready())std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" enter_code: the entry popup is still opening, A ignored\n";
                                 else std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" enter_code '"<<entry->edit().text()<<"'\n";
-                                menu->input(assets::FeInput::select);}
+                                if(menu->demo_name_typing())menu->demo_name_input(assets::FeInput::select); // ==== demo names ==== over the game, not a menu
+                                else menu->input(assets::FeInput::select);}
                             else std::cout<<"MENU_INPUT "<<viewer.presented_frames()<<" enter_code: no entry is open\n";
                         }
                         else if(action.starts_with("lstick=")||action.starts_with("rstick=")){ // the park editor's sticks, held until changed ("lstick=0/1")
