@@ -134,6 +134,27 @@ inline constexpr int fov_percent_min = 70, fov_percent_max = 130, fov_percent_st
 inline constexpr const char* fov_percent_description =
     "Field of view (percent of the game's camera, 70 to 130): 100 = the real game's view, higher = wider. Also in Game Settings > Video Settings.";
 
+// ==== resolution ==== HOST (Game Settings > Video Settings > Resolution / Resolution Scale): the size the game draws at, "native"
+// (the window's) or WIDTHxHEIGHT, and a scale on it in percent; the picture is scaled to the window and the HUD drawn at the window's
+// size. Stepped by 5 in the menu.
+inline constexpr int resolution_scale_min = 50, resolution_scale_max = 200, resolution_scale_step = 5, default_resolution_scale = 100;
+inline constexpr const char* resolution_description =
+    "Resolution the game draws at: native (the window's size) or WIDTHxHEIGHT, e.g. 1920x1080; the picture is scaled to the window. Also in Game Settings > Video Settings.";
+inline constexpr const char* resolution_scale_description =
+    "Resolution scale (percent, 50 to 200): the drawn size times this; under 100 runs faster and softer, over 100 sharper and slower. The HUD stays at the window's size. Also in Game Settings > Video Settings.";
+// "WIDTHxHEIGHT" (or "W X H"), each side 64..16384: the size; anything else (e.g. "native"): none.
+inline std::optional<std::pair<int, int>> parse_resolution(std::string_view text) {
+    std::string s;
+    for (const char c : text) if (c != ' ') s += static_cast<char>(c == 'X' ? 'x' : c);
+    const auto x = s.find('x');
+    if (x == std::string::npos || x == 0 || x + 1 >= s.size()) return std::nullopt;
+    int w = 0, h = 0;
+    for (std::size_t i = 0; i < x; ++i) { if (s[i] < '0' || s[i] > '9' || w > 100000) return std::nullopt; w = w * 10 + (s[i] - '0'); }
+    for (std::size_t i = x + 1; i < s.size(); ++i) { if (s[i] < '0' || s[i] > '9' || h > 100000) return std::nullopt; h = h * 10 + (s[i] - '0'); }
+    if (w < 64 || h < 64 || w > 16384 || h > 16384) return std::nullopt;
+    return std::pair{w, h};
+}
+
 // ==== anti-aliasing ==== the scene's MSAA samples a pixel when config.ini has no `msaa` key (1 = off), and how a value is written.
 inline constexpr int default_msaa = 4;
 inline std::string format_msaa(int samples) { return samples <= 1 ? "off" : std::to_string(samples); }
@@ -148,6 +169,8 @@ struct Config {
     std::optional<bool> colour_grade; // ==== colour grade toggle ==== the map's colour cube (Video Settings > Colour Grade)
     std::optional<bool> performance_mode;      // ==== performance mode ==== unset = off
     std::optional<int> fov_percent;            // ==== field of view ==== unset = 100, clamped to fov_percent_min..max
+    std::optional<std::string> resolution;     // ==== resolution ==== "native" or "WxH"; unset = native
+    std::optional<int> resolution_scale;       // ==== resolution ==== percent, unset = 100, clamped to resolution_scale_min..max
     std::optional<bool> online_speed;
     std::optional<bool> world_dmos;            // unset = on (world_dmos::enabled's default)
     std::optional<float> online_speed_percent; // [dev]
@@ -261,6 +284,14 @@ inline const char* default_text =
     "# Field of view (percent of the game's camera, 70 to 130): 100 = the real game's view, higher = wider. Also in Game\n"
     "# Settings > Video Settings.\n"
     "fov_percent = 100\n"
+    "\n"
+    "# Resolution the game draws at: native (the window's size) or WIDTHxHEIGHT, e.g. 1920x1080; the picture is scaled to the\n"
+    "# window. Also in Game Settings > Video Settings.\n"
+    "resolution = native\n"
+    "\n"
+    "# Resolution scale (percent, 50 to 200): the drawn size times this; under 100 runs faster and softer, over 100 sharper and\n"
+    "# slower. The HUD stays at the window's size. Also in Game Settings > Video Settings.\n"
+    "resolution_scale = 100\n"
     "\n"
     "# Replay Editor (normal / advanced): normal opens the game's own editor (its menu has the Advanced Editor: keyframes,\n"
     "# mouse and keyboard, FX packs, projects); advanced opens the Advanced Editor first.\n"
@@ -601,6 +632,23 @@ inline Config load(const std::filesystem::path& path) {
                 if (*config.fov_percent != percent) std::cout << "CONFIG line " << number << ": fov_percent " << percent << " is outside 70..130, using " << *config.fov_percent << '\n';
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": fov_percent needs a whole percent from 70 to 130 (100 = the game's view), got \"" << value << "\"\n";
+            }
+        } else if (key == "resolution") { // ==== resolution ====
+            if (const auto size = parse_resolution(value)) config.resolution = std::to_string(size->first) + "x" + std::to_string(size->second);
+            else if (value == "native") config.resolution = "native";
+            else std::cout << "CONFIG line " << number << ": resolution needs native or WIDTHxHEIGHT (64 to 16384 each), got \"" << value << "\"\n";
+        } else if (key == "resolution_scale") { // ==== resolution ====
+            try {
+                std::size_t used = 0;
+                std::string digits = value;
+                if (!digits.empty() && digits.back() == '%') digits.pop_back();
+                const int percent = std::stoi(digits, &used);
+                if (used != digits.size()) throw std::invalid_argument(value);
+                config.resolution_scale = std::clamp(percent, resolution_scale_min, resolution_scale_max);
+                if (*config.resolution_scale != percent)
+                    std::cout << "CONFIG line " << number << ": resolution_scale " << percent << " is outside 50..200, using " << *config.resolution_scale << '\n';
+            } catch (const std::exception&) {
+                std::cout << "CONFIG line " << number << ": resolution_scale needs a whole percent from 50 to 200, got \"" << value << "\"\n";
             }
         } else if (key == "exposure_ev") { // ==== exposure ====
             try {

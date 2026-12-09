@@ -2965,6 +2965,10 @@ std::optional<bool> g_session_colour_grade; // ==== colour grade toggle ==== swi
 std::optional<bool> g_session_mods_view_icons; // ==== mods list ==== Game Settings > Mods' view (Y) switched this launch
 std::optional<bool> g_session_performance_mode; // ==== performance mode ==== the Video Settings row's choice this launch
 std::optional<int> g_session_fov_percent; // ==== field of view ==== the Video Settings row's choice this launch
+// ==== resolution ==== Video Settings > Resolution ("native" / "WxH") and Resolution Scale (percent) this launch, or --resolution /
+// --resolution-scale: they win over config.ini's
+std::optional<std::string> g_session_resolution;
+std::optional<int> g_session_resolution_scale;
 // ==== classic worlds ==== Video Settings > Skate 1 & 2 Pedestrians / Traffic (config.ini classic_pedestrians / classic_traffic):
 // the launch's values, read by the living world each tick; g_classic_world: the map is a Skate 2 / Skate 1 world.
 bool g_classic_pedestrians = true, g_classic_traffic = true, g_classic_world = false;
@@ -3150,6 +3154,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // ==== performance mode ==== config.ini performance_mode, --performance-mode on|off (render/host_sky.hpp host_performance_mode)
         bool performance_mode = false;
         int fov_percent = playtest_config::default_fov_percent; // ==== field of view ==== config.ini fov_percent
+        std::string resolution_setting = "native"; // ==== resolution ==== config.ini resolution
+        int resolution_scale = playtest_config::default_resolution_scale; // ==== resolution ==== config.ini resolution_scale
         bool msaa_asked = false; // --msaa / --no-aa given: Performance Mode leaves the sample count alone
         // ==== mods ==== the launcher's word for the built-in mods (mod id -> on): config.ini [mods] graphics_overhaul / hud_colours /
         // custom_logos, then --mod <id>=on|off (--mods off = none). A mod it does not name keeps the choice saved in the game.
@@ -3529,6 +3535,15 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(arg=="--mission-leader-cam"){mission_leader_cam=true;continue;}
             if(arg=="--mission-leader-chase"){mission_leader_chase=true;continue;}
             if(arg=="--fixed-camera"&&i+2<argc){fixed_camera_at=vec3_arg(argv[++i]);fixed_camera_look=vec3_arg(argv[++i]);continue;} // HOST capture: --fixed-camera x,y,z lx,ly,lz
+            if(arg=="--resolution"&&i+1<argc){ // ==== resolution ==== --resolution native | WIDTHxHEIGHT (as Video Settings > Resolution)
+                const std::string v=argv[++i];
+                if(v!="native"&&!playtest_config::parse_resolution(v))throw std::invalid_argument("--resolution expects native or WIDTHxHEIGHT (64 to 16384 each): "+v);
+                g_session_resolution=v=="native"?v:std::to_string(playtest_config::parse_resolution(v)->first)+"x"+std::to_string(playtest_config::parse_resolution(v)->second);
+                continue;}
+            if(arg=="--resolution-scale"&&i+1<argc){ // ==== resolution ==== --resolution-scale 50..200 (percent, as Video Settings > Resolution Scale)
+                const int v=std::atoi(argv[++i]);
+                if(v<playtest_config::resolution_scale_min||v>playtest_config::resolution_scale_max)throw std::invalid_argument(std::string("--resolution-scale expects 50 to 200: ")+argv[i]);
+                g_session_resolution_scale=v;continue;}
             // ==== world streaming ==== (research/WORLD_STREAMING_TEXTURES.md) the converted package's RGBA textures as before / no Tex stream
             if(arg=="--no-world-textures"){options.world_textures=false;continue;}
             if(arg=="--skate-package"){options.skate_package=true;continue;} // ==== world streaming ==== the converted .skate (HOST fallback) instead of the world stream
@@ -3779,8 +3794,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if (config.classic_traffic) g_classic_traffic = *config.classic_traffic;
                 if (config.mods_view_icons) mods_view_icons = *config.mods_view_icons; // ==== mods list ====
                 if (config.performance_mode) performance_mode = *config.performance_mode;
-                if (config.fov_percent) fov_percent = *config.fov_percent;
                 else playtest_config::save_setting(argv[i], "performance_mode", "off", playtest_config::performance_mode_description); // ==== performance mode ==== once, so the launcher lists it
+                // (this line had slid under fov_percent's check: a config.ini without fov_percent got performance_mode = off at every start)
+                if (config.fov_percent) fov_percent = *config.fov_percent;
+                if (config.resolution) resolution_setting = *config.resolution; // ==== resolution ====
+                if (config.resolution_scale) resolution_scale = *config.resolution_scale;
                 // ==== playtest ==== online speed is on unless config.ini says off (user, 2026-11-27: "have online speed on by default");
                 // a run without a config.ini (dev / scripted runs) stays at 60 Hz unless --online-speed
                 online_speed=config.online_speed.value_or(true);
@@ -6163,8 +6181,26 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const auto& pine=viewer::christmas_pack::kPineTexture; // the trees: Skate 3's own pine texture, its branch cards
             options.decoration_tree_texture=viewer::DebugViewerOptions::DecorationTexture{pine.district,pine.key,pine.x,pine.z,pine.cutoff};
         }
+        // ==== resolution ==== (Video Settings > Resolution / Resolution Scale, config.ini resolution / resolution_scale) the size the
+        // game draws at: the window's or a picked one, times the scale; the UI at the window's size. A demo render keeps its own size.
+        const auto user_resolution=[&]{
+            render::RenderResolution r=options.resolution;
+            if(const auto size=playtest_config::parse_resolution(g_session_resolution.value_or(resolution_setting))){
+                r.mode=render::RenderResolution::Mode::fixed;
+                r.fixed_extent=render::Extent{static_cast<std::uint32_t>(size->first),static_cast<std::uint32_t>(size->second)};
+            }else r.mode=render::RenderResolution::Mode::match_output;
+            const int percent=std::clamp(g_session_resolution_scale.value_or(resolution_scale),playtest_config::resolution_scale_min,playtest_config::resolution_scale_max);
+            r.scale=static_cast<float>(percent)/100.f;
+            r.ui_at_output=true;
+            return r;};
+        if(!demo_render){
+            options.resolution=user_resolution();
+            if(options.resolution.mode==render::RenderResolution::Mode::fixed||options.resolution.scale!=1.f)
+                std::cout<<"RESOLUTION "<<g_session_resolution.value_or(resolution_setting)<<" at "<<g_session_resolution_scale.value_or(resolution_scale)<<"%\n";
+        }
         const double viewer_began=load_timing_now();
         viewer::DebugViewer viewer(options);
+        if(!demo_render)viewer.set_render_resolution(options.resolution); // ==== resolution ==== also on a renderer carried from the loading screen
         if(s2_sets_named){
             std::cout<<"MISSION_HULLS "<<options.map.stem().string()<<" Skate 2 sets with geometry:"; // ==== skate 2 world ==== (diagnostics; a DLC world too)
             for(const auto& s2_group:options.mission_hulls)if(viewer.mission_hull(s2_group))std::cout<<' '<<s2_group;
@@ -6190,6 +6226,42 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if (!config.empty())
                     playtest_config::save_setting(config, "performance_mode", enabled ? "on" : "off", playtest_config::performance_mode_description);
             });
+            // ==== resolution ==== (user 2026-12-09: "add the option in the video settings for allowing both resolution picking between
+            // normal reses, and also add a resoultion scale thats between 50% to 200%") Video Settings > Resolution: Native, then the
+            // 720 / 900 / 1080 / 1440 / 2160-line sizes at the window's shape (a saved size not among them is added at the end);
+            // Resolution Scale: 50..200% in 5s on that size. Both apply from the next frame, stay for the launch and are saved.
+            if(!demo_render){
+                const auto out=viewer.output_size();
+                const std::uint32_t ow=out[0]?out[0]:2560u,oh=out[1]?out[1]:1440u;
+                const auto sizes=std::make_shared<std::vector<std::pair<int,int>>>(); // [0] = native
+                sizes->push_back({0,0});
+                for(const int h:{720,900,1080,1440,2160}){
+                    const int w=static_cast<int>(std::lround(static_cast<double>(h)*ow/oh*.5))*2;
+                    if(w>=64&&w<=16384)sizes->push_back({w,h});}
+                int at=0;
+                if(const auto size=playtest_config::parse_resolution(g_session_resolution.value_or(resolution_setting))){
+                    const auto found=std::find(sizes->begin()+1,sizes->end(),*size);
+                    if(found==sizes->end()){sizes->push_back(*size);at=static_cast<int>(sizes->size())-1;}
+                    else at=static_cast<int>(found-sizes->begin());}
+                std::vector<std::string> labels;
+                for(const auto& [w,h]:*sizes)labels.push_back(w?std::to_string(w)+" x "+std::to_string(h):"Native ("+std::to_string(ow)+" x "+std::to_string(oh)+")");
+                const auto apply_resolution=[&viewer,user_resolution,ow,oh]{
+                    const auto r=user_resolution();
+                    viewer.set_render_resolution(r);
+                    const auto e=render::internal_extent(r,{ow,oh});
+                    std::cout<<"RESOLUTION "<<g_session_resolution.value_or("native")<<" at "<<static_cast<int>(std::lround(r.scale*100.f))<<"%: draws "
+                             <<e.width<<'x'<<e.height<<" for a "<<ow<<'x'<<oh<<" window\n";};
+                video->set_resolution(std::move(labels),at,[sizes,apply_resolution,config=exposure_config](int i){
+                    const auto [w,h]=(*sizes)[static_cast<std::size_t>(std::clamp(i,0,static_cast<int>(sizes->size())-1))];
+                    g_session_resolution=w?std::to_string(w)+"x"+std::to_string(h):std::string("native");
+                    apply_resolution();
+                    if(!config.empty())playtest_config::save_setting(config,"resolution",*g_session_resolution,playtest_config::resolution_description);});
+                video->set_resolution_scale(g_session_resolution_scale.value_or(resolution_scale),playtest_config::resolution_scale_min,
+                    playtest_config::resolution_scale_max,playtest_config::resolution_scale_step,[apply_resolution,config=exposure_config](int percent){
+                        g_session_resolution_scale=percent;
+                        apply_resolution();
+                        if(!config.empty())playtest_config::save_setting(config,"resolution_scale",std::to_string(percent),playtest_config::resolution_scale_description);});
+            }
             // ==== field of view ==== lives only in Mods > Other (no Video Settings row: set_fov_percent is never called)
             // ==== classic worlds ==== Video Settings > Skate 1 & 2 Pedestrians / Traffic: the next living-world tick applies it
             video->set_classic_population(g_classic_pedestrians, g_classic_traffic, [config = exposure_config](bool peds, bool traffic) {

@@ -1937,6 +1937,25 @@ int main() {
                   "the row under it switches the traffic");
         }
 
+        // ==== resolution ==== Video Settings > Resolution / Resolution Scale (main.cpp gives the setters): after Performance Mode,
+        // right steps the list / the percent, left steps back
+        {
+            std::vector<int> picked, scaled;
+            options->set_resolution({"Native (2560 x 1440)", "1280 x 720", "1920 x 1080"}, 0, [&](int i) { picked.push_back(i); });
+            options->set_resolution_scale(100, 50, 200, 5, [&](int percent) { scaled.push_back(percent); });
+            open_entry(2);
+            print_shown("in Video Settings (resolution)");
+            check(has(u"Resolution Scale") && has(u"Native (2560 x 1440)") && has(u"100%"),
+                  "Video Settings lists Resolution (Native) and Resolution Scale (100%)");
+            for (int k = 0; k < 24 && picked.empty(); ++k) { press(assets::FeInput::right); if (picked.empty()) { press(assets::FeInput::left); press(assets::FeInput::down); } }
+            check(picked.size() == 1 && picked[0] == 1 && options->resolution_index() == 1, "right on Resolution picks 1280 x 720");
+            press(assets::FeInput::down);
+            press(assets::FeInput::right);
+            check(scaled.size() == 1 && scaled[0] == 105 && options->resolution_scale() == 105, "right on Resolution Scale steps it to 105%");
+            press(assets::FeInput::left);
+            check(scaled.size() == 2 && scaled[1] == 100, "left steps it back to 100%");
+        }
+
         // ---- Enabled: switching a mod off on its page
         choices.clear();
         open_mod("HUD Colours");

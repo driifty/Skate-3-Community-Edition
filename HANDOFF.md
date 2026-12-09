@@ -1,3 +1,16 @@
+RESOLUTION + RESOLUTION SCALE; WORLD SHADER SPLIT MEASURED (2026-12-09, branch `ce-bugs-dec09` after CE main c115f404;
+  user: "add the option in the video settings for allowing both resolution picking between normal reses, and also add a resoultion
+  scale thats between 50% to 200%", "could u Split the world uber-shader up and record the frame rate difference").
+- Video Settings > Resolution (Native + 720..2160-line sizes at the window's shape) and Resolution Scale (50..200 %): config.ini
+  resolution / resolution_scale, --resolution / --resolution-scale; RenderResolution::scale + ui_at_output (the HUD drawn at the
+  window's size after the scale). 1440p DownTown: 50 % ~730 fps, 100 % ~400, 200 % ~182. Also fixed: performance_mode = off was
+  written at every start to a config.ini without fov_percent. Tests: rendering_tests (scale), playtest_config_tests, mods_check (rows).
+- Split: measured, not built: the programs do not set the register count (128 in the frame variant even with no program); leaving
+  unused programs out saved 0.3-2.5 %. ~650 us of the 1050 us world pass is the shared code around the programs: cost its blocks
+  next. research/PERFORMANCE.md section 14; the measuring tooling removed (user: "get rid of the split stuff").
+- State: MERGED into CE main on the user's "Ye commit those changes" (2026-12-09), not pushed. ctest -E world_query_candidate
+  256/256; 50 / 75 / 200 % and 1280x720 checked in hidden runs.
+
 SKATE 2 DLC WORLDS AND CHALLENGES IN PARTY PLAY AND ONLINE (2026-12-09, branch `online-sync` from CE main 57724b8f, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "btw the skate 2 dlc maps and challenges dont show up in party play or online").
   Details: research/SKATE2_WORLD.md section 7.
