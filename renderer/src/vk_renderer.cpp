@@ -860,6 +860,7 @@ struct VulkanRenderer::Impl {
     std::array<double, pass_marks> passes_ms{};
     std::array<std::uint32_t, pass_marks> passes_from{};
     std::uint32_t passes_frames = 0;
+    std::uint64_t passes_windows = 0; // GPU_PASSES lines printed
     void read_passes() {
         if (!passes_pool) return;
         auto& written = passes_written[frame];
@@ -889,7 +890,10 @@ struct VulkanRenderer::Impl {
         std::cout << "GPU_PASSES";
         for (std::uint32_t n = 0; n < pass_marks; ++n)
             if (passes_ms[n] > 0.0) { std::cout << ' ' << passes_from[n] << '-' << n << ' ' << passes_ms[n] / passes_frames; total += passes_ms[n]; }
-        std::cout << " total " << total / passes_frames << "\n";
+        std::cout << " total " << total / passes_frames;
+        if (performance_hair == 2) std::cout << " hair " << (passes_windows % 2 == 0 ? "cut" : "old"); // SKATE3_PERFORMANCE_HAIR=ab
+        std::cout << "\n";
+        ++passes_windows;
         passes_ms.fill(0.0);
         passes_frames = 0;
     }
@@ -1513,9 +1517,38 @@ struct VulkanRenderer::Impl {
     // soft edges and what lies in front of the core blend. Before, the blended passes wrote no depth and a card behind painted over the
     // one in front when it came later in the mesh. `push`: the range's push constants (put back after). `draw`: the range's draw.
     // HOST diagnostic SKATE3_HAIR_CORE=0: no core pass (the A / B of the change; the blended passes keep their strict test).
+    // ==== performance mode ==== hair (user 2026-12-09: "performance mode can we change the hair to render with a harsh threshold
+    // alpha"): one pass on the core pipeline (depth write), map.frag cuts the strands at alpha 0.5 and draws them opaque (pc.mode.w
+    // 3), no blended passes. Before, the simple shader had no cut in the core pass: it blended every card at its own alpha and wrote
+    // depth over all of it (thin, patchy strands with a grey fringe; the blended passes then found nothing in front of it).
+    // SKATE3_PERFORMANCE_HAIR=0: the old way; =ab: the two by turns, a GPU_PASSES window (120 frames) each, the line says which.
+    int performance_hair = -1; // 0 the old way, 1 the cut, 2 by turns
+    std::uint64_t performance_hair_frames = 0; // drawn frames (by turns without GPU_PASSES)
+    bool performance_hair_cut() {
+        if (performance_hair < 0) {
+            char* e = nullptr;
+            std::size_t n = 0;
+            performance_hair = 1;
+            if (_dupenv_s(&e, &n, "SKATE3_PERFORMANCE_HAIR") == 0 && e) {
+                if (*e == '0') performance_hair = 0;
+                else if (std::strcmp(e, "ab") == 0) performance_hair = 2;
+            }
+            std::free(e);
+        }
+        if (performance_hair != 2) return performance_hair == 1;
+        return (passes_pool ? passes_windows : performance_hair_frames / 120) % 2 == 0;
+    }
     template <class Draw> void hair_passes(VkCommandBuffer cb, const PushConstants& push, VkShaderStageFlags stages, Draw&& draw) {
         static const bool core = [] { char* e = nullptr; std::size_t n = 0; const bool off = _dupenv_s(&e, &n, "SKATE3_HAIR_CORE") == 0 && e && *e == '0'; std::free(e); return !off; }();
         PushConstants pass = push;
+        if (char_blend_depth_pipeline && host_performance_mode() && performance_hair_cut()) { // ==== performance mode ==== (above)
+            pass.mode[3] = 3u;
+            bind_map_pipeline(cb, char_blend_depth_pipeline);
+            vkCmdPushConstants(cb, map_layout, stages, 0, sizeof pass, &pass);
+            draw();
+            vkCmdPushConstants(cb, map_layout, stages, 0, sizeof push, &push);
+            return;
+        }
         if (char_blend_depth_pipeline && core) {
             pass.mode[3] = 2u;
             bind_map_pipeline(cb, char_blend_depth_pipeline);
@@ -9420,6 +9453,7 @@ struct VulkanRenderer::Impl {
             }
         };
         if (passes_pool) { read_passes(); vkCmdResetQueryPool(cb, passes_pool, frame * pass_marks, pass_marks); }
+        ++performance_hair_frames; // ==== performance mode ==== hair by turns (hair_passes)
         checkpoint(0);
         if (!pending_copies.empty() || (!prop_vertex_updates.empty() && prop_vertices.buffer)) { // upload_deferred, then
             // update_dynamic_prop_vertices: in place, ahead of every pass. The barriers' first scopes hold the earlier frames' commands

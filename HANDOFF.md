@@ -1,3 +1,12 @@
+PERFORMANCE MODE HAIR: ONE ALPHA-TESTED PASS (2026-12-09, branch `ce-bugs-dec09` after CE main 9c786500; user:
+  "performance mode can we change the hair to render with a harsh threshold alpha measure the frame time added by making the hair
+  look slightly better so i can evaluate if its worth it").
+- vk_renderer.cpp hair_passes: in Performance Mode one pass on the core pipeline with pc.mode.w 3; map.frag cuts at alpha 0.5,
+  opaque. SKATE3_PERFORMANCE_HAIR=0 old / ab by turns (GPU_PASSES tags the window). Cost: none (-27 us game camera, -6 us
+  close-up on the skater span; frame -6 / -4 us). The grey fringe is gone. research/PERFORMANCE.md section 9 "Hair".
+- Seen, not fixed: Performance Mode's simple shader drops Edit Skater's colours (hair / skin tint).
+- State: MERGED into CE main on the user's "Keep and merge" (2026-12-09), not pushed.
+
 CE BUGS 2026-12-09: GENDER SWITCH KEEPS THE BOARD, REMOTE WHEELS ROLL + FLOOR SHADE, EDIT SKATER TURNS EVERYWHERE, PRESET COLOURS DON'T
   STICK, NO SKY AFTER EDIT SKATER, SHADER COMPILES ON EVERY THREAD + SHADER LIBRARIES, NOW-PLAYING CARD'S STRAY TEXT (branch `ce-bugs-dec09` from CE main 9ea20aff, worktree ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "switching
   genderes resets trucks and wheels / other clients wheels dont roll in online / in edit skater ... sometimes in ours you cant [rotate] /
