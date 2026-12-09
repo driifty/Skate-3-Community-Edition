@@ -53,6 +53,24 @@ LAUNCHER: THE .CEA PATCH RUNTIME REMOVED (2026-12-09, branch `remove-patch-runti
 - Checks: launcher pytest 254/254 (CE main launcher venv), an off-screen picture of the HUD Options details; py_compile of the changed GUI / backend modules. Not run: a
   launcher.exe build (build.bat onefile) or a launch by hand.
 
+FIRST PUSH AFTER A MARKER RETURN WHILE ROLLING WAS UP TO 0.3 M/S FASTER (2026-12-09, branch `push-creep` from CE main 72f9264a,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-push-creep; user: "look why the push was faster thats weird and concerning").
+  Details: research/SESSION_MARKER.md "Return while rolling".
+- Cause: teleport_player_state (main.cpp) entered Ground (set_state -> ground_enter: the speed model's target_speed =
+  entry_target_speed of the deck velocity) BEFORE drop / drop_at reset the board, so the target kept the speed from before the
+  teleport. TU3 resets the board first (TeleportReset 82C05F50, then SetPhysicsState 100), so its seed is 0. UpdateSpeedModel 82C04F68
+  clamps the target to speed + 0.3 (Friction_MaxSpeedChange) and drove the parked board toward it: a 4-tick jitter at rest and, in
+  PushStart, a roll at min(pre-return speed, 0.3 m/s). Fix: teleport_player_state sets target_speed = 0.
+- Checks (playtest preset build of this branch, scratch playtest layouts): Back Lot rolling return (6.6 / 7.7 m/s) in the real game
+  (recomp TU3Trace, marker poke) vs the port: before the fix the port jittered +-0.12 m/s and rolled 0.303 m/s through PushStart;
+  after it the port matches the real game tick for tick (0.000 at rest, push 4.897 vs 4.896). The user's demo
+  (Industrial-20261209-072139.s3demo, 27 returns): unfixed build of this source VERIFIED bit for bit (= build 619025); fixed build:
+  first push after the clip's return 4.895 (real 4.896, before 5.21), after two pushes 7.64 (real 7.63, before 7.79); it now differs
+  from the recording from tick 659 (its first return made while rolling, tick 597), as any physics change does.
+- No ctest target compiles tools/deck_viewer/main.cpp (ctest not run). NOT RUN: Normal / Hardcore, a bail's automatic respawn
+  (same path, same fix), online / mission / challenge teleports (same function).
+- State: committed on branch `push-creep` (user's OK 2026-12-09); the CE main session merges it into CE main.
+
 1-UP TIME LIMITS: A STALLED PLAYER, AN UNANSWERED HOLD (2026-12-09, branch `ce-bugs-dec09` at CE main b28c3e97; user: "when a
   player joins a 1up it stalls the lobby on a black screen", then "Yes, add it" to a time limit). Details: research/ONLINE.md
   "1-Up time limits".
