@@ -78,19 +78,24 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 12 && all[0].id == "christmas" && all[1].id == "clean-replays" && all[2].id == "custom-font" &&
-                      all[3].id == "custom-logos" && all[4].id == "graphics-overhaul" && all[5].id == "hud-colours" && all[6].id == "hud-style" &&
-                      all[7].id == "media-controls" && all[8].id == "movable-hud" && all[9].id == "party-play-plus" &&
-                      all[10].id == "realistic-mod" && all[11].id == "weather",
-                  "the game has twelve built-in mods (Regular Board Catch and the Skater Trail taken out 2026-12-08, HUD Style in 2026-12-09)");
-            check(all[0].config_key == "christmas" && all[1].config_key == "clean_replays" && all[2].config_key == "custom_font" &&
-                      all[3].config_key == "custom_logos" && all[4].config_key == "graphics_overhaul" && all[5].config_key == "hud_colours" &&
-                      all[6].config_key == "hud_style" && all[7].config_key == "media_controls" && all[8].config_key == "movable_hud" &&
-                      all[9].config_key == "party_play_plus" && all[10].config_key == "realistic_mod" && all[11].config_key == "weather",
-                  "each has its on / off key for the launcher's config.ini");
-            check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && all[4].default_on && all[5].default_on &&
-                      all[6].default_on && !all[7].default_on && all[8].default_on && all[9].default_on && !all[10].default_on && all[11].default_on,
-                  "every mod starts on but Media Controls and the Realistic Mod");
+            // (id, config key, on by default) in the menu's order (by id)
+            struct Expected { const char* id; const char* key; bool on; };
+            constexpr Expected expected[] = {
+                {"christmas", "christmas", true}, {"clean-replays", "clean_replays", true}, {"custom-challenges", "custom_challenges", true},
+                {"custom-font", "custom_font", true}, {"custom-logos", "custom_logos", true}, {"graphics-overhaul", "graphics_overhaul", true},
+                {"hud-colours", "hud_colours", true}, {"hud-style", "hud_style", true}, {"media-controls", "media_controls", false},
+                {"movable-hud", "movable_hud", true}, {"party-play-plus", "party_play_plus", true}, {"realistic-mod", "realistic_mod", false},
+                {"weather", "weather", true}};
+            bool ids = all.size() == std::size(expected), keys = ids, defaults = ids;
+            for (std::size_t i = 0; ids && i < all.size(); ++i) {
+                ids = ids && all[i].id == expected[i].id;
+                keys = keys && all[i].config_key == expected[i].key;
+                defaults = defaults && all[i].default_on == expected[i].on;
+            }
+            check(ids, "the game has thirteen built-in mods (Regular Board Catch and the Skater Trail taken out 2026-12-08, HUD Style and Custom "
+                       "Challenges in 2026-12-09)");
+            check(keys, "each has its on / off key for the launcher's config.ini");
+            check(defaults, "every mod starts on but Media Controls and the Realistic Mod");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
                   "--mod takes a mod's id or its config key, any case");
         }

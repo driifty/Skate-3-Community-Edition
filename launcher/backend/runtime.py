@@ -8,6 +8,7 @@ from .replay_fx import REPLAY_FX_TYPE, sync_replay_fx
 from .tas import TAS_TYPE, sync_tas
 from .weather import WEATHER_TYPE, sync_weather
 from .christmas import CHRISTMAS_TYPE, sync_christmas
+from .challenges import CHALLENGES_TYPE, sync_challenges
 from .plugins import PLUGIN_TYPE, sync_plugins
 from .mod_manager import ModManager
 from .paths import AppPaths
@@ -44,6 +45,11 @@ class RuntimePreparation:
     christmas_mods: tuple[str, ...] = ()
     christmas_copied: tuple[str, ...] = ()
     christmas_blocked: tuple[str, ...] = ()
+    # ==== custom challenges ==== (backend/challenges.py) the enabled challenge packs now in the game's challenges folder, those copied
+    # this launch, and enabled ones whose folder there is the player's own.
+    challenges_mods: tuple[str, ...] = ()
+    challenges_copied: tuple[str, ...] = ()
+    challenges_blocked: tuple[str, ...] = ()
     # ==== plugins ==== (backend/plugins.py) the enabled plugin mods now in the game's plugins folder, those copied this launch, enabled
     # ones whose folder there is the player's own, and enabled ones left out because their code failed the signature check.
     plugin_mods: tuple[str, ...] = ()
@@ -81,6 +87,9 @@ class RuntimeManager:
         # its decorations: the enabled christmas mods (the trees' and bulbs' models, where they stand) copied into the christmas folder
         christmas_packs = [(m, installed[m].version) for m in profile.enabled_mods if m in installed and installed[m].type == CHRISTMAS_TYPE]
         christmas = sync_christmas(game_dir, self.paths.mods, christmas_packs)
+        # its challenge packs: the enabled challenges mods (Comp Sessions ...) copied into the challenges folder
+        challenge_packs = [(m, installed[m].version) for m in profile.enabled_mods if m in installed and installed[m].type == CHALLENGES_TYPE]
+        challenges = sync_challenges(game_dir, self.paths.mods, challenge_packs)
         # its plugin mods: the enabled plugin packs (signed code) copied into the plugins folder beside the exe
         plugin_packs = [(m, installed[m].version) for m in profile.enabled_mods if m in installed and installed[m].type == PLUGIN_TYPE]
         plugins, refused = sync_plugins(game_dir, self.paths.mods, plugin_packs)
@@ -89,5 +98,6 @@ class RuntimeManager:
                                   tas_mods=tas.staged, tas_copied=tas.copied, tas_blocked=tas.blocked,
                                   weather_mods=weather.staged, weather_copied=weather.copied, weather_blocked=weather.blocked,
                                   christmas_mods=christmas.staged, christmas_copied=christmas.copied, christmas_blocked=christmas.blocked,
+                                  challenges_mods=challenges.staged, challenges_copied=challenges.copied, challenges_blocked=challenges.blocked,
                                   plugin_mods=plugins.staged, plugins_copied=plugins.copied, plugins_blocked=plugins.blocked,
                                   plugins_refused=refused)

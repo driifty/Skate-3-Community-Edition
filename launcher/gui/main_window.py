@@ -15,6 +15,7 @@ from backend.replay_fx import REPLAY_FX_TYPE, summary_of as replay_fx_summary
 from backend.tas import TAS_TYPE
 from backend.weather import WEATHER_TYPE
 from backend.christmas import CHRISTMAS_TYPE
+from backend.challenges import CHALLENGES_TYPE
 from backend.plugins import PLUGIN_TYPE
 from backend.errors import ConfirmationRequired, LauncherError, ValidationError
 from backend.play_time import PlayTime, format_duration, format_last_played
@@ -579,6 +580,8 @@ class MainWindow(QMainWindow):
                    if mod.type == WEATHER_TYPE else
                    "Christmas trees and hanging lights in the Community Edition game (its Christmas mod: Game Settings > Mods > Christmas)"
                    if mod.type == CHRISTMAS_TYPE else
+                   "Challenges in the Community Edition game's Party Play (its Custom Challenges mod: Game Settings > Mods > Custom Challenges)"
+                   if mod.type == CHALLENGES_TYPE else
                    "Code in the Community Edition game: its own entry on Game Settings > Mods (signed by the Community Edition)"
                    if mod.type == PLUGIN_TYPE else "Not supported by this launcher yet")
         rows = [("Runs as", html.escape(runtime))]

@@ -140,6 +140,12 @@ class GameLauncher:
             if prepared.christmas_mods or prepared.christmas_copied:
                 log.info("Christmas packs in the game's christmas folder: %s (copied now: %s)", ", ".join(prepared.christmas_mods) or "none",
                          ", ".join(prepared.christmas_copied) or "none")
+            if prepared.challenges_mods or prepared.challenges_copied:
+                log.info("Challenge packs in the game's challenges folder: %s (copied now: %s)", ", ".join(prepared.challenges_mods) or "none",
+                         ", ".join(prepared.challenges_copied) or "none")
+            if prepared.challenges_blocked:
+                log.warning("Challenge packs not copied (a folder of the same name is already in the game's challenges folder): %s",
+                            ", ".join(prepared.challenges_blocked))
             if prepared.christmas_blocked:
                 log.warning("Christmas mods not copied (a folder of the same name is already in the game's christmas folder): %s",
                             ", ".join(prepared.christmas_blocked))
