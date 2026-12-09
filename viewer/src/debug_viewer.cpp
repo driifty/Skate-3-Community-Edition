@@ -5095,6 +5095,13 @@ void DebugViewer::set_vsync(bool on) { // ==== vsync switch ====
     if (impl_->renderer) impl_->renderer->set_vsync(on);
 }
 bool DebugViewer::vsync() const { return impl_->renderer ? impl_->renderer->vsync() : impl_->options.vsync; }
+void DebugViewer::set_render_resolution(const render::RenderResolution& r) { // ==== resolution ====
+    impl_->options.resolution = r;
+    if (impl_->renderer) impl_->renderer->set_resolution(r);
+}
+std::array<std::uint32_t, 2> DebugViewer::output_size() const {
+    return impl_->renderer ? std::array<std::uint32_t, 2>{impl_->renderer->width(), impl_->renderer->height()} : std::array<std::uint32_t, 2>{};
+}
 std::uint32_t DebugViewer::msaa_samples() const { return impl_->renderer ? impl_->renderer->msaa_samples() : 1u; }
 std::uint32_t DebugViewer::max_msaa_samples() const { return impl_->renderer ? impl_->renderer->max_msaa_samples() : 1u; }
 bool DebugViewer::renderer_has_msaa(const std::shared_ptr<void>& carried, std::uint32_t requested) {

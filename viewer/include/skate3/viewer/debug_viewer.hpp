@@ -523,6 +523,10 @@ public:
     // ==== vsync switch ==== the renderer's present mode from the next frame on (VulkanRenderer::set_vsync).
     void set_vsync(bool on);
     bool vsync() const;
+    // ==== resolution ==== (Video Settings > Resolution / Resolution Scale) the size the game draws at from the next frame on, kept for
+    // the next maps' renderers too; and the window's own size (0 x 0 before the first swapchain).
+    void set_render_resolution(const render::RenderResolution&);
+    std::array<std::uint32_t, 2> output_size() const;
     std::uint32_t msaa_samples() const;
     std::uint32_t max_msaa_samples() const;
     static bool renderer_has_msaa(const std::shared_ptr<void>& carried, std::uint32_t requested);

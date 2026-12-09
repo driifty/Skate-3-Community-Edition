@@ -841,6 +841,7 @@ enum SettingsRowId {
     row_performance_mode = 102, // HOST ==== performance mode ==== (render/host_sky.hpp host_performance_mode), after Colour Grade
     row_fov = 103, // HOST ==== field of view ==== after Performance Mode (only when the host gave it a setter)
     row_classic_pedestrians = 104, row_classic_traffic = 105, // HOST ==== classic worlds ==== after Performance Mode / Field of View (with a setter)
+    row_resolution = 106, row_resolution_scale = 107, // HOST ==== resolution ==== after Performance Mode (with a setter)
     // HOST rows (not in TU3's table): the mod system's settings (host_settings.hpp). Entries opening a mod screen (after Video
     // Settings) 2000 + screen, Control Settings rows 3000 + row, a mod screen's rows 10000 + 100 x screen + row.
     };
@@ -1157,6 +1158,8 @@ int OptionsScreen::row_at(int index) const {
     if ((screen_ == 4 || screen_ == 6) && i >= rows.size()) { // HOST rows after Video Settings' own (Field of View and the ==== classic
         // worlds ==== rows only with a setter)
         std::vector<int> extra{row_fps_counter, row_colour_grade, row_performance_mode};
+        if (save_resolution_ && !resolution_labels_.empty()) extra.push_back(row_resolution); // ==== resolution ====
+        if (save_resolution_scale_) extra.push_back(row_resolution_scale);
         if (save_fov_percent_) extra.push_back(row_fov);
         if (save_classic_population_) extra.insert(extra.end(), {row_classic_pedestrians, row_classic_traffic});
         return i - rows.size() < extra.size() ? extra[i - rows.size()] : -1;
@@ -1257,6 +1260,24 @@ void OptionsScreen::change(int row, int direction) { // ReceiveInput 0x8260C258,
         performance_mode_ = !performance_mode_;
         if (save_performance_mode_) save_performance_mode_(performance_mode_);
         events.push_back(std::string("GameSettings Performance Mode ") + (performance_mode_ ? "on" : "off"));
+        queue_state(50);
+        return;
+    }
+    if (row == row_resolution) { // ==== resolution ====
+        const int next = std::clamp(resolution_index_ + direction, 0, static_cast<int>(resolution_labels_.size()) - 1);
+        if (next == resolution_index_) return;
+        resolution_index_ = next;
+        if (save_resolution_) save_resolution_(resolution_index_);
+        events.push_back("GameSettings Resolution " + resolution_labels_[static_cast<std::size_t>(resolution_index_)]);
+        queue_state(50);
+        return;
+    }
+    if (row == row_resolution_scale) {
+        const int next = std::clamp(scale_percent_ + direction * scale_step_, scale_min_, scale_max_);
+        if (next == scale_percent_) return;
+        scale_percent_ = next;
+        if (save_resolution_scale_) save_resolution_scale_(scale_percent_);
+        events.push_back("GameSettings Resolution Scale " + std::to_string(scale_percent_));
         queue_state(50);
         return;
     }
@@ -1391,6 +1412,16 @@ std::optional<AptValue> OptionsScreen::native(std::string_view object, std::stri
         if (method == "GameSettings_GetOptionType") return AptValue::of("selector");
         if (method == "GameSettings_GetOptionTitle") return AptValue::of(row == row_classic_pedestrians ? "#Skate 1 & 2 Pedestrians" : "#Skate 1 & 2 Traffic");
         if (method == "GameSettings_GetStringValue") return AptValue::of(on_off(row == row_classic_pedestrians ? classic_pedestrians_ : classic_traffic_));
+    }
+    if (row == row_resolution && !resolution_labels_.empty()) { // ==== resolution ====
+        if (method == "GameSettings_GetOptionType") return AptValue::of("selector");
+        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#Resolution");
+        if (method == "GameSettings_GetStringValue") return text(literal_utf16(resolution_labels_[static_cast<std::size_t>(resolution_index_)]));
+    }
+    if (row == row_resolution_scale) {
+        if (method == "GameSettings_GetOptionType") return AptValue::of("selector");
+        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#Resolution Scale");
+        if (method == "GameSettings_GetStringValue") return text(literal_utf16(std::to_string(scale_percent_) + "%"));
     }
     if (row == row_fov) { // ==== field of view ====
         if (method == "GameSettings_GetOptionType") return AptValue::of("selector");

@@ -492,6 +492,22 @@ void test_render_resolution() {
     }
     const RenderResolution fixed{Mode::fixed, {2560, 1440}};
     require(internal_extent(fixed, {1280, 720}).width == 2560, "Fixed mode renders at its own size");
+    { // ==== resolution ==== the scale on the native or the picked size, even sides, 64..16384
+        RenderResolution half = native;
+        half.scale = .5f;
+        require(internal_extent(half, {2560, 1440}).width == 1280 && internal_extent(half, {2560, 1440}).height == 720, "50 % of native 1440p is 720p");
+        RenderResolution twice = fixed;
+        twice.scale = 2.f;
+        require(internal_extent(twice, {1280, 720}).width == 5120 && internal_extent(twice, {1280, 720}).height == 2880, "200 % of a picked 1440p");
+        RenderResolution odd = native;
+        odd.scale = .55f;
+        const Extent e = internal_extent(odd, {1366, 768});
+        require(e.width % 2 == 0 && e.height % 2 == 0 && e.width == 752 && e.height == 422, "a scaled side is rounded to even");
+        RenderResolution tiny = native;
+        tiny.scale = .5f;
+        require(internal_extent(tiny, {100, 100}).width == 64, "a scaled side is at least 64");
+        require(internal_extent(half, {0, 900}).width == 0, "a zero-size output still pauses with a scale");
+    }
     require(internal_extent(native, {0, 900}).width == 0 && internal_extent(native, {1600, 0}).height == 0,
             "Zero-size output pauses rendering");
 

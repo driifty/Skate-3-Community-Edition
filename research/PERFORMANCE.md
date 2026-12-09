@@ -593,3 +593,50 @@ map_world.frag 0.97 M words: 7), differing only in blend, cull, depth and target
   library compiles slower than the whole world pipeline did (47-60 s vs ~34 s): it is compiled without the vertex shader and outputs.
   Validation (`--validation`, shader checks off): no library or dynamic-state messages; the one message, a depth texture's barrier
   layout (VUID-VkImageMemoryBarrier2-oldLayout-01210), comes from older code.
+
+## 14. Resolution and Resolution Scale; the world shader split, measured (2026-12-09)
+
+### Resolution / Resolution Scale
+
+User: "add the option in the video settings for allowing both resolution picking between normal reses, and also add a resoultion
+scale thats between 50% to 200%".
+
+- Game Settings > Video Settings, after Performance Mode: **Resolution** (Native, then the 720 / 900 / 1080 / 1440 / 2160-line sizes at
+  the window's own shape; a saved size not among them is added at the end) and **Resolution Scale** (50..200 % in 5s). Both apply
+  from the next frame, stay for the launch and are written to config.ini (`resolution = native | WxH`, `resolution_scale = 100`);
+  `--resolution` / `--resolution-scale` for runs. A demo render keeps its own size.
+- render_resolution.hpp: `RenderResolution::scale` multiplies the size the mode gives (the window's or the picked one), to even sides,
+  64..16384; `ui_at_output` draws the UI (HUD, menus) over the presented picture at the window's size (vk_renderer.cpp: the UI pass
+  moves after the upscale / reduce, record_ui_pass with the presented rectangle), so text stays sharp at 50 %. A frame read back from
+  the internal image (photos, internal screenshots) keeps its UI in it as before. The presentation was already there: bicubic
+  enlarge, linear reduce. main.cpp also sets it on the renderer carried from the loading screen (DebugViewer::set_render_resolution).
+- Measured (DownTown spawn, 2560x1440 window, uncapped): 50 % ~730 fps, 100 % ~400, 200 % ~182 (the first two on the base pipeline
+  set, the shader had just changed; approximate). Screens: dec09 res_compare.png (50 % vs 200 %: scene soft / sharp, HUD equally sharp).
+- Fixed with it: main.cpp wrote `performance_mode = off` into a config.ini without `fov_percent` at every start (the "once, so the
+  launcher lists it" line had slid under the fov_percent check); it is back under `performance_mode`.
+
+### Splitting the world uber-shader by program: measured, not worth it
+
+User: "could u Split the world uber-shader up and record the frame rate difference". Before re-plumbing the world draws into
+per-program pipelines (the world is drawn in large ranges merged across materials, 47 translated programs behind a per-pixel switch:
+an agent's map of it is in the session notes), the gain was measured: every case of `s3_native_world_program` guarded by a
+specialisation constant (bit k = PROGRAMS[k] of tools/generate_world_shader.py), SKATE3_PROGRAMS_OFF compiling chosen programs out of
+every map pipeline, SKATE3_SHADER_STATS for the registers, GPU_PASSES 5-6 for the world opaque pass (DownTown spawn, 1440p).
+
+| world pipeline | registers | binary | world opaque | fps |
+|---|---|---|---|---|
+| base set, all programs | 168 | 1.43 MB | 1461 us | 408 |
+| base set, the programs DownTown never names left out | 168 | 0.86 MB | 1424 us (-2.5 %) | 412 |
+| frame variant 0x80138, all programs | 128 | 1.21 MB | 1050 us | 488 |
+| frame variant, the unused programs out | 128 | 0.65 MB | 1047 us (-0.3 %) | 491 |
+| frame variant, only defaultenvironment + baseenvironment (others magenta) | 128 | | 909 us | 575 |
+| frame variant, no program at all (every pixel magenta) | 128 | 0.33 MB | 656 us | 649 |
+
+- The register count does not come from the programs: with none of them compiled in, the frame's variant still needs 128 (the
+  base set 128 of its 168). A pipeline per program (or per family) keeps 128 registers; the most it can save is what leaving the
+  unused programs out saved, 0.3-2.5 %, at the cost of more pipelines (more compiles), more binds and a draw order to keep
+  (coplanar decals). Not built, and the measuring tooling was removed (user: "get rid of the split stuff it's not needed").
+- Where the world pass goes instead: ~650 us of the 1050 is the shared code every world pixel runs around its program (the frame
+  variant's blocks that are on, the shadow / light / fog / tone tail, the stand-in inputs), ~250 us the two city programs, ~140 us
+  the rest. The next step is to cost the shared blocks one by one (a switch to force OFF_* bits per frame, then GPU_PASSES 5-6)
+  and slim or variant the expensive ones.

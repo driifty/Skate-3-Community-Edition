@@ -2200,7 +2200,9 @@ struct VulkanRenderer::Impl {
         return true;
     }
     // A UI pass into `view` (COLOR_ATTACHMENT_OPTIMAL): cleared first when `clear` is given, the uploaded frame `b` (count 0: none)
-    void record_ui_pass(VkCommandBuffer cb, VkImageView view, VkExtent2D size, VkFormat format, const UiFrame& ui, const Buffer& b, const float* clear) {
+    // `area`: the viewport inside `size` the UI's clip space maps to (the presented picture's rectangle); null: all of it.
+    void record_ui_pass(VkCommandBuffer cb, VkImageView view, VkExtent2D size, VkFormat format, const UiFrame& ui, const Buffer& b, const float* clear,
+                        const Rect* area = nullptr) {
         VkRenderingAttachmentInfo target{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         target.imageView = view;
         target.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -2215,8 +2217,10 @@ struct VulkanRenderer::Impl {
         vkCmdBeginRendering(cb, &rendering);
         const VkPipeline pipeline = b.count ? ui_pipeline_for(format) : VK_NULL_HANDLE;
         if (pipeline) {
-            const VkViewport vp{0.f, 0.f, static_cast<float>(size.width), static_cast<float>(size.height), 0.f, 1.f};
-            const VkRect2D scissor{{0, 0}, size};
+            const VkViewport vp = area ? VkViewport{static_cast<float>(area->x), static_cast<float>(area->y), static_cast<float>(area->width),
+                                                    static_cast<float>(area->height), 0.f, 1.f}
+                                       : VkViewport{0.f, 0.f, static_cast<float>(size.width), static_cast<float>(size.height), 0.f, 1.f};
+            const VkRect2D scissor = area ? VkRect2D{{area->x, area->y}, {area->width, area->height}} : VkRect2D{{0, 0}, size};
             const VkDeviceSize zero = 0;
             vkCmdSetViewport(cb, 0, 1, &vp);
             vkCmdSetScissor(cb, 0, 1, &scissor);
@@ -10656,7 +10660,12 @@ struct VulkanRenderer::Impl {
                 blur_pass(cb, blur_sets[1], colour_view, internal, 0.f, fe_blur.radius[1] * tap, fe_blur.tint, false, &fe_blur);
             }
         }
-        if (!p.ui.vertices.empty()) {
+        // ==== resolution ==== (RenderResolution::ui_at_output) the scene at another size than the window's: the UI goes over the
+        // presented picture at the window's size below, sharp at any scale. A frame read back from the internal image (a photo, a
+        // screenshot) keeps its UI in it, as before.
+        const bool ui_at_output = options.resolution.ui_at_output && !offscreen && !p.window.on && !image_views.empty() && !(capture && !capture_window) &&
+                                  (internal.width != extent.width || internal.height != extent.height);
+        if (!p.ui.vertices.empty() && !ui_at_output) {
             // UI pass: single-sampled over the resolved (and possibly blurred) scene, no depth.
             image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                           VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -10798,6 +10807,15 @@ struct VulkanRenderer::Impl {
         VkPipelineStageFlags2 last_stage = present_stage;
         VkAccessFlags2 last_access = present_access;
         VkImageLayout last_layout = present_layout;
+        if (ui_at_output && !p.ui.vertices.empty()) { // ==== resolution ==== the UI over the scaled picture, at the window's size
+            image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, present_stage, present_access, present_layout,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            record_ui_pass(cb, image_views[index], extent, colour_format, p.ui, ui_vertices[frame], nullptr, &fit);
+            last_stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            last_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            last_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        }
         if (window_on && !image_views.empty() && upload_ui_frame(window_ui_vertices[frame], p.window.ui)) { // ==== TAS tools ==== the window's UI
             image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, present_stage, present_access, present_layout,
                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,

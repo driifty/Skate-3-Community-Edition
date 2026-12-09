@@ -278,6 +278,21 @@ public:
         save_fov_percent_ = std::move(apply);
     }
     int fov_percent() const { return fov_percent_; }
+    // ==== resolution ==== HOST: Video Settings > Resolution and Resolution Scale after Performance Mode. Resolution: `labels` (the
+    // host's list, "Native" first) and the one picked; Resolution Scale: a percent min..max in `step`s, shown "100%". `apply` runs on
+    // each change (the host sets the renderer and saves it). No setter: no row.
+    void set_resolution(std::vector<std::string> labels, int index, std::function<void(int)> apply) {
+        resolution_labels_ = std::move(labels);
+        resolution_index_ = resolution_labels_.empty() ? 0 : std::clamp(index, 0, static_cast<int>(resolution_labels_.size()) - 1);
+        save_resolution_ = std::move(apply);
+    }
+    int resolution_index() const { return resolution_index_; }
+    void set_resolution_scale(int percent, int min, int max, int step, std::function<void(int)> apply) {
+        scale_min_ = min; scale_max_ = max; scale_step_ = step;
+        scale_percent_ = std::clamp(percent, min, max);
+        save_resolution_scale_ = std::move(apply);
+    }
+    int resolution_scale() const { return scale_percent_; }
     // ==== classic worlds ==== HOST: Video Settings > Skate 1 & 2 Pedestrians / Skate 1 & 2 Traffic after Performance Mode (and Field
     // of View): the Skate 2 and Skate 1 maps' population; `save` runs on each change (the host applies and saves). No setter: no rows.
     // (Not Difficulty Settings: its Play Mode row swallows up / down, retail, so rows under it could not be reached.)
@@ -358,6 +373,11 @@ private:
     std::function<void(bool)> save_performance_mode_;
     int fov_percent_ = 100, fov_min_ = 70, fov_max_ = 130, fov_step_ = 5;
     std::function<void(int)> save_fov_percent_;
+    std::vector<std::string> resolution_labels_; // ==== resolution ====
+    int resolution_index_ = 0;
+    std::function<void(int)> save_resolution_;
+    int scale_percent_ = 100, scale_min_ = 50, scale_max_ = 200, scale_step_ = 5;
+    std::function<void(int)> save_resolution_scale_;
     bool classic_pedestrians_ = true, classic_traffic_ = true; // ==== classic worlds ====
     std::function<void(bool, bool)> save_classic_population_;
     int screen_ = 0, selection_ = -1; // Options +68 / +72

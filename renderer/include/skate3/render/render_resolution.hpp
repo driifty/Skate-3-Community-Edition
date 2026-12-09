@@ -35,6 +35,12 @@ struct RenderResolution {
     Mode mode = Mode::match_output;
     Extent fixed_extent{1280, 720}; // used by Mode::fixed
     Aspect aspect = Aspect::follow_output;
+    // ==== resolution ==== HOST (Video Settings > Resolution Scale): the size above times this (0.5..2), rounded to even sizes,
+    // 64..16384. 1 = as before.
+    float scale = 1.f;
+    // ==== resolution ==== HOST: with an internal size other than the window's, the UI (HUD, menus) is drawn over the scaled
+    // picture at the window's own size (sharp at any scale) instead of into the internal image. Off (the demo render, tests): as before.
+    bool ui_at_output = false;
 };
 
 inline constexpr Extent parity_extent{1280, 720}; // TU3's 16:9 frame (the UI stage and pillarbox shape)

@@ -81,6 +81,7 @@ int main() {
         // ==== field of view ==== 100 in the default file; read, clamped to 70..130, a bad value ignored; saved like the other rows;
         // 100 % leaves the rig's FOV as it is, 130 % widens the view height 1.3x.
         require(config.fov_percent && *config.fov_percent == 100, "default file has fov_percent = 100");
+        require(config.resolution.value_or("") == "native" && config.resolution_scale.value_or(0) == 100, "default file: native at 100 %");
         {
             const auto f = dir / "fov.ini";
             write_bytes(f, "fov_percent = 115\n");
@@ -89,6 +90,15 @@ int main() {
             require(pc::load(f).fov_percent.value_or(0) == pc::fov_percent_max, "fov_percent is clamped to 130");
             write_bytes(f, "fov_percent = wide\n");
             require(!pc::load(f).fov_percent, "a bad fov_percent is ignored");
+            // ==== resolution ==== native or WxH (normalised), a scale 50..200 (a % sign allowed), bad values ignored
+            write_bytes(f, "resolution = 1920 X 1080\nresolution_scale = 75%\n");
+            require(pc::load(f).resolution.value_or("") == "1920x1080" && pc::load(f).resolution_scale.value_or(0) == 75, "resolution and scale read");
+            write_bytes(f, "resolution = native\nresolution_scale = 400\n");
+            require(pc::load(f).resolution.value_or("") == "native" && pc::load(f).resolution_scale.value_or(0) == pc::resolution_scale_max,
+                    "native reads, the scale is clamped to 200");
+            write_bytes(f, "resolution = huge\nresolution_scale = big\n");
+            require(!pc::load(f).resolution && !pc::load(f).resolution_scale, "bad resolution values are ignored");
+            require(!pc::parse_resolution("32x32") && pc::parse_resolution("2560x1440")->second == 1440, "sizes 64..16384");
             write_bytes(f, "max_fps = 60\n[mods]\n");
             require(pc::save_fov_percent(f, 85) && pc::load(f).fov_percent.value_or(0) == 85, "fov_percent saves and reads back");
             require(pc::save_fov_percent(f, 90) && read_bytes(f).find("fov_percent = 85") == std::string::npos, "a second save replaces the line");
