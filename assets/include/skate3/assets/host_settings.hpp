@@ -15,6 +15,10 @@ namespace skate3::assets {
 
 struct HostSettingRow {
     std::string title;
+    // HOST: a title that follows a setting (the Weather mod's Weather Intensity row reads "Wetness" under After Rain): read in place of
+    // `title` each time the menu shows the row's values (the value refresh keeps the cursor where it is; the row count stays the same)
+    std::function<std::string()> title_now;
+    std::string shown_title() const { return title_now ? title_now() : title; }
     bool slider = false;                   // retail `slider` (shown 0..10 as 0..100 %), else `selector`
     std::string opens;                     // "owner/id" of a screen: the row is an `option` that opens it (no value)
     bool label = false;                    // plain text: drawn greyed out (the menu's disabled-item look), cannot be highlighted
@@ -32,6 +36,17 @@ struct HostSettingRow {
     std::function<std::string()> typed_initial; // the text the popup opens with (unset: text(), which may be a placeholder)
     std::size_t max_length = 48;
     std::string valid_characters;
+    // ==== mods list ==== HOST: an entry of a HostSettingsScreen::mod_list screen (Game Settings > Mods) as its card shows it: the icon
+    // (the launcher's: the mod's own picture, else a tile of the name's initials), the name, a short description under it, and a word
+    // beside the name while the mod is not running ("Off", "Paused", "Needs Graphics Overhaul"). `title` stays the entry's plain text.
+    struct Card {
+        std::string name;        // the big line (empty: title)
+        std::string description; // under it, up to two lines (cut with "...")
+        std::string status;      // "" while on
+        std::string icon_file;   // a picture (a pack's thumb.png, UTF-8 path); empty or unreadable: the initials tile
+        bool game_mod = true;    // the tile's initials orange (the game's own mods, as the launcher draws them), else grey
+    };
+    Card card;
 };
 struct HostSettingsScreen {
     std::string owner, id, title;
@@ -41,6 +56,10 @@ struct HostSettingsScreen {
     // still one list to the cursor: up / down walk it (the left column, then the right one), left / right change the highlighted
     // setting as in the game's own lists (its chevrons), A steps to its next value, B goes back.
     int columns = 1;
+    // ==== mods list ==== (user, 2026-12-08: "make a ui overhaul for the mods list") the host draws the rows as the Mods list on the
+    // Other page's card (OptionsScreen::mod_list, PauseMenuHost::render_mod_list): one wide card per entry (its HostSettingRow::card:
+    // icon, name, description), or a grid of the icons (Y switches). A opens an entry, as the retail list's `option` row does.
+    bool mod_list = false;
     std::vector<HostSettingRow> rows;
     std::string key() const { return owner + "/" + id; }
 };

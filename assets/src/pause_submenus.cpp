@@ -337,7 +337,12 @@ void PlayerListScreen::on_prepare() {
     refresh_ = 0.0;
     action_.reset();
 }
-void PlayerListScreen::on_open() { queue_state(rows_.empty() ? 3 : 0); } // InitList; HideList with nobody to list
+void PlayerListScreen::on_open() { // InitList; HideList with nobody to list
+    // HOST (user 2026-12-07: "after kicking someone the player list is still bugged"): an action chosen in the sub-menu closed the
+    // pause menu with the movie still in it; GoToRootMenu first, so the player rows do not draw over Kick / Make Host / Spectate.
+    if (std::exchange(movie_sub_, false)) queue_state(2);
+    queue_state(rows_.empty() ? 3 : 0);
+}
 void PlayerListScreen::update(double seconds) {
     RetailScreen::update(seconds);
     if (!ready() || !players) return;
@@ -347,7 +352,7 @@ void PlayerListScreen::update(double seconds) {
     auto now = players();
     if (now == rows_) return;
     rows_ = std::move(now);
-    if (level_ == 1) { level_ = 0; set_state(2); } // the sub-menu closes (its player may be the one who left)
+    if (level_ == 1 || movie_sub_) { level_ = 0; movie_sub_ = false; set_state(2); } // the sub-menu closes (its player may be the one who left)
     selected_ = 0;
     set_state(rows_.empty() ? 3 : 0);
 }
@@ -355,6 +360,7 @@ bool PlayerListScreen::on_input(FeInput in) { // ReceiveInput 8262C408
     if (in == FeInput::back) {
         if (level_ == 0) return true;
         level_ = 0;
+        movie_sub_ = false;
         play_sound("FE_SOUND_CORE_B_BUTTON");
         set_state(2); // GoToRootMenu
         return false;
@@ -382,6 +388,7 @@ std::optional<AptValue> PlayerListScreen::native(std::string_view object, std::s
                 if (can_spectate && can_spectate(rows_[static_cast<std::size_t>(index)])) actions_.push_back(20); // HOST: Spectate, anyone's
                 if (actions_.empty()) return AptValue{};     // HOST: nothing a guest can do to a player here
                 level_ = 1;
+                movie_sub_ = true;
                 queue_state(1); // GoToSubMenu
             } else if (index >= 0 && static_cast<std::size_t>(index) < actions_.size() && static_cast<std::size_t>(selected_) < rows_.size()) {
                 const auto& p = rows_[static_cast<std::size_t>(selected_)];
@@ -889,7 +896,7 @@ std::optional<OptionsScreen::Grid> OptionsScreen::grid() const {
     for (int i = 0; i < count; ++i) {
         const auto& row = screen->rows[static_cast<std::size_t>(i)];
         GridCell cell;
-        cell.title = row.title;
+        cell.title = row.shown_title();
         cell.selected = i == std::clamp(grid_selection_, 0, count - 1);
         if (!row.opens.empty() || row.label || row.activate) cell.plain = true;
         else if (row.slider && row.number) { cell.value = std::to_string(std::clamp(row.number(), 0, 10) * 10) + "%"; cell.arrows = true; }
@@ -952,6 +959,122 @@ bool OptionsScreen::grid_input(FeInput in) {
     default: return false;
     }
 }
+// ==== mods list ==== Game Settings > Mods drawn by the host (PauseMenuHost::render_mod_list): this screen runs its cursor. The cues are
+// the game's lists' own: menu_picker's up / down (core_nav_up / _down), core_nav_left / _right across the icon grid, the A button on an
+// entry (menu_picker.OnMenuSelect), core_tab for the view switch.
+namespace {
+bool mod_list_entry_enabled(const HostSettingRow& row) { return !row.label && (!row.opens.empty() || row.activate); }
+} // namespace
+const HostSettingsScreen* OptionsScreen::mod_list_screen() const {
+    if (!RetailScreen::is_open() || (calibration_ && calibration_->is_open()) || (text_popup && text_popup->is_open())) return nullptr;
+    if (screen_ < kHostScreen || screen_ >= kHostEntry) return nullptr;
+    const auto& host = host_settings();
+    const auto k = static_cast<std::size_t>(screen_ - kHostScreen);
+    return k < host.screens.size() && host.screens[k].mod_list && !host.screens[k].rows.empty() ? &host.screens[k] : nullptr;
+}
+std::optional<ModListView> OptionsScreen::mod_list() const {
+    const auto* screen = mod_list_screen();
+    if (!screen) return std::nullopt;
+    ModListView out;
+    out.title = screen->title;
+    out.icons = mod_list_icons_;
+    const int count = static_cast<int>(screen->rows.size());
+    for (const auto& row : screen->rows) {
+        ModListEntry e;
+        e.name = row.card.name.empty() ? row.title : row.card.name;
+        e.description = row.card.description;
+        e.status = row.card.status;
+        e.icon_file = row.card.icon_file;
+        e.game_mod = row.card.game_mod;
+        e.disabled = !mod_list_entry_enabled(row);
+        e.off = !row.card.status.empty();
+        out.entries.push_back(std::move(e));
+    }
+    // the cursor's entry, or the nearest one that can be highlighted (the registry may have greyed it out since)
+    int at = std::clamp(mod_list_selection_, 0, count - 1);
+    for (int d = 0; d < count; ++d) {
+        if (at + d < count && !out.entries[static_cast<std::size_t>(at + d)].disabled) { at += d; break; }
+        if (at - d >= 0 && !out.entries[static_cast<std::size_t>(at - d)].disabled) { at -= d; break; }
+    }
+    out.selected = at;
+    return out;
+}
+bool OptionsScreen::mod_list_move(int next, bool sound) {
+    const auto* screen = mod_list_screen();
+    if (!screen || next < 0 || next >= static_cast<int>(screen->rows.size())) return false;
+    if (!mod_list_entry_enabled(screen->rows[static_cast<std::size_t>(next)])) return false;
+    const auto view = mod_list();
+    const int at = view ? view->selected : 0;
+    if (next == at) return true;
+    mod_list_selection_ = next;
+    if (sound) play_sound(next < at ? "FE_SOUND_CORE_NAV_UP" : "FE_SOUND_CORE_NAV_DOWN");
+    return true;
+}
+void OptionsScreen::mod_list_hover(int index) {
+    const auto view = mod_list();
+    if (view && index != view->selected) mod_list_move(index, true);
+}
+void OptionsScreen::mod_list_open(int index) {
+    if (!mod_list_screen()) return;
+    mod_list_hover(index);
+    const auto view = mod_list();
+    if (view && view->selected == index) mod_list_input(FeInput::select);
+}
+void OptionsScreen::mod_list_toggle_view() {
+    if (!mod_list_screen()) return;
+    mod_list_icons_ = !mod_list_icons_;
+    play_sound("FE sound 0x38C118E1"); // core_tab
+    events.push_back(std::string("GameSettings Mods view ") + (mod_list_icons_ ? "icons" : "list"));
+    if (save_mod_list_icons_) save_mod_list_icons_(mod_list_icons_);
+}
+bool OptionsScreen::mod_list_input(FeInput in) {
+    const auto* screen = mod_list_screen();
+    if (!screen) return RetailScreen::input(in);
+    const auto view = mod_list();
+    const int count = static_cast<int>(screen->rows.size()), at = view->selected;
+    mod_list_selection_ = at;
+    const int row_step = mod_list_icons_ ? std::max(1, mod_list_columns) : 1;
+    // walk from the cursor by `step` to the first entry that can be highlighted (the grid: the same column a row up / down)
+    const auto walk = [&](int step, const char* cue) {
+        for (int k = at + step; k >= 0 && k < count; k += step)
+            if (mod_list_move(k, false)) { play_sound(cue); return; }
+    };
+    switch (in) {
+    case FeInput::up: walk(-row_step, "FE_SOUND_CORE_NAV_UP"); return false;
+    case FeInput::down:
+        walk(row_step, "FE_SOUND_CORE_NAV_DOWN");
+        // the grid's last row may be short: down from above it lands on its last entry
+        if (mod_list_icons_ && mod_list_selection_ == at)
+            for (int k = count - 1; k > at && k / row_step > at / row_step; --k)
+                if (mod_list_move(k, false)) { play_sound("FE_SOUND_CORE_NAV_DOWN"); break; }
+        return false;
+    case FeInput::left: if (mod_list_icons_) walk(-1, "FE sound 0xB4997B49"); return false;   // core_nav_left
+    case FeInput::right: if (mod_list_icons_) walk(1, "FE sound 0x1C45EA28"); return false;   // core_nav_right
+    case FeInput::legend: mod_list_toggle_view(); return false;                                // Y
+    case FeInput::back: return RetailScreen::input(in); // the screen's own back (B on the Mods list closes it)
+    case FeInput::select: {
+        const auto& row = screen->rows[static_cast<std::size_t>(at)];
+        if (!mod_list_entry_enabled(row)) return false;
+        play_sound("FE_SOUND_CORE_A_BUTTON");
+        if (!row.opens.empty()) { // as the list's `option` row: open its screen (back lands on this entry again)
+            const auto target = host_settings().find(row.opens);
+            if (target < 0) return false;
+            host_stack_.push_back(screen_);
+            screen_ = kHostScreen + target;
+            grid_selection_ = 0;
+            events.push_back("GameSettings open " + host_settings().screens[static_cast<std::size_t>(target)].title);
+            queue_state(1);
+            return false;
+        }
+        const std::string title = row.title;
+        const auto activate = row.activate; // a copy: the callback may rebuild the registry
+        activate();
+        events.push_back("GameSettings host row " + title + " selected");
+        return false;
+    }
+    default: return false;
+    }
+}
 void OptionsScreen::update(double seconds) {
     RetailScreen::update(seconds);
     if (calibration_ && calibration_->is_open()) calibration_->update(seconds);
@@ -977,7 +1100,7 @@ void OptionsScreen::update(double seconds) {
         queue_state(1);
     } else if (host.values_revision != host_values_revision_ && RetailScreen::is_open()) {
         host_values_revision_ = host.values_revision;
-        if (screen_ >= kHostScreen && screen_ < kHostEntry) queue_state(50); // the values again, the cursor kept
+        if (screen_ >= kHostScreen && screen_ < kHostEntry) { queue_state(50); retitle(); } // the values again (and a title that follows them), the cursor kept
     }
 }
 void OptionsScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
@@ -985,7 +1108,8 @@ void OptionsScreen::render(std::vector<render::UiVertex>& v, std::vector<render:
         calibration_->render(v, b); // state 51 is pushed over Options
         return;
     }
-    if (!grid_screen()) render_list(v, b); // a grid screen (two columns) is drawn by the host (PauseMenuHost::render_options_grid)
+    // a grid screen (two columns) and the Mods list are drawn by the host (PauseMenuHost::render_options_grid / render_mod_list)
+    if (!grid_screen() && !mod_list_screen()) render_list(v, b);
     if (text_popup && text_popup->is_open()) text_popup->render(v, b); // HOST: a typed row's entry, over the list
 }
 void OptionsScreen::render_list(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const {
@@ -1013,6 +1137,7 @@ bool OptionsScreen::input(FeInput in) {
     if (calibration_ && calibration_->is_open()) { if (calibration_->input(in)) calibration_->close(); return false; }
     if (text_popup && text_popup->is_open()) { if (text_popup->input(in)) text_popup->close(); return false; } // HOST: A accepts, B cancels
     if (grid_screen()) return grid_input(in);
+    if (mod_list_screen()) return mod_list_input(in);
     return RetailScreen::input(in);
 }
 int OptionsScreen::row_at(int index) const {
@@ -1045,6 +1170,44 @@ int OptionsScreen::row_at(int index) const {
     if (i < after + n) return kHostEntry + listed[i - after];
     return at(i - n);
 }
+std::vector<std::string> OptionsScreen::host_titles() const {
+    std::vector<std::string> out;
+    const auto& host = host_settings();
+    if (screen_ < kHostScreen || screen_ >= kHostEntry) return out;
+    const auto k = static_cast<std::size_t>(screen_ - kHostScreen);
+    if (k < host.screens.size()) for (const auto& r : host.screens[k].rows) out.push_back(r.shown_title());
+    return out;
+}
+void OptionsScreen::note_title(int index, const std::string& title) {
+    if (index < 0) return;
+    if (titles_screen_ != screen_ || index == 0) { titles_drawn_.clear(); titles_screen_ = screen_; } // (the movie asks 0, 1, .. in order)
+    if (titles_drawn_.size() <= static_cast<std::size_t>(index)) titles_drawn_.resize(static_cast<std::size_t>(index) + 1);
+    titles_drawn_[static_cast<std::size_t>(index)] = title;
+}
+void OptionsScreen::retitle() {
+    if (titles_screen_ != screen_ || !player()) return;
+    const auto now = host_titles();
+    for (std::size_t i = 0; i < now.size() && i < titles_drawn_.size(); ++i) {
+        const std::string old = titles_drawn_[i];
+        if (old.empty() || old == now[i]) continue;
+        titles_drawn_[i] = now[i];
+        // only a title no other row of the screen shows (the movie's title fields are found by their text)
+        if (std::count(titles_drawn_.begin(), titles_drawn_.end(), old) != 0) continue;
+        if (std::count(now.begin(), now.end(), old) != 0) continue;
+        if (const auto k = static_cast<std::size_t>(screen_ - kHostScreen); k < host_settings().screens.size() && host_settings().screens[k].title == old) continue;
+        std::u16string wide_old = literal_utf16(old), wide_new = literal_utf16(now[i]);
+        wide_old.erase(0, 1);
+        wide_new.erase(0, 1);
+        const std::string raw = "#" + now[i];
+        // (the instances are the player's own, mutable: the walk is const only)
+        const auto walk = [&](auto& self, const AptInstance& at) -> void {
+            if (at.is_text() && at.text() == wide_old) const_cast<AptInstance&>(at).set_field_text(raw, wide_new, "script");
+            at.for_each_child([&](const AptInstance& c) { self(self, c); });
+        };
+        walk(walk, player()->root());
+        events.push_back("GameSettings host row " + old + " retitled " + now[i]);
+    }
+}
 const HostSettingRow* OptionsScreen::host_row_of(int row) const {
     const auto& host = host_settings();
     if (row >= kHostRow) {
@@ -1061,6 +1224,7 @@ void OptionsScreen::on_open() { // OnEnter 0x8260BF58 (+68 = 0) and intro comple
     screen_ = 0;
     selection_ = -1;
     grid_selection_ = 0;
+    mod_list_selection_ = 0;                   // ==== mods list ====
     host_stack_.clear();                       // HOST
     host_revision_ = host_settings().revision; // HOST
     host_values_revision_ = host_settings().values_revision;
@@ -1112,6 +1276,7 @@ void OptionsScreen::change(int row, int direction) { // ReceiveInput 0x8260C258,
         if (change) change(direction);
         events.push_back("GameSettings host row " + title + " changed");
         queue_state(50);
+        retitle(); // (a row whose title follows the setting just changed: the Weather mod's Weather Intensity / Wetness)
         return;
     }
     switch (row) {
@@ -1235,7 +1400,7 @@ std::optional<AptValue> OptionsScreen::native(std::string_view object, std::stri
     if (const auto* r = host_row_of(row); r && (r->activate || r->typed)) { // HOST: a row that acts on A, or a typed value: retail `option`
         // a typed value is a `selector` (its value under the title, refreshed in place like the other values); an action an `option`
         if (method == "GameSettings_GetOptionType") return AptValue::of(r->typed ? "selector" : "option");
-        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#" + r->title);
+        if (method == "GameSettings_GetOptionTitle") { note_title(index, r->shown_title()); return AptValue::of("#" + r->shown_title()); }
         if (method == "GameSettings_GetButtonHelpTextA") return AptValue::of("ID_COMMON_SELECT");
         if (method == "GameSettings_GetStringValue") return r->typed ? text(literal_utf16(r->text ? r->text() : std::string())) : AptValue::of("#");
         if (method == "GameSettings_GetValueDescription") return AptValue::of("#");
@@ -1263,7 +1428,7 @@ std::optional<AptValue> OptionsScreen::native(std::string_view object, std::stri
     }
     if (const auto* r = host_row_of(row); r && !r->opens.empty()) { // HOST: a row opening a screen (Mods > a mod): retail `option`
         if (method == "GameSettings_GetOptionType") return AptValue::of("option");
-        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#" + r->title);
+        if (method == "GameSettings_GetOptionTitle") { note_title(index, r->shown_title()); return AptValue::of("#" + r->shown_title()); }
         if (method == "GameSettings_GetButtonHelpTextA") return AptValue::of("ID_COMMON_SELECT");
         if (method == "GameSettings_GetStringValue" || method == "GameSettings_GetValueDescription") return AptValue::of("#");
         if (method == "GameSettings_GetIntegerValue") return AptValue::of(0);
@@ -1280,7 +1445,7 @@ std::optional<AptValue> OptionsScreen::native(std::string_view object, std::stri
     }
     if (const auto* r = host_row_of(row)) { // HOST: a mod's row (retail widgets: selector, slider; a label: a disabled `option`)
         if (method == "GameSettings_GetOptionType") return AptValue::of(r->label ? "option" : r->slider ? "slider" : "selector");
-        if (method == "GameSettings_GetOptionTitle") return AptValue::of("#" + r->title);
+        if (method == "GameSettings_GetOptionTitle") { note_title(index, r->shown_title()); return AptValue::of("#" + r->shown_title()); }
         if (method == "GameSettings_GetIntegerValue") return AptValue::of(r->number ? std::clamp(r->number(), 0, 10) : 0);
         if (method == "GameSettings_GetStringValue") {
             return text(literal_utf16(r->text ? r->text() : std::string()));

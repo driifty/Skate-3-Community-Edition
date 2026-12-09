@@ -147,6 +147,22 @@ SkaterModel load_skater_model(const std::filesystem::path& path) {
             if (std::abs(sum - 1.f) > 1e-3f) throw std::runtime_error("skater bundle: skin weights are not normalized");
             for (const auto j : skin.joints[i]) if (j >= joint_count) throw std::runtime_error("skater bundle: skin joint out of range");
         }
+        // ==== full characters ==== (full_character.hpp) the skeleton of its own: per joint driven (0 / 1) and its rest position
+        if (retail_skin && r.remaining() >= 8) {
+            char chunk[8]{};
+            r.bytes(chunk, sizeof chunk);
+            if (std::memcmp(chunk, "S3RST01", 8) != 0) throw std::runtime_error("skater bundle: trailing data");
+            skin.rest.resize(joint_count);
+            skin.driven.resize(joint_count);
+            for (std::uint32_t j = 0; j < joint_count; ++j) {
+                skin.driven[j] = r.scalar<std::uint8_t>();
+                if (skin.driven[j] > 1) throw std::runtime_error("skater bundle: bad driven flag");
+                for (auto& c : skin.rest[j]) {
+                    c = r.scalar<float>();
+                    if (!std::isfinite(c) || std::abs(c) > 100.f) throw std::runtime_error("skater bundle: bad rest position");
+                }
+            }
+        }
     }
     if (r.remaining()) throw std::runtime_error("skater bundle: trailing data");
     for (const auto i : out.indices)

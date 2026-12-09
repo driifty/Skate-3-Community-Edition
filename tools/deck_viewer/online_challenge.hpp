@@ -512,7 +512,10 @@ public:
                     spot_battle_join_ = true;
                 } else {
                     log.push_back("ONLINE_CHALLENGE no countdown / setup / reset handlers in " + challenge_.graph + ": no Infinite Rounds or join in play");
+                    // ==== QOL: the last run's two seconds ==== (the online graph has it; without that graph, the window alone)
+                    if (auto window = sm::spot_battle_last_run_graph(graph_)) runtime_graph = std::move(*window);
                 }
+                log.push_back(std::string("ONLINE_CHALLENGE the last run's 2 s after the timer: ") + (sm::last_run_window() ? "on" : "off ([dev] last_run_window)"));
             }
             infinite_rounds_ = spot_battle_join_ && option_infinite_rounds_;
             ended_ = end_pending_ = end_due_ = end_taken_ = parked_ = false;

@@ -78,6 +78,39 @@ Every item is drawn with the game's PBR shading, under the scene's sun and sky.
   recoloured in Edit Skater: their colours are their texture's.
 - **Picture size:** images are taken as they are, and the game scales them to at most 2048 pixels a side.
 
+## Full characters
+
+A full character replaces the whole skater with a model from one `.glb` in a pack: a new body, new proportions (tall, short, long
+arms), your own extra bones (a tail, ears, a cape). It is chosen in Edit Skater like the default skater.
+
+1. Open the **Full Character** panel and press **New Female** or **New Male**. It copies that skater's skeleton and body into a new
+   collection, "S3 Character" (the skater you spawned for items stays as it is, hidden).
+2. Reshape or replace the body. Delete the default meshes and model your own, or edit them. Each mesh needs UVs, and either an
+   Armature modifier on the skeleton with weights (Ctrl+P > With Automatic Weights) or a parent that is one of its bones (it then rides
+   that bone, rigidly).
+3. Change the proportions: the game's bones keep their names (the game animates them by name), so do not rename them, but you may
+   move them in Edit Mode (a longer thigh, a shorter arm). The game uses each bone's rest head position. A game bone must stay under
+   game bones.
+4. Add bones of your own, under a game bone (directly or under another bone of yours). They follow their parent rigidly: they are
+   not animated, so they suit a tail or a cape's anchor, not a limb of their own.
+5. Press **Check Character**. It lists what the game would refuse, and says how many game bones you moved and how many you added.
+   **Fix Bone Names** renames bones of yours with bad names; **Apply Transforms** bakes a moved or scaled skeleton or mesh.
+6. Name it and press **Export Character**: a `.sce` with `info.json`, `mod/<id>.glb` and a picture. Import it in the launcher
+   (Mods > Import SCE).
+
+The rules the game checks (Check Character tells you before you export):
+- One skeleton, at most 255 bones. Bone names are 1 to 48 letters, digits or `_`, and different ignoring capitals (Blender's
+  `Bone.001` is refused).
+- Every point has a bone weight (up to 4 are used, the heaviest), unless its mesh is parented to a bone.
+- Every mesh has UVs. At most 16 materials: the Principled BSDF's base colour, normal map, metallic, roughness, occlusion and
+  emission. The pictures go inside the `.glb`.
+- At most 250,000 points in all. A point counts again wherever its UV or sharp edge splits it, so it is more than Blender's vertex
+  count: Check counts it as the `.glb` will.
+- The skeleton and meshes must sit where the skater stands (the origin, facing -Y) with no location, rotation or scale of their own.
+
+Online: a character is sent to the other players only up to **50,000 points**. Above that, or if a player turned off Custom Meshes
+(Game Settings > Mods > Other), they see the default skater instead. You always see your own.
+
 ## Making the kit (maintainers)
 
 `tools/blender/build_cosmetic_kit.ps1` makes `build/skate3_cosmetic_tools.zip` from `tools/blender/skate3_cosmetic_tools`:
@@ -91,4 +124,5 @@ The skaters come from your own game files when the kit is packaged. `data/` is n
 
 To check it: `blender -b --factory-startup --python tools/blender/skate3_cosmetic_tools/tests_headless.py -- OUT_DIR
 build/game/viewer/assets/Release/skate3_cosmetics_tool.exe`. It spawns both skaters, makes a wristband, a cap, a septum ring and a tassel
-on a bone of its own, exports them, checks the pack, and has the game's tool read it.
+on a bone of its own, exports them, checks the pack, and has the game's tool read it. It then makes a full character (a leg bone moved, a
+bone added, a bad bone name reported), exports it and reads the `.glb` back.

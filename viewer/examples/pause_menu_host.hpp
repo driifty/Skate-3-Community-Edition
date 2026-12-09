@@ -14,6 +14,8 @@
 #include "skate3/assets/apt_renderer.hpp"
 #include "skate3/assets/host_graphics.hpp"
 #include "skate3/assets/hud_layout.hpp" // ==== Movable HUD ====
+#include "skate3/assets/custom_fonts.hpp" // ==== Custom Font ====
+#include "skate3/assets/font_raster.hpp"
 #include "ce_mods_icon.hpp"
 #include "ce_challenge_options_icon.hpp"
 #include "skate3/assets/other_panel_art.hpp" // ==== Game Settings > Mods > Other ==== the card's art
@@ -47,6 +49,7 @@
 #include "skate3/assets/custom_cosmetics.hpp" // ==== Custom Cosmetics ==== the items' thumbnails
 #include "skate3/assets/foreign_cosmetics.hpp" // ==== foreign cosmetics ==== Skate 2 / Skate 1 items' thumbnails
 #include "skate3/assets/host_settings.hpp" // ==== foreign cosmetics ==== the Filter popup is a host settings screen
+#include "skate3/assets/mod_icons.hpp" // ==== mods list ==== the launcher's mod pictures
 #include "skate3/assets/skate2_world.hpp" // ==== skate 2 world ==== find_skate2_data
 #include "skate3/assets/skate1_world.hpp" // ==== skate 1 world ==== location photos
 #include "skate3/assets/profile_save.hpp"
@@ -298,7 +301,187 @@ public:
     std::function<void(std::vector<render::UiVertex>&,std::vector<render::UiBatch>&)> host_overlay;
     std::function<bool()> host_overlay_mouse; // a host_overlay screen is up that takes the mouse: the cursor shown, a Mouse Lock let go (main.cpp)
     std::function<bool()> host_overlay_only;  // ==== TAS scrubbing ==== the picture is an earlier tick's: no live HUD, menus or menu blur over it
-    const assets::AptFontBinding* fe_font(std::string_view name) const { const auto it=pause_fonts.find(std::string(name)); return it==pause_fonts.end()?nullptr:&it->second; }
+    // (==== Custom Font ==== the player's font of that name first, at the menu size)
+    const assets::AptFontBinding* fe_font(std::string_view name) const {
+        if(const auto* custom=assets::custom_font(name,false))return custom;
+        const auto it=pause_fonts.find(std::string(name)); return it==pause_fonts.end()?nullptr:&it->second; }
+    // ==== Custom Font ==== (assets/custom_fonts.hpp) the mod's request drawn into atlases of this table (three fixed slots: the body
+    // font, its blurred copy for the Glow / Shadow styles, the title font) and published as a binding for each of the game's font names,
+    // one set for HUD movies and one for menus. The kind of a name is the atlas its game binding draws from: Futura Overprint's =
+    // the title font; Futura Shadow's / Futura Glow's (FuturaOuterGlow aliases the shadow atlas) = the blurred body; the rest = the
+    // body. Each binding keeps the game's size: k = the game font's capital height / the custom font's (k_of: unpadded letters), its
+    // scale the game's x k x the size, its ascent and line height the game's / k (text sits and spaces as before; the letters are
+    // the custom font's). The game's picture glyphs (U+00AB the skate. logo, U+00BB a bolt) are copied into the custom atlases.
+    // Without a custom font but a size other than 100 %: the game's binding at that size. True when the UI texture table changed
+    // (the caller uploads it).
+    struct CustomFontFile { std::filesystem::path path; std::filesystem::file_time_type time{}; std::optional<assets::RasterFont> raster; std::string error; };
+    CustomFontFile custom_body_file_, custom_title_file_;
+    std::uint64_t custom_font_revision_ = 0;
+    std::array<std::optional<std::uint32_t>, 3> custom_font_slots_{};
+    const assets::RasterFont* custom_raster(CustomFontFile& file, const std::filesystem::path& path) {
+        if (path.empty()) return nullptr;
+        std::error_code ec;
+        const auto time = skate3::io::last_write_time(path, ec);
+        if (file.path != path || file.time != time || (!file.raster && file.error.empty())) {
+            file = {path, time, std::nullopt, {}};
+            file.raster = assets::rasterize_font(path, &file.error);
+            if (file.raster)
+                std::cout << "CUSTOM_FONT " << path.filename().string() << ": \"" << file.raster->family << "\", " << file.raster->metrics.glyphs.size()
+                          << " glyphs at " << file.raster->em << " px an em\n";
+            else std::cout << "CUSTOM_FONT " << file.error << '\n';
+        }
+        return file.raster ? &*file.raster : nullptr;
+    }
+    std::uint32_t custom_font_slot(std::size_t which, assets::SkateTexture texture) {
+        auto& slot = custom_font_slots_[which];
+        texture.name = "custom_font_" + std::to_string(which); // the same slot each time: a new font replaces the last one's pixels
+        if (!slot) slot = add_texture(std::move(texture));
+        else pause_textures[*slot] = std::move(texture);
+        return *slot;
+    }
+    bool update_custom_fonts() {
+        const auto& request = assets::custom_font_request();
+        if (request.revision == custom_font_revision_) return false;
+        custom_font_revision_ = request.revision;
+        if (!request.changes_anything()) {
+            if (assets::custom_fonts()) std::cout << "CUSTOM_FONT the game's own fonts again\n";
+            assets::set_custom_fonts(nullptr);
+            assets::set_custom_font_status({});
+            return false;
+        }
+        std::string status;
+        const auto* body = custom_raster(custom_body_file_, request.body);
+        if (!request.body.empty() && !body) status = custom_body_file_.error;
+        const assets::RasterFont* title = nullptr;
+        if (!request.title_game) {
+            title = request.title.empty() ? body : custom_raster(custom_title_file_, request.title);
+            if (!request.title.empty() && !title && status.empty()) status = custom_title_file_.error;
+        }
+        const auto game = [&](const char* name) -> const assets::AptFontBinding* { const auto it = pause_fonts.find(name); return it == pause_fonts.end() ? nullptr : &it->second; };
+        const auto* overprint = game("Futura Overprint");
+        const auto* shadow = game("Futura Shadow");
+        const auto* glow = game("Futura Glow");
+        const auto unit_scale = [](const assets::AptFontBinding& b) -> std::array<float, 2> { // the game's scale at a text height of 1
+            if (b.native_layout) return {b.native_layout->scale_x, b.native_layout->scale_y};
+            const auto& f = b.metrics;
+            const float em = f.size > 0.f ? (f.weight >= 700.f ? f.size - 1.f : f.size) * 96.f / 72.f : std::max(1.f, f.line_height);
+            return {1.f / em, 1.f / em};
+        };
+        const auto cap = [](const assets::AptBitmapFont& f) {
+            const auto* g = f.mapped_glyph(u'H');
+            return g && g->height > 0.f ? g->height : std::max(1.f, f.ascent * .7f);
+        };
+        // a game binding's kind: the atlas it draws from (Futura Overprint's = the title font, Futura Shadow's / Futura Glow's = the
+        // blurred body, the rest the body)
+        const auto is_title_font = [&](const assets::AptFontBinding& retail) { return overprint && retail.atlas.slot == overprint->atlas.slot; };
+        const auto is_blur_font = [&](const assets::AptFontBinding& retail) {
+            return !is_title_font(retail) && ((shadow && retail.atlas.slot == shadow->atlas.slot) || (glow && retail.atlas.slot == glow->atlas.slot)); };
+        // k: the game font's capital height / the custom font's, both without padding. Futura Shadow pads each glyph about 5 px with
+        // the same advances (its H 33 x 40, Futura Std Medium's 22 x 29), as the blurred copy pads 6: for those the letters' own
+        // heights (Futura Std Medium's and the custom font's), so the glow and shadow sit exactly on the letters.
+        const auto* medium_font = game("Futura Std Medium");
+        const auto k_of = [&](const assets::AptFontBinding& retail, const assets::RasterFont& raster) {
+            return cap(is_blur_font(retail) && medium_font ? medium_font->metrics : retail.metrics) / cap(raster.metrics); };
+        // The atlases as drawn (0 the body, 1 its blurred copy, 2 a title font of its own), and the game's picture glyphs copied in
+        // below their last row: U+00AB is the skate. logo in the game's Futura (skate.Feed, skate.Profile ...) and U+00BB a lightning
+        // bolt, which no font has. Each game font's own glyph, resized by 1 / k (k = its capital height / the custom font's) so it
+        // comes out the game's size; mapped in that font's bindings below.
+        std::array<assets::SkateTexture, 3> atlas{};
+        std::array<int, 3> free_y{}, free_x{2, 2, 2}, row_h{};
+        const auto bottom = [](const assets::AptBitmapFont& f) { float y = 0.f; for (const auto& [id, g] : f.glyphs) y = std::max(y, g.v + g.height); return static_cast<int>(std::ceil(y)) + 3; };
+        if (body) { atlas[0] = body->atlas; atlas[1] = body->glow; free_y[0] = bottom(body->metrics); free_y[1] = bottom(body->glow_metrics); }
+        if (title && title != body) { atlas[2] = title->atlas; free_y[2] = bottom(title->metrics); }
+        std::map<std::uint32_t, std::vector<std::pair<std::uint16_t, assets::AptGlyph>>> symbols; // by the game font's atlas slot
+        for (const auto& [name, retail] : pause_fonts) {
+            const bool is_title = is_title_font(retail), is_blur = is_blur_font(retail);
+            const assets::RasterFont* raster = is_title ? title : body;
+            if (!raster || symbols.contains(retail.atlas.slot) || retail.atlas.slot >= pause_textures.size()) continue;
+            auto& out = symbols[retail.atlas.slot];
+            const std::size_t to = is_blur ? 1 : is_title && title != body ? 2 : 0;
+            const float k = k_of(retail, *raster);
+            const auto& from = pause_textures[retail.atlas.slot];
+            auto& dst = atlas[to];
+            for (const std::uint16_t code : {std::uint16_t(0x00AB), std::uint16_t(0x00BB)}) {
+                const auto* g = retail.metrics.mapped_glyph(code);
+                if (!g || g->width < 1.f || g->height < 1.f || k <= 0.f || from.rgba.size() < std::size_t(from.width) * from.height * 4) continue;
+                const int w = std::max(1, static_cast<int>(std::lround(g->width / k))), h = std::max(1, static_cast<int>(std::lround(g->height / k)));
+                if (free_x[to] + w + 2 > static_cast<int>(dst.width)) { free_x[to] = 2; free_y[to] += row_h[to] + 3; row_h[to] = 0; }
+                if (free_y[to] + h + 2 > static_cast<int>(dst.height) || w + 4 > static_cast<int>(dst.width)) continue; // no room: the font's own
+                const float x0 = g->u, y0 = g->v, x1 = g->u + g->width - 1.f, y1 = g->v + g->height - 1.f;
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x) { // bilinear, inside the glyph's own box
+                        const float sx = std::clamp(x0 + (x + .5f) * g->width / w - .5f, x0, x1), sy = std::clamp(y0 + (y + .5f) * g->height / h - .5f, y0, y1);
+                        const int ix = static_cast<int>(sx), iy = static_cast<int>(sy);
+                        const int jx = std::min(ix + 1, static_cast<int>(x1)), jy = std::min(iy + 1, static_cast<int>(y1));
+                        const float fx = sx - ix, fy = sy - iy;
+                        const auto at = [&](int px, int py, int ch) { return static_cast<float>(from.rgba[(std::size_t(py) * from.width + std::size_t(px)) * 4 + std::size_t(ch)]); };
+                        for (int ch = 0; ch < 4; ++ch) {
+                            const float v = (at(ix, iy, ch) * (1.f - fx) + at(jx, iy, ch) * fx) * (1.f - fy) + (at(ix, jy, ch) * (1.f - fx) + at(jx, jy, ch) * fx) * fy;
+                            dst.rgba[(std::size_t(free_y[to] + y) * dst.width + std::size_t(free_x[to] + x)) * 4 + std::size_t(ch)] = static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.f, 255.f)));
+                        }
+                    }
+                assets::AptGlyph copy = *g;
+                copy.u = static_cast<float>(free_x[to]);
+                copy.v = static_cast<float>(free_y[to]);
+                copy.width = static_cast<float>(w);
+                copy.height = static_cast<float>(h);
+                copy.advance = g->advance / k;
+                copy.x_offset = g->x_offset / k;
+                copy.y_offset = g->y_offset / k;
+                out.emplace_back(code, copy);
+                free_x[to] += w + 3;
+                row_h[to] = std::max(row_h[to], h);
+            }
+        }
+        bool table = false;
+        std::uint32_t body_slot = 0, glow_slot = 0, title_slot = 0;
+        if (body) { body_slot = custom_font_slot(0, std::move(atlas[0])); glow_slot = custom_font_slot(1, std::move(atlas[1])); table = true; }
+        if (title) { title_slot = title == body ? body_slot : custom_font_slot(2, std::move(atlas[2])); table = true; }
+        auto set = std::make_shared<assets::CustomFontSet>();
+        set->body = body != nullptr;
+        float label_k = 1.f; // the world labels' (custom_label_scale): the body font against Futura Std Medium
+        if (const auto* medium = game("Futura Std Medium"); medium && body) label_k = cap(medium->metrics) / cap(body->metrics);
+        assets::set_custom_label_scale(label_k);
+        for (const auto& [name, retail] : pause_fonts) {
+            const bool is_title = is_title_font(retail);
+            const bool is_blur = is_blur_font(retail);
+            const assets::RasterFont* raster = is_title ? title : body;
+            for (const bool hud : {true, false}) {
+                const float size = std::clamp(hud ? request.hud_size : request.menu_size, .25f, 4.f);
+                if (!raster && size == 1.f) continue; // the game's binding as it is
+                assets::AptFontBinding b = retail;
+                const auto unit = unit_scale(retail);
+                float k = 1.f;
+                if (raster) {
+                    const auto& metrics = is_blur ? raster->glow_metrics : raster->metrics;
+                    k = k_of(retail, *raster);
+                    b.metrics = metrics;
+                    b.metrics.size = retail.metrics.size;
+                    b.metrics.weight = retail.metrics.weight;
+                    b.metrics.ascent = retail.metrics.ascent / k;
+                    b.metrics.line_height = retail.metrics.line_height / k;
+                    const auto& drawn = is_blur ? raster->glow : raster->atlas;
+                    b.atlas = {is_blur ? glow_slot : is_title ? title_slot : body_slot, drawn.width, drawn.height};
+                    if (const auto found = symbols.find(retail.atlas.slot); found != symbols.end())
+                        for (const auto& [code, glyph] : found->second) { // the game's picture glyphs (above)
+                            const auto id = static_cast<std::int32_t>(0x10000 + code);
+                            b.metrics.glyphs.insert_or_assign(id, glyph);
+                            b.metrics.character_map.insert_or_assign(code, id);
+                        }
+                }
+                const float ox = retail.native_layout ? retail.native_layout->offset_x / k : 0.f, oy = retail.native_layout ? retail.native_layout->offset_y / k : 0.f;
+                b.native_layout = assets::AptFontLayout{unit[0] * k * size, unit[1] * k * size, ox, oy};
+                (hud ? set->hud : set->menu).insert_or_assign(name, std::move(b));
+            }
+        }
+        std::cout << "CUSTOM_FONT body " << (body ? body->family : std::string("the game's")) << ", titles "
+                  << (request.title_game ? std::string("the game's") : title ? title->family : std::string("the game's")) << ", HUD "
+                  << static_cast<int>(std::lround(request.hud_size * 100.f)) << " %, menus " << static_cast<int>(std::lround(request.menu_size * 100.f))
+                  << " %: " << set->hud.size() << " HUD / " << set->menu.size() << " menu bindings" << (status.empty() ? std::string() : " (" + status + ")") << '\n';
+        assets::set_custom_fonts(set->hud.empty() && set->menu.empty() ? nullptr : std::move(set));
+        assets::set_custom_font_status(status);
+        return table;
+    }
     std::optional<std::u16string> localize(std::string_view key) const { return pause_localization?pause_localization->find(key):std::nullopt; }
     // A texture for world passes that share the APT table (visual-indicator ribbons); by name, added once. If this
     // extends an already-uploaded table, the caller must upload the changed table before drawing it.
@@ -1627,7 +1810,7 @@ public:
     // ==== demo files v2: Party Play ==== switches pinned for this process (--party-flag KEY=0|1: a played demo's header), over the storage
     static std::map<std::string,bool>& party_flag_overrides(){static std::map<std::string,bool> overrides;return overrides;}
     // ==== Better Party Play ==== one of the mod's switches ("b:0|1"): "countdown" (the 3-2-1 kept, off unless switched on), "press_a"
-    // (the ready screen between turns, on unless switched off). `fallback` when the key is not stored.
+    // (the ready screen between turns, on unless switched off), "show_boxes" (a Spot Battle's scoring boxes drawn, off unless switched on). `fallback` when the key is not stored.
     static bool party_flag(const std::string& key,bool fallback){
         if(const auto o=party_flag_overrides().find(key);o!=party_flag_overrides().end())return o->second; // a played demo's (--party-flag)
         const auto all=read_party_storage();const auto it=all.find(key);
@@ -1648,7 +1831,37 @@ public:
     bool in_crossbar()const{return pause_fe->in_crossbar();}
     void open_spawn_picker(){pause_fe->open_spawn_picker();}
     void toggle() { pause_fe->toggle(); }
-    void update_for_test(double seconds){pause_fe->update(seconds);update_name_box_preview(seconds);}
+    void update_for_test(double seconds){update_custom_fonts();pause_fe->update(seconds);update_name_box_preview(seconds);}
+    // test hook (mods_check): one frame of the now-playing card alone, as render() draws it (==== Movable HUD ==== its place)
+    void now_playing_frame_for_test(double seconds,std::vector<render::UiVertex>& v,std::vector<render::UiBatch>& b){
+        if(chyron){chyron->update(seconds);chyron->render(v,b);}}
+    // ==== mods list ==== (render_mod_list below)
+    float ui_width() const { const auto s=assets::apt_screen(); return s.width&&s.height?720.f*static_cast<float>(s.width)/static_cast<float>(s.height):1280.f; }
+    void set_mod_list_icons(bool icons,std::function<void(bool)> save){if(mods_)mods_->set_mod_list_icons(icons,std::move(save));}
+    // The mouse on the list (UI units, 720 high; from main.cpp before frame()): over an entry highlights it once the cursor moves, a click
+    // opens it, the wheel scrolls a line a notch, the buttons at the bottom and the scroll arrows click. Hit boxes are last frame's.
+    void mods_mouse(std::optional<std::array<float,2>> at,bool down,float wheel){
+        const bool pressed=down&&!mods_mouse_down_;
+        mods_mouse_down_=down;
+        bool moved=at&&(!mods_mouse_at_||std::abs((*at)[0]-(*mods_mouse_at_)[0])+std::abs((*at)[1]-(*mods_mouse_at_)[1])>.5f);
+        mods_mouse_at_=at;
+        if(!mods_||!mods_layout_.shown||!pause_fe->active()||!mods_->mod_list())return;
+        if(wheel!=0.f){mods_scroll_-=wheel>0.f?std::max(1,static_cast<int>(std::lround(wheel))):-std::max(1,static_cast<int>(std::lround(-wheel)));mods_scroll_by_mouse_=true;moved=false;}
+        if(!at)return;
+        const auto inside=[&](const std::array<float,4>& r){return (*at)[0]>=r[0]&&(*at)[0]<=r[2]&&(*at)[1]>=r[1]&&(*at)[1]<=r[3];};
+        for(const auto& [index,box]:mods_layout_.entries)if(inside(box)){
+            if(moved||pressed)mods_->mod_list_hover(index);
+            if(pressed)mods_->mod_list_open(index);
+            return;}
+        if(!pressed)return;
+        for(const auto& [what,box]:mods_layout_.buttons)if(inside(box)){
+            if(what=="A")input(assets::FeInput::select);
+            else if(what=="Y")mods_->mod_list_toggle_view();
+            else if(what=="B")input(assets::FeInput::back);
+            else if(what=="up"){--mods_scroll_;mods_scroll_by_mouse_=true;}
+            else if(what=="down"){++mods_scroll_;mods_scroll_by_mouse_=true;}
+            return;}
+    }
     void input(assets::FeInput key){
         if(searching()){if((key==assets::FeInput::select||key==assets::FeInput::back)&&search_entry_->input(key))search_entry_->close();return;} // ==== menu search ====
         pause_fe->input(key);}
@@ -1674,6 +1887,8 @@ public:
     // are the FE input events the crossbar and challenge map states handle.
     void frame(DebugViewer& viewer, WORD buttons, double dt) {
         using assets::FeInput;
+        if(update_custom_fonts())upload(viewer); // ==== Custom Font ==== a new font's atlases into the UI texture table
+        update_mod_icons(viewer); // ==== mods list ==== the entries' icons (uploads when new ones were made)
         if(!deferred_.empty()){auto run=std::move(deferred_);deferred_.clear();for(auto& f:run)f();}
         if(party_setup_)for(const auto& line:std::exchange(party_setup_->events,{}))std::cout<<"PARTY_PLAY "<<line<<'\n'; // ==== Party Play setup ====
         if(park_popup_elapsed_&&park_popup_&&pause_fe->current_screen()==park_popup_.get()){ // PopupWait::elapsed (the owner closes it)
@@ -1906,7 +2121,10 @@ public:
         const bool host_only=host_overlay_only&&host_overlay_only()&&!loading_outro;
         if(host_only){pause_vertices.clear();pause_batches.clear();}
         if(host_overlay&&!loading_outro)host_overlay(pause_vertices,pause_batches); // ==== TAS ==== the TAS tools' status bar and graph editor (tas/tas_screen.hpp)
-        if(pause_fe->active()&&!loading_outro)render_options_grid(); // ==== Game Settings > Mods > Other ==== a two-column host screen
+        if(pause_fe->active()&&!loading_outro){
+            render_options_grid(); // ==== Game Settings > Mods > Other ==== a two-column host screen
+            render_mod_list();}    // ==== mods list ==== Game Settings > Mods
+        else mods_layout_={};
         update_name_box_preview(dt); // ==== online name colour boxes ==== the leaderboard beside HUD Colours' page
         if(!loading_outro)render_name_box_preview();
         if(pause_fe->active()&&!loading_outro&&party_setup_&&party_setup_->is_open()){ // ==== Party Play setup ==== the page, a name's entry over it
@@ -1981,6 +2199,7 @@ public:
         if (!pause_fe->active() && !loading_outro && !boot_black_ && !movie_overlay_) {
             render_lamp_editor(assets::lamp_editor_panel());
             render_hud_layout_editor(assets::hud_editor_view()); // ==== Movable HUD ==== Edit Layout
+            render_plugin_overlay(); // ==== plugins ==== a plugin mod's line and cross (First Person Bhop)
         }
         if(controller_only_){pause_vertices.clear();pause_batches.clear();draw_controller_cam();} // ==== controller cam ==== a video with no HUD
         viewer.set_ui_frame(pause_vertices,pause_batches);
@@ -2246,6 +2465,9 @@ private:
                 pause_fonts.insert_or_assign(value("AptName").text(),std::move(binding));
             }
         }
+        // ==== Custom Font ==== a set published by the last scene's host names atlas slots of its own table: none until this host's
+        // first frame draws the request into its own (update_custom_fonts)
+        assets::set_custom_fonts(nullptr);
         std::unordered_map<std::string,std::shared_ptr<assets::AptMovieContext>> movie_cache;
         std::function<std::shared_ptr<assets::AptMovieContext>(const std::string&)> load_movie;
         // ==== replay-camera-menu ==== a movie the base front end does not have is read straight from the installed DLC packs'
@@ -3413,10 +3635,10 @@ private:
     // Keycaps and their labels in a row: at the top right (`right`) or the top left, `top` down from the screen's top (720 units)
     void draw_key_hints(const std::vector<std::pair<std::string,std::string>>& hint_items,bool right,float top){
         if(hint_items.empty())return;
-        const auto font=pause_fonts.find("Futura Std Medium");
-        if(font==pause_fonts.end())return;
-        const auto& metrics=font->second.metrics;
-        const auto& atlas=font->second.atlas;
+        const auto* font=fe_font("Futura Std Medium"); // (==== Custom Font ==== the player's first)
+        if(!font)return;
+        const auto& metrics=font->metrics;
+        const auto& atlas=font->atlas;
         const auto screen=assets::apt_screen();
         if(!atlas.width||!atlas.height||!screen.width||!screen.height)return;
         const float width=720.f*screen.width/screen.height;
@@ -3474,10 +3696,10 @@ private:
     }
     void draw_hud_label(std::string_view label, float left, float top, float line_height, bool add_shadow = false,
                         float opacity = 1.f) {
-        const auto font = pause_fonts.find("Futura Std Medium");
-        if (font == pause_fonts.end()) return;
-        const auto& metrics = font->second.metrics;
-        const auto& atlas = font->second.atlas;
+        const auto* font = fe_font("Futura Std Medium"); // (==== Custom Font ==== the player's first)
+        if(!font)return;
+        const auto& metrics = font->metrics;
+        const auto& atlas = font->atlas;
         const auto screen = assets::apt_screen();
         if (!atlas.width || !atlas.height || !screen.width || !screen.height) return;
 
@@ -3531,10 +3753,10 @@ private:
     void render_settings_grid(const assets::SettingsGrid& shown){
         const auto* grid=&shown;
         if(grid->cells.empty())return;
-        const auto font=pause_fonts.find("Futura Std Medium");
-        if(font==pause_fonts.end())return;
-        const auto& metrics=font->second.metrics;
-        const auto& atlas=font->second.atlas;
+        const auto* font=fe_font("Futura Std Medium"); // (==== Custom Font ==== the player's first)
+        if(!font)return;
+        const auto& metrics=font->metrics;
+        const auto& atlas=font->atlas;
         const auto screen=assets::apt_screen();
         if(!atlas.width||!atlas.height||!screen.width||!screen.height)return;
         const float width=720.f*screen.width/screen.height;
@@ -3588,7 +3810,7 @@ private:
                     at+=g->advance*sc;}}
             const auto count=static_cast<std::uint32_t>(pause_vertices.size())-first;
             if(count)pause_batches.push_back({first,count,false});};
-        const auto text=[&](std::string_view s,float pen,float top,float line_height,const Rgba& c,bool shadow){text_face(font->second,s,pen,top,line_height,c,shadow);};
+        const auto text=[&](std::string_view s,float pen,float top,float line_height,const Rgba& c,bool shadow){text_face(*font,s,pen,top,line_height,c,shadow);};
         // ---- layout (a 720-high screen)
         const bool placed=std::any_of(grid->cells.begin(),grid->cells.end(),[](const auto& c){return c.column>=0&&c.line>=0;});
         int columns=std::max(1,grid->columns);const int count=static_cast<int>(grid->cells.size());int lines=(count+columns-1)/columns;
@@ -3753,6 +3975,433 @@ private:
             x+=advance(h.label,22.f/std::max(1.f,metrics.line_height))+hint_gap;
         }
     }
+    // ==== mods list ==== (user, 2026-12-08: "right time to make a ui overhaul for the mods list, so this as the bg", "this is how its gonna
+    // look 1 way, also have just a icon list with a simular design language keep mods at the tops, clicking them should open the settings
+    // pages like it does atm use the icons from the launcher for the ones here", "dont copy it indetically this is based of the games
+    // rendering of other things so follow that closer than following my exact image") Game Settings > Mods, drawn by the host while
+    // OptionsScreen::mod_list has it. The card is the Other page's (the user's background is that art with its middle cut out: three
+    // slices across, three bands down), the title in its top band. Dressed as the game dresses its own lists and boxes: the Futura menu
+    // font, the highlighted entry's text lit with its blue halo, the others dim blue, darker inset boxes (Edit Skater's description box),
+    // the game's button pictures on the cream. The highlighted entry also gets a thin lit frame with breaks in it and a soft glow (the
+    // user's picture; the sk8popup rules are broken lines too). HUD Colours: text the text swatch, halo / frame / arrows the glow swatch.
+    // The list: one wide card per entry (icon, name, the short description); the icons: a grid of the icons with the names under them
+    // and the highlighted mod's description in an inset box at the bottom. Mods start right under the title band.
+    // The entries' icons as UI textures (mod_icons.hpp), made when the Mods list's entries change (a new name or picture), uploaded then.
+    void update_mod_icons(DebugViewer& viewer){
+        bool added=false;
+        if(!mod_grain_){ // the cards' grain (mod_icons.hpp)
+            mod_grain_=assets::AptTextureBinding{add_texture(assets::mod_grain_texture(kModGrainSize,"ce_ui_grain")),kModGrainSize,kModGrainSize};
+            added=true;}
+        const auto& reg=assets::host_settings();
+        if(reg.revision==mod_icons_revision_){if(added)upload(viewer);return;}
+        mod_icons_revision_=reg.revision;
+        for(const auto& screen:reg.screens){
+            if(!screen.mod_list)continue;
+            for(const auto& row:screen.rows){
+                assets::ModListEntry e;
+                e.name=row.card.name.empty()?row.title:row.card.name;e.icon_file=row.card.icon_file;e.game_mod=row.card.game_mod;
+                const auto key=e.icon_key();
+                if(mod_icon_slots_.contains(key))continue;
+                auto texture=assets::mod_icon_texture(e,kModIconSize,"ce_mod_icon:"+key);
+                mod_icon_slots_[key]=assets::AptTextureBinding{add_texture(std::move(texture)),kModIconSize,kModIconSize};
+                added=true;
+            }
+        }
+        if(added){upload(viewer);std::cout<<"MODS_LIST icons "<<mod_icon_slots_.size()<<'\n';}
+    }
+    void render_mod_list(){
+        const auto view=mods_?mods_->mod_list():std::nullopt;
+        if(!view||view->entries.empty()){mods_layout_={};return;}
+        const auto* font=fe_font("Futura Std Medium"); // (==== Custom Font ==== the player's first)
+        if(!font)return;
+        const auto& metrics=font->metrics;
+        const auto& atlas=font->atlas;
+        const auto screen=assets::apt_screen();
+        if(!atlas.width||!atlas.height||!screen.width||!screen.height)return;
+        const float width=720.f*screen.width/screen.height;
+        using Rgba=std::array<float,4>;
+        const auto to_clip=[&](float px,float py,render::UiVertex& v){v.position[0]=2.f*px/width-1.f;v.position[1]=2.f*py/720.f-1.f;};
+        const auto vertex=[&](float px,float py,const Rgba& c,std::uint32_t texture=std::numeric_limits<std::uint32_t>::max(),float u=0.f,float v=0.f){
+            render::UiVertex out;to_clip(px,py,out);out.uv[0]=u;out.uv[1]=v;for(int i=0;i<4;++i)out.colour[i]=c[static_cast<std::size_t>(i)];out.texture=texture;pause_vertices.push_back(out);};
+        const auto batch=[&](std::uint32_t first){const auto n=static_cast<std::uint32_t>(pause_vertices.size())-first;if(n)pause_batches.push_back({first,n,false});};
+        const auto quad=[&](float x0,float y0,float x1,float y1,const Rgba& c,std::uint32_t texture=std::numeric_limits<std::uint32_t>::max(),std::array<float,4> uv={0.f,0.f,1.f,1.f}){
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            constexpr int corners[6][2]={{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+            for(const auto& k:corners)vertex(k[0]?x1:x0,k[1]?y1:y0,c,texture,k[0]?uv[2]:uv[0],k[1]?uv[3]:uv[1]);
+            batch(first);};
+        // a rounded box's outline (clockwise from the top left corner's end), `steps` points a corner
+        const auto rounded_outline=[](float x0,float y0,float x1,float y1,float radius,int steps){
+            std::vector<std::array<float,2>> outline;
+            const std::array<std::array<float,3>,4> arcs{{{x1-radius,y0+radius,-.5f},{x1-radius,y1-radius,0.f},{x0+radius,y1-radius,.5f},{x0+radius,y0+radius,1.f}}};
+            for(const auto& a:arcs)for(int k=0;k<=steps;++k){const float t=3.14159265f*(a[2]+.5f*static_cast<float>(k)/steps);
+                outline.push_back({a[0]+radius*std::cos(t),a[1]+radius*std::sin(t)});}
+            return outline;};
+        const auto round_box=[&](float x0,float y0,float x1,float y1,float radius,const Rgba& c){
+            const auto outline=rounded_outline(x0,y0,x1,y1,radius,6);
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            const float cx=.5f*(x0+x1),cy=.5f*(y0+y1);
+            for(std::size_t k=0;k<outline.size();++k){const auto& a=outline[k];const auto& b=outline[(k+1)%outline.size()];vertex(cx,cy,c);vertex(a[0],a[1],c);vertex(b[0],b[1],c);}
+            batch(first);};
+        const auto advance=[&](std::string_view s,float size){const float sc=size/std::max(1.f,metrics.line_height);float w=0.f;
+            for(const unsigned char ch:s)if(const auto* g=metrics.mapped_glyph(ch))w+=g->advance*sc;return w;};
+        // HUD Colours, as the settings grids: text the text swatch, the halo, the frame and the arrows the glow swatch (strength scales them)
+        const auto palette=assets::apt_hud_palette();
+        const std::uint32_t text_flags=palette.text>=0?(render::ui_recolour|render::ui_recolour_text):0u;
+        const std::uint32_t glow_flags=palette.glow>=0?(render::ui_recolour|render::ui_recolour_glow|render::ui_recolour_always):0u;
+        const float glow_strength=static_cast<float>(palette.glow_strength)/10.f;
+        const auto glow_tint=[&](Rgba c){if(glow_flags)render::recolour_ui_colour(c.data(),glow_flags);return c;};
+        std::uint32_t face_flags=text_flags;
+        const auto text=[&](std::string_view s,float pen,float top,float size,const Rgba& c,bool shadow){
+            const float sc=size/std::max(1.f,metrics.line_height);
+            const float baseline=top+metrics.ascent*sc;
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            for(int pass=shadow?0:1;pass<2;++pass){
+                const bool back=pass==0;const float offset=back?1.5f:0.f;float at=pen+offset;
+                for(const unsigned char ch:s){
+                    const auto* g=metrics.mapped_glyph(ch);
+                    if(!g)continue;
+                    if(g->width>0.f&&g->height>0.f){
+                        constexpr int corners[6][2]={{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
+                        for(const auto& k:corners){render::UiVertex v;
+                            to_clip(at+g->x_offset*sc+k[0]*g->width*sc,baseline+g->y_offset*sc+offset+k[1]*g->height*sc,v);
+                            v.uv[0]=(g->u+k[0]*g->width)/atlas.width;v.uv[1]=(g->v+k[1]*g->height)/atlas.height;v.texture=atlas.slot|(back?0u:face_flags);
+                            if(back){v.colour[0]=v.colour[1]=v.colour[2]=0.f;v.colour[3]=.7f*c[3];}else for(int i=0;i<4;++i)v.colour[i]=c[static_cast<std::size_t>(i)];
+                            pause_vertices.push_back(v);}}
+                    at+=g->advance*sc;}}
+            batch(first);};
+        // the game's highlighted text: a soft glow behind it, its letters drawn again faint and spread wide round it (wider and softer
+        // than render_settings_grid's halo, as the retail lists' lit row)
+        const auto glow_text=[&](std::string_view s,float pen,float top,float size,const Rgba& c){
+            face_flags=glow_flags;
+            constexpr float rings[4][2]{{1.5f,.13f},{3.5f,.08f},{6.f,.05f},{9.f,.03f}};
+            for(const auto& ring:rings)for(int k=0;k<8;++k){const float a=.785398163f*static_cast<float>(k);
+                text(s,pen+ring[0]*std::cos(a),top+ring[0]*std::sin(a),size,Rgba{c[0],c[1],c[2],ring[1]*glow_strength},false);}
+            face_flags=text_flags;};
+        const auto fitted=[&](const std::string& value,float size,float room){ // cut with "..." to the room
+            if(advance(value,size)<=room)return value;
+            std::string cut=value;
+            while(!cut.empty()&&advance(cut+"...",size)>room)cut.pop_back();
+            while(!cut.empty()&&cut.back()==' ')cut.pop_back();
+            return cut+"...";};
+        // words to `lines` lines of `room` (the last one cut with "..." when the rest does not fit)
+        const auto wrapped=[&](const std::string& value,float size,float room,int lines){
+            std::vector<std::string> out;std::string line;std::size_t i=0;
+            while(i<value.size()){
+                std::size_t j=value.find(' ',i);if(j==std::string::npos)j=value.size();
+                const std::string word=value.substr(i,j-i);
+                const std::string longer=line.empty()?word:line+" "+word;
+                if(!line.empty()&&advance(longer,size)>room){
+                    if(static_cast<int>(out.size())+1==lines){out.push_back(fitted(line+" "+value.substr(i),size,room));return out;}
+                    out.push_back(line);line=word;}
+                else line=longer;
+                i=j+1;}
+            if(!line.empty()){if(static_cast<int>(out.size())<lines)out.push_back(fitted(line,size,room));}
+            return out;};
+        // The highlight frame: a thin lit line round the box with breaks in it (on the top, right, bottom and left sides at fixed places),
+        // a soft glow either side of the line fading out (vertex colours), in the glow swatch.
+        // A rounded box's outline split finely (about every 2 units), each point with its outward normal (radial round the corners): the
+        // strips along it (the highlight frame, the cards' inner shadow) follow the box at any size.
+        struct Ring{std::vector<std::array<float,2>> points,normals;};
+        const auto ring=[&](float x0,float y0,float x1,float y1,float radius){
+            Ring r;
+            const auto outline=rounded_outline(x0,y0,x1,y1,radius,8);
+            const float cx=.5f*(x0+x1),cy=.5f*(y0+y1);
+            for(std::size_t k=0;k<outline.size();++k){
+                const auto& a=outline[k];const auto& b=outline[(k+1)%outline.size()];
+                const float len=std::hypot(b[0]-a[0],b[1]-a[1]);const int n=std::max(1,static_cast<int>(len/2.f));
+                for(int i=0;i<n;++i){const float t=static_cast<float>(i)/static_cast<float>(n);r.points.push_back({a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t});}}
+            for(const auto& p:r.points){ // outward: away from the box's inner rectangle (radial round the corners)
+                const float ix=std::clamp(p[0],x0+radius,x1-radius),iy=std::clamp(p[1],y0+radius,y1-radius);
+                float nx=p[0]-ix,ny=p[1]-iy;const float l=std::hypot(nx,ny);
+                if(l<1e-3f){nx=p[0]-cx;ny=p[1]-cy;const float l2=std::hypot(nx,ny);nx/=std::max(l2,1e-3f);ny/=std::max(l2,1e-3f);}else{nx/=l;ny/=l;}
+                r.normals.push_back({nx,ny});}
+            return r;};
+        const auto highlight_frame=[&](float x0,float y0,float x1,float y1,float radius){
+            const float w=x1-x0,h=y1-y0;
+            // the breaks: [from, to] along each side (x on top / bottom, y on the sides), as the user's picture has them
+            const auto in_break=[&](float px,float py){
+                constexpr float half=5.f;
+                const float top_x=x0+.62f*w,bottom_x=x0+.22f*w,left_y=y0+.2f*h,right_y=y0+.68f*h;
+                if(py<=y0+.5f&&std::abs(px-top_x)<half)return true;
+                if(py>=y1-.5f&&std::abs(px-bottom_x)<half)return true;
+                if(px<=x0+.5f&&std::abs(py-left_y)<half)return true;
+                if(px>=x1-.5f&&std::abs(py-right_y)<half)return true;
+                return false;};
+            const auto outline_ring=ring(x0,y0,x1,y1,radius); // finely split, so the breaks fall where they should
+            const auto& points=outline_ring.points;const auto& normals=outline_ring.normals;
+            const Rgba line=glow_tint({.44f,.74f,1.f,1.f}),glow=glow_tint({.12f,.55f,1.f,1.f});
+            const auto band=[&](float from,float to,float alpha_from,float alpha_to,const Rgba& c,bool broken){ // a strip along the outline between two offsets
+                const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+                for(std::size_t k=0;k<points.size();++k){
+                    const std::size_t m=(k+1)%points.size();
+                    const auto& p=points[k];const auto& q=points[m];
+                    if(broken&&in_break(.5f*(p[0]+q[0]),.5f*(p[1]+q[1])))continue;
+                    const auto& np=normals[k];const auto& nq=normals[m];
+                    const Rgba a{c[0],c[1],c[2],c[3]*alpha_from},b{c[0],c[1],c[2],c[3]*alpha_to};
+                    vertex(p[0]+np[0]*from,p[1]+np[1]*from,a);vertex(q[0]+nq[0]*from,q[1]+nq[1]*from,a);vertex(q[0]+nq[0]*to,q[1]+nq[1]*to,b);
+                    vertex(p[0]+np[0]*from,p[1]+np[1]*from,a);vertex(q[0]+nq[0]*to,q[1]+nq[1]*to,b);vertex(p[0]+np[0]*to,p[1]+np[1]*to,b);}
+                batch(first);};
+            const float g=std::max(.15f,glow_strength);
+            band(1.f,9.f,.42f*g,0.f,glow,false);   // the glow outside, unbroken
+            band(-1.f,-6.f,.22f*g,0.f,glow,false); // and a little inside
+            band(-.9f,.9f,1.f,1.f,line,true);       // the line, with its breaks
+        };
+        // (user, 2026-12-08: "make the internal of the cards a inner shadow like edit skater has its cards for items, looks alot better and
+        // add noise to any texture you make so it matches skate 3s uis") The grain: the UI's grain texture (mod_icons.hpp mod_grain_texture)
+        // over a rounded box, tiled at one texel a 720p pixel (user, 2026-12-08: "the noise needs to be rendered a lower res then scaled
+        // up as skate 3s hud is rendered at 720p so render the noise at 720p then bilinear up to whatever res"): a UI unit is a 720p pixel,
+        // the wrapped UI sampler is bilinear.
+        // (user, 2026-12-08: "reduce the opacity too to like 15%") the grain layer's opacity
+        constexpr float kGrainOpacity=.15f;
+        const auto grain=[&](float x0,float y0,float x1,float y1,float radius,float alpha){
+            if(!mod_grain_)return;
+            const float tile=static_cast<float>(kModGrainSize);
+            const auto outline=rounded_outline(x0,y0,x1,y1,radius,6);
+            const float cx=.5f*(x0+x1),cy=.5f*(y0+y1);
+            const Rgba c{1.f,1.f,1.f,alpha};
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            const auto put=[&](float px,float py){vertex(px,py,c,mod_grain_->slot,px/tile,py/tile);};
+            for(std::size_t k=0;k<outline.size();++k){const auto& a=outline[k];const auto& b=outline[(k+1)%outline.size()];put(cx,cy);put(a[0],a[1]);put(b[0],b[1]);}
+            const auto n=static_cast<std::uint32_t>(pause_vertices.size())-first;
+            if(n)pause_batches.push_back({first,n,true});};
+        // A card as Edit Skater draws its item cards: a box set into the panel, its inside shading darker towards the edges (most under the
+        // top edge, least over the bottom one), the grain over it.
+        const auto card=[&](float x0,float y0,float x1,float y1,float radius,const Rgba& fill){
+            round_box(x0,y0,x1,y1,radius,fill);
+            const auto r=ring(x0,y0,x1,y1,radius);
+            constexpr float depth=8.f;
+            const auto shade=[](const std::array<float,2>& n){return Rgba{0.f,0.f,0.f,.42f*std::clamp(1.f-.45f*n[1],.55f,1.45f)};};
+            constexpr Rgba clear{0.f,0.f,0.f,0.f};
+            const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+            for(std::size_t k=0;k<r.points.size();++k){
+                const std::size_t m=(k+1)%r.points.size();
+                const auto& p=r.points[k];const auto& q=r.points[m];const auto& np=r.normals[k];const auto& nq=r.normals[m];
+                const Rgba sp=shade(np),sq=shade(nq);
+                vertex(p[0],p[1],sp);vertex(q[0],q[1],sq);vertex(q[0]-nq[0]*depth,q[1]-nq[1]*depth,clear);
+                vertex(p[0],p[1],sp);vertex(q[0]-nq[0]*depth,q[1]-nq[1]*depth,clear);vertex(p[0]-np[0]*depth,p[1]-np[1]*depth,clear);}
+            batch(first);
+            grain(x0,y0,x1,y1,radius,kGrainOpacity);};
+        // the retail chevron (mArrowleft's bitmap, pointing right) turned to point up or down; a flat triangle when it did not load
+        const auto scroll_arrow=[&](float cx,float cy,bool up){
+            constexpr float size=16.f;
+            if(retail_arrow_left_){
+                const auto draw=[&](const assets::AptTextureBinding& b,float w,float h,float alpha){
+                    const float x0=cx-.5f*w,y0=cy-.5f*h,x1=cx+.5f*w,y1=cy+.5f*h;
+                    const Rgba c{1.f,1.f,1.f,alpha};const std::uint32_t t=b.slot|glow_flags;
+                    const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+                    // the texture's +u (the point) to screen up (or down): u from the bottom (or top), v across
+                    const auto put=[&](float px,float py){const float u=up?(y1-py)/(y1-y0):(py-y0)/(y1-y0),v=(px-x0)/(x1-x0);vertex(px,py,c,t,u,v);};
+                    put(x0,y0);put(x1,y0);put(x1,y1);put(x0,y0);put(x1,y1);put(x0,y1);
+                    batch(first);};
+                if(retail_arrow_glow_){const float s=size/static_cast<float>(std::max(1u,retail_arrow_left_->width));
+                    draw(*retail_arrow_glow_,s*static_cast<float>(retail_arrow_glow_->height),s*static_cast<float>(retail_arrow_glow_->width),.6f*std::max(.2f,glow_strength));}
+                draw(*retail_arrow_left_,size,size,1.f);
+            }else{
+                const Rgba c=glow_tint({.22f,.65f,1.f,1.f});const float d=up?-1.f:1.f;
+                const auto first=static_cast<std::uint32_t>(pause_vertices.size());
+                vertex(cx-8.f,cy-4.f*d,c);vertex(cx+8.f,cy-4.f*d,c);vertex(cx,cy+5.f*d,c);batch(first);
+            }};
+
+        // ---- the card (720-high units): the Other page's art at the user's width (1454 of its 2000 pixels: both ends, the middle cut out)
+        const bool art=other_panel_.has_value();
+        constexpr float art_w=2000.f,art_h=1301.f,art_top=150.f,art_foot=1180.f,card_art_w=1454.f;
+        constexpr float panel_w=640.f,margin=34.f;
+        const float s=panel_w/card_art_w,title_h=art_top*s,foot_h=(art_h-art_foot)*s;
+        const bool icons=view->icons;
+        const int count=static_cast<int>(view->entries.size());
+        // list: one card a line
+        constexpr float row_h=82.f,row_gap=8.f,pad_x=16.f,pad_y=8.f,icon_row=64.f;
+        // icons: columns of cells (icon, name in up to two lines), the description box under them (all of today's 13 in three rows)
+        constexpr int columns=5;
+        constexpr float icon_size=72.f,name_size=16.f,cell_gap=8.f,describe_h=56.f;
+        const float cell_w=(panel_w-2.f*pad_x)/static_cast<float>(columns),cell_h=icon_size+10.f+2.f*name_size+6.f;
+        // the card is as tall as the list needs, at most the screen less the margins; the icons use the same card
+        const float body_room=720.f-2.f*margin-title_h-foot_h-10.f-8.f-2.f*pad_y;
+        const int list_fit=std::max(1,static_cast<int>((body_room+row_gap)/(row_h+row_gap)));
+        const int list_shown=std::min(count,list_fit);
+        const float body_h=std::max(static_cast<float>(list_shown)*(row_h+row_gap)-row_gap,2.f*cell_h+cell_gap+describe_h+10.f)+2.f*pad_y;
+        const float panel_h=title_h+10.f+body_h+8.f+foot_h;
+        const float left=std::round(.5f*(width-panel_w)),top=std::round(.5f*(720.f-panel_h));
+        const float body_top=top+title_h+10.f,body_bottom=body_top+body_h;
+        constexpr Rgba cream{.84f,.80f,.70f,1.f},navy{.105f,.14f,.185f,.97f},title_bar{.075f,.095f,.125f,1.f},title_ink{.86f,.83f,.74f,1.f};
+        // the game's list colours (render/ui.hpp: item text 385570 / 70BBFF, values 0F4670 / 37A5FF): the highlighted name is 70BBFF under its
+        // halo (the retail lit item; HUD Colours swaps it as it swaps the game's own)
+        constexpr Rgba ink{.22f,.333f,.44f,1.f},ink_value{.06f,.275f,.44f,1.f},lit{.439f,.733f,1.f,1.f},lit_value{.216f,.647f,1.f,1.f};
+        if(art){
+            const float slice_w=.5f*card_art_w*s; // each end of the art, at its own scale
+            const float cut=.5f*card_art_w/art_w;   // its share of the texture's width
+            const auto band=[&](float y0,float y1,float v0,float v1){ // the two ends meet in the middle (the user's picture is cut so)
+                quad(left,y0,left+slice_w,y1,{1.f,1.f,1.f,1.f},other_panel_->slot,{0.f,v0,cut,v1});
+                quad(left+panel_w-slice_w,y0,left+panel_w,y1,{1.f,1.f,1.f,1.f},other_panel_->slot,{1.f-cut,v0,1.f,v1});};
+            band(top,top+title_h,0.f,art_top/art_h);
+            band(top+title_h,top+panel_h-foot_h,art_top/art_h,art_foot/art_h);
+            band(top+panel_h-foot_h,top+panel_h,art_foot/art_h,1.f);
+        }else{
+            round_box(left,top,left+panel_w,top+panel_h,8.f,cream);
+            round_box(left+7.f,top+9.f,left+panel_w-7.f,top+panel_h-foot_h,5.f,navy);
+            round_box(left+7.f,top+9.f,left+panel_w-7.f,top+title_h-4.f,5.f,title_bar);
+        }
+        text(view->title,left+pad_x+12.f,top+title_h*.5f-17.f,34.f,title_ink,true);
+
+        // ---- scrolling: whole lines (the game's lists jump a line); the highlighted entry kept in view unless the wheel moved the view
+        const int lines=icons?(count+columns-1)/columns:count;
+        const int lines_shown=icons?std::max(1,static_cast<int>((body_h-2.f*pad_y-describe_h-10.f+cell_gap+.5f)/(cell_h+cell_gap))):list_shown;
+        const int selected_line=icons?view->selected/columns:view->selected;
+        if(!mods_layout_.shown||icons!=mods_layout_.icons||view->selected!=mods_layout_.selected)mods_scroll_by_mouse_=false;
+        if(!mods_scroll_by_mouse_){
+            if(selected_line<mods_scroll_)mods_scroll_=selected_line;
+            if(selected_line>=mods_scroll_+lines_shown)mods_scroll_=selected_line-lines_shown+1;}
+        mods_scroll_=std::clamp(mods_scroll_,0,std::max(0,lines-lines_shown));
+        mods_->mod_list_columns=columns;
+        ModListLayout layout;
+        layout.shown=true;layout.icons=icons;layout.selected=view->selected;
+        const auto shown_entry=[&](int i){return &view->entries[static_cast<std::size_t>(i)];};
+        const auto icon_quad=[&](const assets::ModListEntry& e,float x0,float y0,float side,float alpha){
+            const auto it=mod_icon_slots_.find(e.icon_key());
+            if(it==mod_icon_slots_.end()){round_box(x0,y0,x0+side,y0+side,.07f*side,{.08f,.07f,.06f,alpha});return;}
+            const float dim=e.off||e.disabled?.45f:1.f;
+            quad(x0,y0,x0+side,y0+side,{dim,dim,dim,alpha},it->second.slot);};
+        constexpr Rgba box{.06f,.075f,.09f,.55f},box_lit{.07f,.11f,.15f,.8f},dim_ink{.22f,.333f,.44f,.45f},dim_value{.06f,.275f,.44f,.45f};
+        if(!icons){
+            const float x0=left+pad_x,x1=left+panel_w-pad_x;
+            for(int line=0;line<list_shown;++line){
+                const int i=mods_scroll_+line;
+                if(i>=count)break;
+                const auto& e=*shown_entry(i);
+                const bool sel=i==view->selected;
+                const float y0=body_top+pad_y+static_cast<float>(line)*(row_h+row_gap),y1=y0+row_h;
+                card(x0,y0,x1,y1,7.f,sel?box_lit:box);
+                const float ix=x0+9.f,iy=y0+.5f*(row_h-icon_row);
+                icon_quad(e,ix,iy,icon_row,1.f);
+                const float tx=ix+icon_row+14.f,room=x1-12.f-tx;
+                constexpr float title_size=27.f,status_size=18.f,desc_size=18.f;
+                std::string status=e.status;
+                const float status_w=status.empty()?0.f:advance(status,status_size)+12.f;
+                const std::string name=fitted(e.name,title_size,room-status_w);
+                const float ny=y0+7.f;
+                if(sel)glow_text(name,tx,ny,title_size,{.0f,.8f,1.f,.95f});
+                text(name,tx,ny,title_size,sel?lit:e.disabled?dim_ink:ink,false);
+                if(!status.empty()) // a mod that is off: the word beside its name, in the value colour (the game's values under a row)
+                    text(status,tx+advance(name,title_size)+12.f,ny+(title_size-status_size)-1.f,status_size,e.disabled?dim_value:sel?lit_value:ink_value,false);
+                const auto desc=wrapped(e.description,desc_size,room,2);
+                for(std::size_t k=0;k<desc.size();++k)
+                    text(desc[k],tx,ny+title_size+5.f+static_cast<float>(k)*(desc_size+1.f),desc_size,sel?lit_value:e.disabled?dim_value:ink_value,false);
+                if(sel)highlight_frame(x0-2.f,y0-2.f,x1+2.f,y1+2.f,9.f);
+                if(!e.disabled)layout.entries.push_back({i,{x0,y0,x1,y1}});
+            }
+        }else{
+            const float grid_top=body_top+pad_y+4.f;
+            for(int line=0;line<lines_shown;++line)for(int c=0;c<columns;++c){
+                const int i=(mods_scroll_+line)*columns+c;
+                if(i>=count)break;
+                const auto& e=*shown_entry(i);
+                const bool sel=i==view->selected;
+                const float cx0=left+pad_x+static_cast<float>(c)*cell_w,cy0=grid_top+static_cast<float>(line)*(cell_h+cell_gap);
+                const float x0=cx0+4.f,x1=cx0+cell_w-4.f,y1=cy0+cell_h;
+                card(x0,cy0,x1,y1,7.f,sel?box_lit:box);
+                const float ix=cx0+.5f*(cell_w-icon_size),iy=cy0+6.f;
+                icon_quad(e,ix,iy,icon_size,1.f);
+                const auto name=wrapped(e.name,name_size,x1-x0-10.f,2);
+                const float first_y=iy+icon_size+4.f+(name.size()==1?.5f*name_size:0.f);
+                for(std::size_t k=0;k<name.size();++k){
+                    const float nw=advance(name[k],name_size),nx=.5f*(x0+x1)-.5f*nw,ny=first_y+static_cast<float>(k)*name_size;
+                    if(sel)glow_text(name[k],nx,ny,name_size,{.0f,.8f,1.f,.95f});
+                    text(name[k],nx,ny,name_size,sel?lit:e.disabled?dim_ink:ink,false);}
+                if(sel)highlight_frame(x0-2.f,cy0-2.f,x1+2.f,y1+2.f,9.f);
+                if(!e.disabled)layout.entries.push_back({i,{x0,cy0,x1,y1}});
+            }
+            // the highlighted mod's description: Edit Skater's description box (a lighter inset on a darker band)
+            const float dy1=body_bottom-pad_y,dy0=dy1-describe_h;
+            card(left+pad_x,dy0,left+panel_w-pad_x,dy1,7.f,{.05f,.06f,.07f,.55f});
+            round_box(left+pad_x+5.f,dy0+5.f,left+panel_w-pad_x-5.f,dy1-5.f,5.f,{.12f,.137f,.15f,.9f});
+            grain(left+pad_x+5.f,dy0+5.f,left+panel_w-pad_x-5.f,dy1-5.f,5.f,kGrainOpacity);
+            const auto& e=*shown_entry(view->selected);
+            constexpr float desc_size=18.f;
+            std::string described=e.description;
+            if(!e.status.empty())described=e.name+" ("+e.status+"): "+described;
+            const auto desc=wrapped(described,desc_size,panel_w-2.f*pad_x-30.f,2);
+            const float block=static_cast<float>(desc.size())*(desc_size+2.f);
+            for(std::size_t k=0;k<desc.size();++k)
+                text(desc[k],left+pad_x+15.f,.5f*(dy0+dy1)-.5f*block+static_cast<float>(k)*(desc_size+2.f),desc_size,lit_value,false);
+        }
+        // the scroll arrows: more above / below
+        const float area_top=body_top+2.f,area_bottom=icons?body_bottom-pad_y-describe_h-1.f:body_bottom-1.f;
+        if(mods_scroll_>0){scroll_arrow(left+.5f*panel_w,area_top,true);layout.buttons.push_back({"up",{left+.5f*panel_w-14.f,area_top-10.f,left+.5f*panel_w+14.f,area_top+10.f}});}
+        if(mods_scroll_+lines_shown<lines){scroll_arrow(left+.5f*panel_w,area_bottom,false);layout.buttons.push_back({"down",{left+.5f*panel_w-14.f,area_bottom-10.f,left+.5f*panel_w+14.f,area_bottom+10.f}});}
+
+        // ---- the buttons, bottom right on the cream: the GAME's own button pictures (button_A.Texture ..., the PlayStation set while one
+        // is shown), cut to their drawn pixels as the settings grids do; flat discs when a picture is missing
+        struct Hint{std::string letter,label;};
+        const std::vector<Hint> hints{{"A","Select"},{"Y",icons?"List View":"Icon View"},{"B","Back"}};
+        const auto disc_colour=[](std::string_view letter)->Rgba{
+            return letter=="B"?Rgba{.72f,.12f,.08f,1.f}:letter=="X"?Rgba{.1f,.35f,.8f,1.f}:letter=="Y"?Rgba{.85f,.65f,.05f,1.f}:Rgba{.38f,.62f,.12f,1.f};};
+        constexpr float disc=30.f,hint_gap=24.f,label_size=22.f;
+        const auto game_button=[&](std::string_view letter,float bx,float by)->float{ // the drawn width; 0 when the picture is missing
+            const auto it=fe_images.find("button_"+std::string(letter)+".Texture");
+            if(it==fe_images.end()||it->second.height==0)return 0.f;
+            const auto& asset=it->second;
+            auto [cached,inserted]=lamp_glyph_bounds_.try_emplace(asset.slot,std::array<float,4>{0,0,1,1});
+            if(inserted){
+                if(const auto* tex=ui_texture(asset.slot);tex&&tex->width&&tex->height&&tex->rgba.size()==static_cast<std::size_t>(tex->width)*tex->height*4){
+                    auto l=tex->width,t=tex->height;std::uint32_t r=0,b=0;
+                    for(std::uint32_t row=0;row<tex->height;++row)for(std::uint32_t col=0;col<tex->width;++col)
+                        if(tex->rgba[(static_cast<std::size_t>(row)*tex->width+col)*4+3]>24){l=std::min(l,col);r=std::max(r,col+1);t=std::min(t,row);b=std::max(b,row+1);}
+                    if(l<r&&t<b)cached->second={static_cast<float>(l)/tex->width,static_cast<float>(t)/tex->height,static_cast<float>(r)/tex->width,static_cast<float>(b)/tex->height};
+                }
+            }
+            const auto uv=cached->second;
+            const float aspect=(uv[2]-uv[0])*static_cast<float>(asset.width)/((uv[3]-uv[1])*static_cast<float>(asset.height));
+            quad(bx,by,bx+disc*aspect,by+disc,{1.f,1.f,1.f,1.f},asset.slot,uv);
+            return disc*aspect;};
+        float total=0.f;
+        for(const auto& h:hints)total+=disc+8.f+advance(h.label,label_size)+hint_gap;
+        float x=left+panel_w-pad_x-6.f-(total-hint_gap);
+        const float y=top+panel_h-foot_h*.5f-disc*.5f+2.f;
+        for(const auto& h:hints){
+            const float x_start=x;
+            float drawn=game_button(h.letter,x,y);
+            if(drawn<=0.f){
+                round_box(x,y,x+disc,y+disc,disc*.5f,disc_colour(h.letter));
+                text(h.letter,x+disc*.5f-.5f*advance(h.letter,18.f),y+5.f,18.f,{1.f,1.f,1.f,1.f},false);
+                drawn=disc;}
+            x+=std::max(drawn,disc)+8.f;
+            text(h.label,x,y+1.f,label_size,{.12f,.12f,.14f,1.f},false);
+            x+=advance(h.label,label_size)+hint_gap;
+            layout.buttons.push_back({h.letter,{x_start-4.f,y-4.f,x-hint_gap+4.f,y+disc+4.f}});
+        }
+        mods_layout_=std::move(layout);
+    }
+    // ==== plugins ==== a plugin mod that has the player: a line of text at the bottom middle (First Person Bhop's speed) and a cross in
+    // the middle of the screen, in the HUD's font; "" / false: nothing (main.cpp sets them every frame)
+public:
+    void set_plugin_overlay(std::string text, bool crosshair) { plugin_text_ = std::move(text); plugin_crosshair_ = crosshair; }
+private:
+    std::string plugin_text_;
+    bool plugin_crosshair_ = false;
+    void render_plugin_overlay() {
+        if (plugin_text_.empty() && !plugin_crosshair_) return;
+        const auto* font = fe_font("Futura Std Medium");
+        const auto screen = assets::apt_screen();
+        if (!font || !screen.width || !screen.height) return;
+        const auto& metrics = font->metrics;
+        const float width = 720.f * screen.width / screen.height;
+        const auto measure = [&](std::string_view text, float line_height) {
+            const float scale = line_height / std::max(1.f, metrics.line_height);
+            float w = 0.f;
+            for (const unsigned char ch : text) if (const auto* g = metrics.mapped_glyph(ch)) w += g->advance * scale;
+            return w;
+        };
+        if (plugin_crosshair_) {
+            constexpr float h = 44.f;
+            const float scale = h / std::max(1.f, metrics.line_height);
+            draw_hud_label("+", (width - measure("+", h)) * .5f, 360.f - metrics.ascent * scale + .3f * h, h, true, .9f);
+        }
+        if (!plugin_text_.empty()) {
+            constexpr float h = 30.f;
+            draw_hud_label(plugin_text_, (width - measure(plugin_text_, h)) * .5f, 720.f - 96.f, h, true);
+        }
+    }
+public:
     void render_fps_counter(double fps) {
         if (fps <= 0.0) return;
         char label[32];
@@ -3815,9 +4464,9 @@ private:
     }
     // ==== Movable HUD ==== the width draw_hud_label gives a label (Futura Std Medium), UI units
     float hud_label_width(std::string_view label, float line_height) const {
-        const auto font = pause_fonts.find("Futura Std Medium");
-        if (font == pause_fonts.end()) return 0.f;
-        const auto& metrics = font->second.metrics;
+        const auto* font = fe_font("Futura Std Medium"); // (==== Custom Font ==== the player's first)
+        if(!font)return 0.f;
+        const auto& metrics = font->metrics;
         const float scale = line_height / std::max(1.f, metrics.line_height);
         float pen = 0.f;
         for (const unsigned char ch : label)
@@ -4478,6 +5127,22 @@ private:
     bool trace_analyzer_=false;
     assets::OptionsScreen* options_=nullptr;
     assets::OptionsScreen* mods_=nullptr;
+    // ==== mods list ==== render_mod_list's last layout (the mouse's hit boxes), its scroll (the first line shown), the icons' textures
+    struct ModListLayout{
+        bool shown=false,icons=false;int selected=-1;
+        std::vector<std::pair<int,std::array<float,4>>> entries;          // entry index, box (x0, y0, x1, y1)
+        std::vector<std::pair<std::string,std::array<float,4>>> buttons; // "A" / "Y" / "B" / "up" / "down", box
+    };
+    ModListLayout mods_layout_;
+    int mods_scroll_=0;
+    bool mods_scroll_by_mouse_=false; // the wheel moved the view: leave it until the cursor moves
+    std::optional<std::array<float,2>> mods_mouse_at_;
+    bool mods_mouse_down_=false;
+    static constexpr std::uint32_t kModIconSize=176;
+    std::map<std::string,assets::AptTextureBinding> mod_icon_slots_; // by ModListEntry::icon_key
+    static constexpr std::uint32_t kModGrainSize=128;
+    std::optional<assets::AptTextureBinding> mod_grain_; // the cards' grain (tiled)
+    std::uint64_t mod_icons_revision_=~std::uint64_t{0};
     std::optional<assets::AptTextureBinding> other_panel_; // ==== Game Settings > Mods > Other ==== the card's texture (other_panel_art.hpp)
     // ==== retail arrows ==== the retail option rows' arrow bitmaps (mArrowleft / mArrowright) and their glow, for the settings grids
     std::optional<assets::AptTextureBinding> retail_arrow_left_, retail_arrow_right_, retail_arrow_glow_;

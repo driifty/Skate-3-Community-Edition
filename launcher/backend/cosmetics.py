@@ -184,9 +184,12 @@ class CosmeticItem:
     style_of: str = ""
     rope: bool = False
     over_clothes: bool = False # ==== props ==== moved out over the worn top and trousers
+    character: str = ""        # ==== full characters ==== a whole skater in its .glb: the skeleton it is made on ("female" / "male")
 
     @property
     def shading_label(self) -> str:
+        if self.character: # ==== full characters ====
+            return f"a full character (its own model and skeleton, made on the {self.character} skeleton)"
         if self.wear_style:
             label = "a new wear style of every print of it (its own shape, each print's own textures)"
         else:
@@ -283,6 +286,27 @@ def check_cosmetics(raw: dict[str, Any], names: Iterable[str], read: Callable[[s
         where = f"cosmetic_data item {index}"
         if not isinstance(entry, dict):
             raise ValidationError(f"{where} must be an object.")
+        # ==== full characters ==== (the game's full_character.hpp) a whole skater in one .glb: no model, no image
+        whole = entry.get("character", False)
+        if not isinstance(whole, bool):
+            raise ValidationError(f"{where}: \"character\" must be true or false.")
+        if whole:
+            mesh = _mesh_file(entry, "mesh_file", files, read, where)
+            if not mesh:
+                raise ValidationError(f"{where}: a \"character\" entry needs a \"mesh_file\" (the character's .glb).")
+            gender = _text(entry, "gender", where).casefold()
+            if gender not in ("female", "male"):
+                raise ValidationError(f"{where}: a \"character\" entry needs \"gender\": \"female\" or \"male\" (the game skeleton it is made on).")
+            thumbnail = _text(entry, "thumbnail", where)
+            if thumbnail and _pack_file(thumbnail, files, where, "thumbnail") is None:
+                raise ValidationError(f"{where}: thumbnail {thumbnail!r} is not in the package (looked in mod/ and the root).")
+            key = "character:" + (_text(entry, "id", where) or _text(entry, "mesh_file", where)).casefold()
+            if key in seen:
+                raise ValidationError(f"{where}: another character of the pack has the same id.")
+            seen.add(key)
+            name = _text(entry, "name", where) or PurePosixPath(mesh).stem
+            result.items.append(CosmeticItem(name, "", "", "character", thumbnail, (), True, mesh, character=gender))
+            continue
         image = _text(entry, "image_file", where)
         model = _text(entry, "model", where).casefold()
         category = (_text(entry, "cosmetic_category", where) or _text(entry, "comsetic_category", where)).casefold()
@@ -411,10 +435,11 @@ def check_cosmetics(raw: dict[str, Any], names: Iterable[str], read: Callable[[s
                                          mesh, False, base_under, cloth, slot, location, style_of, rope, over_clothes))
         ids.append(_text(entry, "id", where) or image)
     # ==== props ==== a "style_of" names the "id" of another entry that is an item of its own
-    for item, own in zip([i for i in result.items if not i.wear_style], ids):
+    own_items = [i for i in result.items if not i.wear_style and not i.character] # (ids are kept for these only)
+    for item, own in zip(own_items, ids):
         if not item.style_of:
             continue
-        parents = [i for i, k in zip([i for i in result.items if not i.wear_style], ids) if k == item.style_of and k != own]
+        parents = [i for i, k in zip(own_items, ids) if k == item.style_of and k != own]
         if not parents:
             raise ValidationError(f"{item.name!r}: \"style_of\" {item.style_of!r} is not the \"id\" of another entry of the pack.")
         if parents[0].style_of:
@@ -434,6 +459,10 @@ def items_of(metadata_extra: dict[str, Any], installed: Path | None = None) -> l
             continue
         image = str(entry.get("image_file", ""))
         mesh = str(entry.get("mesh_file", ""))
+        if entry.get("character") is True: # ==== full characters ====
+            out.append(CosmeticItem(str(entry.get("name") or PurePosixPath(mesh).stem), "", "", "character", str(entry.get("thumbnail", "")), (), True,
+                                    mesh, character=str(entry.get("gender") or "").casefold()))
+            continue
         wear_style = entry.get("wear_style") is True
         maps = [] if wear_style else [kind for kind, key_name in MAP_FIELDS.items() if entry.get(key_name)]
         if not maps and names and not wear_style:

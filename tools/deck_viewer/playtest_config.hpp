@@ -81,6 +81,11 @@
 //                        movie ea_intro, Press Start), as TU3's StateBootFlow shows it; off = straight into the game. Off by
 //                        default and when unset, in every build (the user, 2026-11-27: "make the default config for the startup
 //                        shi to be turned off"; it was on in the playtest exe); --hidden / scripted runs never show it.
+//   last_run_window = on ==== QOL: the last run's two seconds ==== a Spot Battle's last run gets the 2 s after its timer that every
+//                        other run gets (missions set_last_run_window; research/PARTY_PLAY.md section 29); off = TU3's rule (the
+//                        challenge's last run ends at once). On when unset. NOT in the shipped config.ini (default_text): the
+//                        user, 2026-12-07: "this is a QOL mod so just rewrite the code and have a dev config.ini thing to turn it
+//                        off but dont expose to user".
 //   [controls] (==== controllers ====, skate3/input/pad_config.hpp)
 //   controller_profile =  a global profile name in _internal\input_configs\global (RPCS3's --input-config); empty = RPCS3's own
 //                        pick (per-game config, the active configuration, Default.yml), or automatic when there is no file
@@ -153,6 +158,8 @@ struct Config {
     std::optional<std::string> button_prompts;     // [controls] ==== button prompts ==== "auto" / "xbox" / "playstation" (checked text)
     std::optional<std::string> ps3_files;          // [controls] ==== button prompts ==== the PS3 game's folder; empty = found by the game
     std::optional<bool> v10_bounce_pop;            // ==== v10 bounce pop ====
+    std::optional<bool> online_custom_meshes;      // ==== full characters ==== other players' characters / mesh items drawn (Mods > Other)
+    std::optional<bool> mods_view_icons;           // ==== mods list ==== mods_view = list | icons (Game Settings > Mods, Y switches)
     std::optional<bool> clean_landings_retail;     // ==== score parity ==== clean_landings = retail (true) / strict (false)
     std::optional<bool> score_multiplier;          // ==== score parity ==== off: no multiplier / line anywhere
     std::optional<float> exposure_ev;              // ==== exposure ==== HOST, clamped to exposure_ev_min..max
@@ -175,6 +182,7 @@ struct Config {
     std::optional<int> pad_poll_hz;                // [dev] ==== pad poll rate ==== 0..pad_poll_hz_max, unset = default_pad_poll_hz
     std::optional<bool> startup_sequence;          // [dev] ==== startup sequence ==== unset = off (every build)
     std::optional<bool> gpu_limit_on;              // [dev] ==== gpu limit toggle ==== unset = on (gpu_limit applies)
+    std::optional<bool> last_run_window;           // [dev] ==== QOL: the last run's two seconds ==== unset = on (not in default_text)
     std::vector<std::pair<std::string, bool>> mods; // [mods] ==== mods ==== the keys the file has (mod_keys), in file order
     std::optional<std::string> blender;             // [maps] ==== custom maps ==== blender.exe (or its folder); empty = found by the game
     std::optional<std::string> skaterxl_maps;       // [maps] ==== Skater XL maps ==== linked folders (';' between); empty = no Skater XL maps
@@ -182,8 +190,8 @@ struct Config {
 
 // ==== mods ==== the [mods] keys: one per mod built into the game (skate3::modding::builtin_mods' config_key).
 inline constexpr std::array<std::string_view, 11> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
-                                                           "party_play_plus", "regular_board_catch", "skater_trail", "media_controls",
-                                                           "realistic_mod", "weather", "movable_hud"};
+                                                           "party_play_plus", "media_controls", "realistic_mod", "weather", "christmas",
+                                                           "movable_hud", "custom_font"};
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
 inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min = -20.f, speed_wobble_start_max = 50.f, speed_camera_shake_max = 5.f;
@@ -301,11 +309,6 @@ inline const char* default_text =
     "# Better Party Play: Party Play for 1 to 4 players with your own skater (The Legend); the setup asks the difficulty,\n"
     "# a 1-Up's round and the cutscenes; solo 1-Up, no 3-2-1, LB + D-pad Up resets the round.\n"
     "party_play_plus = on\n"
-    "# Regular Board Catch: in regular stance the automatic board catch only takes a jump already headed for the deck (off by\n"
-    "# default).\n"
-    "regular_board_catch = off\n"
-    "# Skater Trail: a glowing neon trail behind your board (its colour, length and thickness in Game Settings > Mods).\n"
-    "skater_trail = off\n"
     "# Media Controls: the game's music controls play your own music, whatever plays in Windows (Spotify, a browser): LB quick\n"
     "# menu D-pad Left / Right = previous / next track, LB + A = play / pause; the game's soundtrack is muted (off by default).\n"
     "media_controls = off\n"
@@ -315,9 +318,14 @@ inline const char* default_text =
     "# Weather: snow, rain and thunderstorms, cloudy and sunny days, or Random Weather (another every few minutes; Game Settings\n"
     "# > Mods > Weather). Needs the Graphics Overhaul on and the Weather pack.\n"
     "weather = on\n"
+    "# Christmas: Christmas trees and strings of hanging lights around the world, from the Christmas pack (Christmas.sce).\n"
+    "christmas = on\n"
     "# Movable HUD: move and size every part of the gameplay HUD (Game Settings > Mods > Movable HUD > Edit Layout); layouts\n"
     "# Retail (the game's own, where it starts), Minimal, Streamer and three of your own.\n"
     "movable_hud = on\n"
+    "# Custom Font: any font for the game's text (a .ttf, .otf or .woff dropped on the game or put in gamedata\\fonts), a title\n"
+    "# font, and the HUD and menu text sizes (Game Settings > Mods > Custom Font; the game's own Futura until you pick one).\n"
+    "custom_font = on\n"
     "\n"
     "# Custom maps: every .blend file in the maps folder is a map. The game reads them with Blender (blender.org). Leave\n"
     "# this empty to let the game find Blender, or give the path to blender.exe.\n"
@@ -503,6 +511,9 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "gpu_limit_on") { // ==== gpu limit toggle ==== [dev]
             config.gpu_limit_on = parse_bool(value);
             if (!config.gpu_limit_on) std::cout << "CONFIG line " << number << ": gpu_limit_on needs on or off, got \"" << value << "\"\n";
+        } else if (key == "last_run_window") { // ==== QOL: the last run's two seconds ==== [dev], not in the shipped file
+            config.last_run_window = parse_bool(value);
+            if (!config.last_run_window) std::cout << "CONFIG line " << number << ": last_run_window needs on or off, got \"" << value << "\"\n";
         } else if (key == "startup_sequence") { // ==== startup sequence ==== [dev]
             config.startup_sequence = parse_bool(value);
             if (!config.startup_sequence) std::cout << "CONFIG line " << number << ": startup_sequence needs on or off, got \"" << value << "\"\n";
@@ -533,6 +544,13 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "v10_bounce_pop") {
             config.v10_bounce_pop = parse_bool(value);
             if (!config.v10_bounce_pop) std::cout << "CONFIG line " << number << ": v10_bounce_pop needs on or off, got \"" << value << "\"\n";
+        } else if (key == "mods_view") { // ==== mods list ==== the view Game Settings > Mods opens in
+            if (value == "icons") config.mods_view_icons = true;
+            else if (value == "list") config.mods_view_icons = false;
+            else std::cout << "CONFIG line " << number << ": mods_view needs list or icons, got \"" << value << "\"\n";
+        } else if (key == "online_custom_meshes") { // ==== full characters ====
+            config.online_custom_meshes = parse_bool(value);
+            if (!config.online_custom_meshes) std::cout << "CONFIG line " << number << ": online_custom_meshes needs on or off, got \"" << value << "\"\n";
         } else if (key == "online") { // ==== online ====
             config.online = parse_bool(value);
             if (!config.online) std::cout << "CONFIG line " << number << ": online needs on or off, got \"" << value << "\"\n";
@@ -669,7 +687,8 @@ inline Config load(const std::filesystem::path& path) {
               << ", online_server " << (config.online_server && !config.online_server->empty() ? *config.online_server : "(unset: the build's)")
               << ", online_challenge " << (config.online_challenge && !config.online_challenge->empty() ? *config.online_challenge : "(unset: free skate)")
               << ", pad_poll_hz " << (config.pad_poll_hz ? std::to_string(*config.pad_poll_hz) : "(unset: 60)")
-              << ", startup_sequence " << (config.startup_sequence ? (*config.startup_sequence ? "on" : "off") : "(unset)") << '\n';
+              << ", startup_sequence " << (config.startup_sequence ? (*config.startup_sequence ? "on" : "off") : "(unset)")
+              << ", last_run_window " << (config.last_run_window ? (*config.last_run_window ? "on" : "off") : "(unset: on)") << '\n';
     return config;
 }
 
@@ -757,6 +776,66 @@ inline bool save_setting(const std::filesystem::path& path, std::string_view key
         return false;
     }
     std::cout << "CONFIG " << path.string() << ": " << assignment << " saved\n";
+    return true;
+}
+
+// ==== mods list ==== (user, 2026-12-08: "remove reg board catch all together", "remove skater trail no one uses it") the [mods] switches
+// of mods the game no longer has, with the comment lines right above each, taken out of a player's config.ini (the launcher lists every
+// [mods] switch it finds, so a switch left there would do nothing). The file is not written when it has none of them.
+inline constexpr std::array<std::string_view, 2> retired_mod_keys{"regular_board_catch", "skater_trail"};
+inline bool remove_retired_mod_keys(const std::filesystem::path& path) {
+    std::vector<std::string> lines;
+    {
+        skate3::io::ifstream in(path, std::ios::binary);
+        if (!in) return false;
+        std::string line;
+        while (std::getline(in, line)) lines.push_back(line); // a CRLF file keeps its '\r' on each line
+        if (!in.eof()) return false;
+    }
+    const auto lower = [](std::string s) {
+        for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
+    std::vector<std::string> kept;
+    std::string removed;
+    bool in_mods = false;
+    for (const auto& line : lines) {
+        const std::string active = trim(line.substr(0, line.find_first_of("#;")));
+        if (!active.empty() && active.front() == '[') in_mods = lower(active) == "[mods]";
+        else if (in_mods && !active.empty()) {
+            const auto equals = active.find('=');
+            const std::string key = lower(trim(active.substr(0, equals)));
+            if (equals != std::string::npos && std::find(retired_mod_keys.begin(), retired_mod_keys.end(), std::string_view(key)) != retired_mod_keys.end()) {
+                while (!kept.empty()) { // its own comment lines, right above it
+                    const std::string above = trim(kept.back());
+                    if (above.empty() || (above.front() != '#' && above.front() != ';')) break;
+                    kept.pop_back();
+                }
+                removed += (removed.empty() ? "" : ", ") + key;
+                continue;
+            }
+        }
+        kept.push_back(line);
+    }
+    if (removed.empty()) return false;
+    std::filesystem::path temp = path;
+    temp += ".tmp";
+    {
+        skate3::io::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        for (const auto& line : kept) out << line << '\n';
+        if (!out) {
+            std::cout << "CONFIG " << temp.string() << ": not writable, the retired [mods] keys stay\n";
+            return false;
+        }
+    }
+    std::error_code error;
+    skate3::io::rename(temp, path, error);
+    if (error) {
+        skate3::io::remove(temp, error);
+        std::cout << "CONFIG " << path.string() << ": could not replace the file, the retired [mods] keys stay\n";
+        return false;
+    }
+    std::cout << "CONFIG " << path.string() << ": removed " << removed << " ([mods] switches of mods the game no longer has)\n";
     return true;
 }
 

@@ -12,6 +12,8 @@
 #include "skate3/assets/host_graphics.hpp"
 #include "skate3/assets/memcard_save.hpp"
 #include "skate3/assets/host_settings.hpp"
+#include "skate3/assets/custom_fonts.hpp"
+#include "skate3/assets/font_raster.hpp"
 #include "skate3/assets/hud_layout.hpp"
 #include "skate3/assets/local_cas_graphics.hpp"
 #include "skate3/io/long_path.hpp"
@@ -26,6 +28,7 @@
 #include <random>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <utility>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -1978,60 +1981,6 @@ public:
     }
 };
 
-// ==== Skater Trail ==== a neon light trail behind your own board, like the follow-the-leader trail behind a leader
-// (assets::host_skater_trail; main.cpp records the board's path and draws it as a neon path: render/ui.hpp NeonPath, its bloom and its
-// light). A mod of its own (the user: "have a seperate mod thing not in the graphic things"); it starts off.
-class SkaterTrail final : public Mod {
-    struct Swatch { const char* name; std::int64_t colour; };
-    static constexpr Swatch kColours[] = {
-        {"HUD Colour", -2},   {"Blue", -1},          {"White", 0xFFFFFF},  {"Red", 0xFF2D2D},     {"Orange", 0xFF8A1F},  {"Gold", 0xFFC425},
-        {"Yellow", 0xFFF03A}, {"Lime", 0xA8FF2E},    {"Green", 0x2EE85A},  {"Mint", 0x4DFFC3},    {"Cyan", 0x2EF2FF},    {"Sky Blue", 0x4AB2FF},
-        {"Indigo", 0x5B3DF5}, {"Purple", 0x9B3DFF},  {"Violet", 0xD24DFF}, {"Magenta", 0xFF2EE6}, {"Pink", 0xFF7AC2},
-    };
-    static constexpr int kColourCount = static_cast<int>(std::size(kColours));
-    static constexpr const char* kSizes[] = {"Thin", "Medium", "Thick"};
-    static constexpr float kRadii[] = {0.02f, 0.035f, 0.055f}; // m
-    int colour_ = 1, size_ = 2; // 1-based
-    double length_ = 6;         // m
-    bool light_ = true;
-
-    void apply() const {
-        assets::HostSkaterTrail t;
-        t.on = true;
-        t.colour = kColours[colour_ - 1].colour;
-        t.length = static_cast<float>(length_);
-        t.radius = kRadii[size_ - 1];
-        t.light = light_;
-        assets::set_host_skater_trail(t);
-    }
-    void save() {
-        storage.set("colour", static_cast<double>(colour_));
-        storage.set("length", length_);
-        storage.set("thickness", static_cast<double>(size_));
-        storage.set("light", light_);
-        storage.save();
-    }
-
-public:
-    void start() override {
-        const auto pick = [](double v, int count, int fallback) { const int i = static_cast<int>(v); return i >= 1 && i <= count && static_cast<double>(i) == v ? i : fallback; };
-        colour_ = pick(storage.number("colour", 1), kColourCount, 1);
-        size_ = pick(storage.number("thickness", 2), 3, 2);
-        length_ = std::clamp(storage.number("length", 6), 2.0, 20.0);
-        light_ = storage.flag("light", true);
-        apply();
-        screens.push_back(screen("trail", "Trail Settings", {
-            selector_row("Trail Colour", [] { std::vector<std::string> out; for (const auto& s : kColours) out.emplace_back(s.name); return out; },
-                         [this] { return colour_; }, [this](int i) { colour_ = i; save(); apply(); }),
-            slider_row("Trail Length", 2, 20, 1, [this] { return length_; }, [this](double n) { length_ = n; save(); apply(); }),
-            selector_row("Trail Thickness", [] { return std::vector<std::string>(std::begin(kSizes), std::end(kSizes)); },
-                         [this] { return size_; }, [this](int i) { size_ = i; save(); apply(); }),
-            toggle_row("Trail Light", [this] { return light_; }, [this](bool on) { light_ = on; save(); apply(); }),
-        }));
-    }
-    void stop() override { assets::set_host_skater_trail({}); }
-};
-
 // ==== Media Controls ==== (user 2026-11-26: "the windows playing protocol that lets you have multimedia keys, have it pull from that
 // and let skate 3s music controls control windows multi media add LB + A to to pause"). The game's music controls drive the media
 // session Windows shows (Spotify, a browser, any app the keyboard's media keys reach): the LB quick menu's Restart Song (D-pad Left)
@@ -2115,6 +2064,9 @@ public:
                                   [this](bool on) { storage.load(); storage.set("countdown", on); storage.save(); }));
         rows.push_back(toggle_row("Press A to Start", [this] { storage.load(); return storage.flag("press_a", true); },
                                   [this](bool on) { storage.load(); storage.set("press_a", on); storage.save(); }));
+        // a Spot Battle's own scoring boxes drawn in the world (scoring_boxes.hpp; display only, at once). User 2026-12-07
+        rows.push_back(toggle_row("Scoring Boxes", [this] { storage.load(); return storage.flag("show_boxes", false); },
+                                  [this](bool on) { storage.load(); storage.set("show_boxes", on); storage.save(); }));
         { // the same three values as the setup page's Difficulty row (Play Mode's Easy / Normal / Hardcore)
             assets::HostSettingRow row;
             row.title = "Difficulty";
@@ -2155,15 +2107,6 @@ public:
         }
         screens.push_back(screen("party", "Better Party Play", std::move(rows)));
     }
-    void stop() override {}
-};
-
-// ==== Regular Board Catch ==== (Drifty's mount-assist branch: its Lua drop-in called game.skater.require_regular_board_catch_aim,
-// brought in as a built-in mod 2026-11-25). The game applies it itself (main.cpp finish_air, offboard_air.hpp require_deck_intercept,
-// asking ModManager::is_running): nothing to start or stop here. Off by default.
-class RegularBoardCatch final : public Mod {
-public:
-    void start() override {}
     void stop() override {}
 };
 
@@ -2529,7 +2472,8 @@ public:
 // greyed out: ModManager::Impl::register_mods_screen), from the Weather pack's shaders and recordings. User, 2026-12-05: "make the
 // weather mod a separate mod not the graphics overhaul section ... if someone doesnt have the graphics overhaul on tho just make the mod
 // greyed out, and you can have graphics overhaul but no weather" / "have a toggle that just every so often selects a random weather
-// like clear and add cloudy/sunny" / "only do snow rarely".
+// like clear and add cloudy/sunny" / "only do snow rarely". After Rain (2026-12-08): a clear sky over dried ground with puddles left, its own
+// Wetness slider in the Weather Intensity row's place (user: "actually add a slider of 'wetness' when after rain is selected").
 class Weather final : public Mod {
 public:
     // the saved names in render::weather_kind_* order; the menu's order and names
@@ -2557,6 +2501,7 @@ public:
         kind_ = 0;
         for (int k = 0; k < render::weather_kinds; ++k) if (storage.text("weather", "clear") == kKinds[k]) kind_ = k;
         level_ = std::clamp(number("weather_intensity", 5), 1.0, 10.0);
+        wetness_ = std::clamp(number("wetness", 3), 1.0, 10.0);
         random_ = storage.flag("random", false);
         every_ = 5;
         for (const int m : kEveryMinutes) if (number("random_minutes", 5) == m) every_ = m;
@@ -2579,8 +2524,7 @@ public:
                              else kind_ = k;
                              save(); apply();
                          }),
-            slider_row("Weather Intensity", 1, 10, 1, [this] { return random_ && roll().started ? roll().level : level_; },
-                       [this](double n) { level_ = n; if (random_) roll().level = n; save(); apply(); }),
+            intensity_row(),
             toggle_row("Random Weather", [this] { return random_; },
                        [this](bool on) {
                            if (!on && random_ && roll().started) { kind_ = roll().kind; level_ = roll().level; } // the weather now stays
@@ -2603,6 +2547,7 @@ public:
         const assets::HostGraphics retail;
         g.weather = retail.weather;
         g.weather_intensity = retail.weather_intensity;
+        g.weather_wetness = retail.weather_wetness;
         g.weather_mod_off = true; // none left drying or melting: the frame cost goes with the mod
         assets::set_host_graphics(g);
     }
@@ -2619,6 +2564,7 @@ public:
 private:
     int kind_ = 0;         // the weather (render::weather_kind_*) with Random Weather off
     double level_ = 5;     // its intensity 1..10; with Random Weather on, the middle of the random ones
+    double wetness_ = 3;   // After Rain's Wetness 1..10 (how many puddles are left; Random Weather's After Rain takes it too)
     bool random_ = false;
     int every_ = 5;        // Random Weather's minutes between changes (each 0.6 to 1.4 times it)
 
@@ -2628,6 +2574,20 @@ private:
     }
     double period() const { return every_ * 60.0; }
     int shown_kind() const { return random_ && roll().started ? roll().kind : kind_; }
+    // Weather Intensity, or under After Rain (nothing falls, no clouds) its Wetness: one row whose title follows the Weather row, so the
+    // page keeps its rows and the cursor stays where it is
+    assets::HostSettingRow intensity_row() {
+        const auto wet = [this] { return shown_kind() == render::weather_kind_after_rain; };
+        auto row = slider_row("Weather Intensity", 1, 10, 1,
+                              [this, wet] { return wet() ? wetness_ : random_ && roll().started ? roll().level : level_; },
+                              [this, wet](double n) {
+                                  if (wet()) wetness_ = n;
+                                  else { level_ = n; if (random_) roll().level = n; }
+                                  save(); apply();
+                              });
+        row.title_now = [wet] { return std::string(wet() ? "Wetness" : "Weather Intensity"); };
+        return row;
+    }
     // Random Weather's next: another kind than now by the odds, its intensity within 3 of the slider's, for 0.6..1.4 x Random Every
     void pick() {
         auto& r = roll();
@@ -2653,15 +2613,55 @@ private:
         const bool rolled = random_ && roll().started;
         g.weather = rolled ? roll().kind : kind_;
         g.weather_intensity = static_cast<float>(std::clamp(rolled ? roll().level : level_, 1.0, 10.0) / 10.0);
+        g.weather_wetness = static_cast<float>(std::clamp(wetness_, 1.0, 10.0) / 10.0);
         g.weather_mod_off = false;
         assets::set_host_graphics(g);
     }
     void save() {
         storage.set("weather", std::string(kKinds[std::clamp(kind_, 0, render::weather_kinds - 1)]));
         storage.set("weather_intensity", level_);
+        storage.set("wetness", wetness_);
         storage.set("random", random_);
         storage.set("random_minutes", static_cast<double>(every_));
         storage.save();
+    }
+};
+
+// ==== christmas ==== Christmas trees and strings of hanging lights in the world (docs/MODDING.md "Christmas",
+// research/modding/CHRISTMAS.md): the Christmas pack's, where its mod/placements.txt stands them (skate3/modding/christmas.hpp), its
+// models and bulb card (tools/deck_viewer/christmas_pack.hpp). On or off, nothing else (user, 2026-12-07: "pack ts into the mod remove
+// the editor and this just be a toggle for on and off"); without the pack nothing is drawn.
+class Christmas final : public Mod {
+    christmas::Placements placements_;
+    std::string district_ = "\x01"; // the world shown (a name no world has: published on the first frame)
+
+    void publish() {
+        if (!game->host.show_decorations) return;
+        const auto* world = placements_.find(district_);
+        game->host.show_decorations(world && !world->empty() ? std::make_shared<const christmas::World>(*world) : nullptr);
+    }
+
+public:
+    void start() override {
+        std::vector<std::string> problems;
+        const auto pack = game->host.pack_placements ? game->host.pack_placements() : std::string();
+        placements_ = christmas::parse(pack, &problems).value_or(christmas::Placements{});
+        for (const auto& p : problems) say("placements " + p);
+        std::size_t trees = 0, strings = 0;
+        for (const auto& [name, world] : placements_.worlds) { trees += world.trees.size(); strings += world.strings.size(); }
+        say("the Christmas pack's placements: " + std::to_string(trees) + " trees, " + std::to_string(strings) + " strings of lights in " +
+            std::to_string(placements_.worlds.size()) + " worlds");
+    }
+    void stop() override {
+        if (game->host.show_decorations) game->host.show_decorations(nullptr);
+        district_ = "\x01";
+    }
+    void frame(double) override {
+        const auto detected = render::host_detected_lamps();
+        const std::string district = detected ? detected->district : std::string();
+        if (district == district_) return;
+        district_ = district;
+        publish();
     }
 };
 
@@ -2953,6 +2953,174 @@ private:
     }
 };
 
+// ==== Custom Font ==== (assets/custom_fonts.hpp, font_raster.hpp; research/modding/CUSTOM_FONT.md) any font for the game's text.
+// User, 2026-12-08: "new mod allow the user to swap in any font and font size they want, the font should bable to load from any font
+// type eh ttf otf or any other common standards"; from the questions: every text, a fonts folder and a font dropped on the game, a
+// body font and a title font, a HUD size and a menu size. The fonts folder (assets::fonts_dir: the playtest's gamedata\fonts) is
+// listed by family name; a font file dropped on the game is copied there and becomes the body font. Storage: body / title (file
+// names; title "" = same as the body, "game" = the game's), hud_size / menu_size (percent).
+class CustomFont final : public Mod {
+public:
+    static constexpr int kMinSize = 50, kMaxSize = 150, kSizeStep = 5;
+
+    void start() override {
+        body_ = storage.text("body", "");
+        title_ = storage.text("title", "");
+        hud_ = size_of(storage.number("hud_size", 100));
+        menu_ = size_of(storage.number("menu_size", 100));
+        std::error_code ec;
+        io::create_directories(assets::fonts_dir(), ec); // the folder players put fonts in
+        scan(true);
+        publish();
+        std::vector<std::string> sizes;
+        for (int s = kMinSize; s <= kMaxSize; s += kSizeStep) sizes.push_back(std::to_string(s) + "%");
+        const auto size_row = [&](std::string title, int& value, const char* key) {
+            return selector_row(std::move(title), [sizes] { return sizes; }, [&value] { return (value - kMinSize) / kSizeStep + 1; },
+                                [this, &value, key](int i) {
+                                    value = std::clamp(kMinSize + (i - 1) * kSizeStep, kMinSize, kMaxSize);
+                                    storage.set(key, static_cast<double>(value));
+                                    storage.save();
+                                    publish();
+                                });
+        };
+        std::vector<assets::HostSettingRow> rows;
+        rows.push_back(selector_row("Body Font", [this] { scan(false); return names({"Game Font"}); },
+                                    [this] { return index_of(body_, 2); },
+                                    [this](int i) { body_ = i <= 1 ? std::string() : fonts_[static_cast<std::size_t>(i - 2)].file; save(); publish(); }));
+        rows.push_back(selector_row("Title Font", [this] { scan(false); return names({"Same as Body", "Game Font"}); },
+                                    [this] { return title_.empty() ? 1 : title_ == "game" ? 2 : index_of(title_, 3); },
+                                    [this](int i) {
+                                        title_ = i <= 1 ? std::string() : i == 2 ? std::string("game") : fonts_[static_cast<std::size_t>(i - 3)].file;
+                                        save(); publish();
+                                    }));
+        rows.push_back(size_row("HUD Text Size", hud_, "hud_size"));
+        rows.push_back(size_row("Menu Text Size", menu_, "menu_size"));
+        assets::HostSettingRow drop;
+        drop.title = "Add a font: drop a .ttf, .otf or .woff file on the game";
+        drop.label = true;
+        rows.push_back(std::move(drop));
+        assets::HostSettingRow folder;
+        folder.title = "or put it in " + folder_text();
+        folder.label = true;
+        rows.push_back(std::move(folder));
+        screens.push_back(screen("custom-font", "Custom Font", std::move(rows)));
+    }
+    void stop() override { assets::set_custom_font_request({}); }
+    bool file_drop(const fs::path& file) override {
+        if (!assets::is_font_file(file)) return false;
+        std::error_code ec;
+        io::create_directories(assets::fonts_dir(), ec);
+        const auto to = assets::fonts_dir() / file.filename();
+        if (!io::equivalent(file, to, ec)) io::copy_file(file, to, fs::copy_options::overwrite_existing, ec);
+        if (ec) { say("font " + file.filename().string() + " not copied to " + assets::fonts_dir().string() + ": " + ec.message()); return true; }
+        body_ = to.filename().string();
+        save();
+        scan(true);
+        publish();
+        ++assets::host_settings().values_revision; // an open Custom Font page shows it
+        say("font " + body_ + " added and picked as the body font");
+        return true;
+    }
+
+private:
+    struct Font { std::string file, name; };
+    std::vector<Font> fonts_;
+    std::map<std::string, std::string> family_; // file -> family name, read once
+    fs::file_time_type scanned_{};
+    std::string body_, title_;
+    int hud_ = 100, menu_ = 100;
+
+    static int size_of(double v) {
+        const int s = std::isfinite(v) ? static_cast<int>(std::lround(v / kSizeStep)) * kSizeStep : 100;
+        return std::clamp(s, kMinSize, kMaxSize);
+    }
+    std::string folder_text() const {
+        const auto text = assets::fonts_dir().string();
+        const auto at = lower(text).find("gamedata");
+        return at == std::string::npos ? text : text.substr(at);
+    }
+    // the fonts folder's font files by family name (a family twice: "Name (file)"); again when the folder changed
+    void scan(bool force) {
+        std::error_code ec;
+        const auto dir = assets::fonts_dir();
+        const auto time = io::last_write_time(dir, ec);
+        if (!force && !ec && time == scanned_) return;
+        scanned_ = ec ? fs::file_time_type{} : time;
+        fonts_.clear();
+        for (io::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec) || !assets::is_font_file(it->path())) continue;
+            const auto file = it->path().filename().string();
+            auto found = family_.find(file);
+            if (found == family_.end()) found = family_.emplace(file, assets::font_family_name(it->path())).first;
+            fonts_.push_back({file, found->second.empty() ? it->path().stem().string() : found->second});
+        }
+        std::sort(fonts_.begin(), fonts_.end(), [](const Font& a, const Font& b) { return lower(a.name) == lower(b.name) ? a.file < b.file : lower(a.name) < lower(b.name); });
+        for (std::size_t i = 0; i < fonts_.size(); ++i)
+            for (std::size_t j = 0; j < fonts_.size(); ++j)
+                if (i != j && lower(fonts_[i].name) == lower(fonts_[j].name)) { fonts_[i].name += " (" + fonts_[i].file + ")"; break; }
+    }
+    std::vector<std::string> names(std::initializer_list<const char*> first) const {
+        std::vector<std::string> out(first.begin(), first.end());
+        for (const auto& f : fonts_) out.push_back(f.name);
+        return out;
+    }
+    // the row's index (1-based) of a font file, the fonts starting at `base`; 1 when it is not in the folder (any more)
+    int index_of(const std::string& file, int base) const {
+        for (std::size_t i = 0; i < fonts_.size(); ++i) if (fonts_[i].file == file) return base + static_cast<int>(i);
+        return 1;
+    }
+    fs::path path_of(const std::string& file) const {
+        if (file.empty() || file == "game") return {};
+        for (const auto& f : fonts_) if (f.file == file) return assets::fonts_dir() / f.file;
+        return {};
+    }
+    void save() {
+        storage.set("body", body_);
+        storage.set("title", title_);
+        storage.set("hud_size", static_cast<double>(hud_));
+        storage.set("menu_size", static_cast<double>(menu_));
+        storage.save();
+    }
+    void publish() const {
+        assets::CustomFontRequest r;
+        r.body = path_of(body_);
+        r.title = path_of(title_);
+        r.title_game = title_ == "game";
+        r.hud_size = static_cast<float>(hud_) / 100.f;
+        r.menu_size = static_cast<float>(menu_) / 100.f;
+        assets::set_custom_font_request(std::move(r));
+    }
+};
+
+// ==== plugins ==== a mod from an installed pack (PackMod): its page is its own rows, each a choice between named values, the pick kept
+// in its storage (`<key>` = the 0-based index) and handed to the pack's code (PackMod::changed) at the start and on every change.
+class PackModRunner final : public Mod {
+public:
+    explicit PackModRunner(PackMod spec) : spec_(std::move(spec)) {}
+    void start() override {
+        std::vector<assets::HostSettingRow> rows;
+        for (const auto& s : spec_.settings) {
+            if (s.values.empty()) continue;
+            const std::string key = s.key;
+            const int count = static_cast<int>(s.values.size()), fallback = std::clamp(s.default_index, 0, count - 1);
+            const auto get = [this, key, count, fallback] {
+                return std::clamp(static_cast<int>(std::lround(storage.number(key, fallback))), 0, count - 1);
+            };
+            if (spec_.changed) spec_.changed(key, get());
+            rows.push_back(selector_row(s.title, [values = s.values] { return values; }, [get] { return get() + 1; }, [this, key](int index) {
+                storage.set(key, static_cast<double>(index - 1));
+                storage.save();
+                if (spec_.changed) spec_.changed(key, index - 1);
+            }));
+        }
+        if (!rows.empty()) screens.push_back(screen("main", spec_.info.name, std::move(rows)));
+    }
+    void stop() override {}
+
+private:
+    PackMod spec_;
+};
+
 struct Entry {
     ModInfo info;
     std::unique_ptr<Mod> (*make)();
@@ -2974,9 +3142,18 @@ const std::vector<Entry>& entries() {
             info.description = description;
             out.push_back({std::move(info), make});
         };
+        add("christmas", "christmas", "Christmas", "1.1.0",
+            "Christmas trees and strings of hanging lights around Port Carverton, from the Christmas pack (Christmas.sce): its trees, "
+            "bulbs and where each one stands.",
+            make_mod<Christmas>);
         add("clean-replays", "clean_replays", "Clean Replays", "1.0.0",
             "Hides the Show LS prompt when the replay interface is hidden. Click the left stick to bring the controls back.",
             make_mod<CleanReplays>);
+        add("custom-font", "custom_font", "Custom Font", "1.0.0",
+            "Any font for the game's text: menus, the HUD, popups and the online name tags. Drop a .ttf, .otf, .ttc, .woff or .woff2 file "
+            "on the game (it is copied into the fonts folder) or put it in gamedata\\fonts, then pick a Body Font and a Title Font (the big "
+            "headings) and the HUD and menu text sizes (50% to 150%) in Game Settings > Mods > Custom Font.",
+            make_mod<CustomFont>);
         add("custom-logos", "custom_logos", "Custom Logos", "1.0.0",
             "Your own PNG, JPEG and MP4 graphics on shirts, decks and hats: drop them on the game while Edit Skater is open, then pick them "
             "under Custom Logos. The pictures are tattoos too (Custom Tattoos). Also adds Control Settings > Mouse Lock.",
@@ -3012,19 +3189,29 @@ const std::vector<Entry>& entries() {
             "Mod). Demos and TAS runs keep their own settings; online play is always stock. "
             "Starts off.",
             make_mod<RealisticMod>, false);
-        add("regular-board-catch", "regular_board_catch", "Regular Board Catch", "1.0.0",
-            "In your natural regular stance, the automatic board catch out of an off-board jump only takes a jump already headed for the deck (a board that is merely near does not pull you off your jump). Goofy, held-board mounts and hippy jumps keep the stock catch. Off unless you switch it on.",
-            make_mod<RegularBoardCatch>, false);
-        add("skater-trail", "skater_trail", "Skater Trail", "1.0.0",
-            "A glowing neon trail behind your board, like the trail behind a leader you follow: its colour (your HUD colour by default), "
-            "length and thickness, and whether it lights the ground (Game Settings > Mods > Skater Trail). Starts off.",
-            make_mod<SkaterTrail>, false);
-        add("weather", "weather", "Weather", "1.0.0",
+        add("weather", "weather", "Weather", "1.1.0",
             "Snow, rain and thunderstorms (lightning, and thunder that comes later the further the strike), cloudy and sunny days, or "
             "Random Weather: another weather every few minutes, snow only now and then. Snow lies and takes your board's tracks and "
-            "your footprints, rain soaks the ground into shining puddles and sprays off your wheels. Needs the Graphics Overhaul on "
+            "your footprints, rain soaks the ground into shining puddles and sprays off your wheels, After Rain leaves puddles on dried ground (its own Wetness slider). Needs the Graphics Overhaul on "
             "(greyed out in Game Settings > Mods without it) and the Weather pack. Game Settings > Mods > Weather.",
             make_mod<Weather>);
+        // ==== mods list ==== the line under each name in Game Settings > Mods: what its config.ini [mods] comment says (playtest_config.hpp,
+        // the launcher's mod card), short enough for two lines of the card
+        static const std::map<std::string_view, std::string_view> summaries{
+            {"christmas", "Christmas trees and strings of hanging lights around the world, from the Christmas pack."},
+            {"clean-replays", "Hides the Show LS prompt while the replay controls are hidden."},
+            {"custom-font", "Any font for the game's text, a title font, and the HUD and menu text sizes."},
+            {"custom-logos", "Your own pictures and videos on shirts, decks and hats in Edit Skater."},
+            {"graphics-overhaul", "Dynamic lighting and shadows, your own HDRI skies, street lamps at night, fog and bloom."},
+            {"hud-colours", "Recolour the HUD and the menus."},
+            {"media-controls", "The game's music controls play your own music, whatever plays in Windows."},
+            {"movable-hud", "Move and size every part of the gameplay HUD, with layouts of your own."},
+            {"party-play-plus", "Party Play for 1 to 4 players with your own skater: solo 1-Up, no 3-2-1, round reset."},
+            {"realistic-mod", "Skater XL-style physics sliders with the Flick-It controls kept."},
+            {"weather", "Snow, rain and thunderstorms, cloudy and sunny days, or Random Weather."},
+        };
+        for (auto& e : out)
+            if (const auto it = summaries.find(e.info.id); it != summaries.end()) e.info.summary = it->second;
         return out;
     }();
     return list;
@@ -3054,6 +3241,7 @@ struct ModManager::Impl {
     std::vector<std::pair<std::string, bool>> pending; // switches made in the menu, applied at the next frame
     std::vector<assets::HostSettingRow> other_rows;    // ==== Game Settings > Mods > Other ==== the game's own settings (set_other_rows)
     std::vector<assets::HostSettingRow> control_rows;  // the game's own Control Settings rows, before the mods' (set_control_rows)
+    std::vector<PackMod> packs;                        // ==== plugins ==== mods from installed packs (add_pack_mod)
 
     ModInfo* info(const std::string& id) {
         for (auto& m : mods) if (m.id == id) return &m;
@@ -3089,23 +3277,25 @@ struct ModManager::Impl {
 
     void start(ModInfo& info) {
         if (mod(info.id)) return;
-        for (const auto& e : entries()) {
-            if (e.info.id != info.id) continue;
-            auto m = e.make();
-            m->game = &game;
-            m->id = info.id;
-            m->data_dir = data_dir / "mod-data" / info.id;
-            m->storage.file = m->data_dir / "storage.txt";
-            m->storage.load();
-            m->start();
-            for (auto& s : m->screens) s.owner = info.id;
-            // kept in the order of `mods`
-            const auto at = std::find_if(running.begin(), running.end(), [&](const auto& r) { return r->id > info.id; });
-            running.insert(at, std::move(m));
-            info.loaded = true;
-            say("MOD " + info.id + " " + info.version + " loaded");
-            return;
-        }
+        std::unique_ptr<Mod> m;
+        for (const auto& e : entries())
+            if (e.info.id == info.id) { m = e.make(); break; }
+        if (!m) // ==== plugins ==== a mod from an installed pack
+            for (const auto& p : packs)
+                if (p.info.id == info.id) { m = std::make_unique<PackModRunner>(p); break; }
+        if (!m) return;
+        m->game = &game;
+        m->id = info.id;
+        m->data_dir = data_dir / "mod-data" / info.id;
+        m->storage.file = m->data_dir / "storage.txt";
+        m->storage.load();
+        m->start();
+        for (auto& s : m->screens) s.owner = info.id;
+        // kept in the order of `mods`
+        const auto at = std::find_if(running.begin(), running.end(), [&](const auto& r) { return r->id > info.id; });
+        running.insert(at, std::move(m));
+        info.loaded = true;
+        say("MOD " + info.id + " " + info.version + " loaded");
     }
     void stop(std::string id, bool reset_engine = true) { // by value: the caller may pass the id of the mod being destroyed
         const auto it = std::find_if(running.begin(), running.end(), [&](const auto& m) { return m->id == id; });
@@ -3138,12 +3328,27 @@ struct ModManager::Impl {
         list.id = "mods";
         list.title = "Mods";
         list.listed = false;
+        list.mod_list = true; // ==== mods list ==== drawn by the host: cards / icons (host_settings.hpp)
         std::vector<assets::HostSettingsScreen> screens;
+        // ==== mods list ==== HUD Options: one entry for HUD Colours and Movable HUD, its page a row opening each one's own page
+        assets::HostSettingsScreen hud_options;
+        hud_options.owner = "core:mods";
+        hud_options.id = "hud-options";
+        hud_options.title = "HUD Options";
+        hud_options.listed = false;
+        std::optional<std::size_t> hud_options_at;
+        int hud_options_on = 0;
         for (const auto& m : mods) {
             const std::string id = m.id;
             assets::HostSettingRow entry;
-            entry.title = state(m) == "On" ? m.name : m.name + " (Off)";
+            const std::string shown_state = state(m);
+            entry.title = shown_state == "On" ? m.name : m.name + " (Off)";
             entry.opens = "core:mods/" + id;
+            entry.card.name = m.name;
+            entry.card.description = m.summary.empty() ? m.description : m.summary;
+            if (shown_state != "On") entry.card.status = shown_state; // "Off" / "Paused"
+            entry.card.game_mod = !m.from_pack; // the game's own mods: the launcher's orange initials tile; a pack's: its picture or grey
+            entry.card.icon_file = m.icon_file;
             // ==== weather ==== the Weather mod draws only with the Graphics Overhaul on: without it its entry is greyed out (user,
             // 2026-12-05: "if someone doesnt have the graphics overhaul on tho just make the mod greyed out")
             if (id == "weather") {
@@ -3152,9 +3357,31 @@ struct ModManager::Impl {
                     entry.title = m.name + " (Needs Graphics Overhaul)";
                     entry.label = true;
                     entry.opens.clear();
+                    entry.card.status = "Needs Graphics Overhaul";
                 }
             }
-            list.rows.push_back(std::move(entry));
+            if (id == "clean-replays") {
+                // ==== mods list ==== (user, 2026-12-08: "remove clean replays - remove doesnt need to exist, dont change any code just stop
+                // showing it") it runs as before (on unless config.ini says off), only not listed
+            } else if (id == "hud-colours" || id == "movable-hud") {
+                // ==== mods list ==== (user, 2026-12-08: "merge hud color and movable hud into 1 with a submenu to go between the mod called
+                // HUD options") one entry, HUD Options, where HUD Colours is in the list; its page has a row for each mod, opening that mod's
+                // own page as before (B from there comes back to HUD Options)
+                assets::HostSettingRow row;
+                row.title = entry.title; // "HUD Colours", "Movable HUD (Off)"
+                row.opens = entry.opens;
+                hud_options.rows.push_back(std::move(row));
+                if (shown_state == "On") ++hud_options_on;
+                if (!hud_options_at) {
+                    hud_options_at = list.rows.size();
+                    assets::HostSettingRow group;
+                    group.title = "HUD Options";
+                    group.opens = "core:mods/" + hud_options.id;
+                    group.card.name = "HUD Options";
+                    group.card.description = "HUD Colours and Movable HUD: recolour the HUD and the menus, move and size every part of the HUD.";
+                    list.rows.push_back(std::move(group));
+                }
+            } else list.rows.push_back(std::move(entry));
             assets::HostSettingsScreen page;
             page.owner = "core:mods";
             page.id = id;
@@ -3202,10 +3429,16 @@ struct ModManager::Impl {
             screens.push_back(std::move(page));
             for (auto& sub : subs) screens.push_back(std::move(sub));
         }
+        if (hud_options_at) {
+            if (hud_options_on == 0) list.rows[*hud_options_at].card.status = "Off"; // both mods off
+            screens.push_back(std::move(hud_options));
+        }
         if (!other_rows.empty()) { // the game's own settings: one more entry after the mods, a page of its own rows
             assets::HostSettingRow entry;
             entry.title = "Other";
             entry.opens = "core:mods/other";
+            entry.card.name = "Other";
+            entry.card.description = "The game's own settings: frame rate cap, VSync, input delay, online speed, anti-aliasing and more.";
             list.rows.push_back(std::move(entry));
             assets::HostSettingsScreen page;
             page.owner = "core:mods";
@@ -3223,6 +3456,7 @@ struct ModManager::Impl {
             std::free(env);
             if (blank > 0) {
                 list.title = " ";
+                list.mod_list = false; // the retail list movie, not the host's cards
                 list.rows.clear();
                 for (int i = 0; i < blank; ++i) {
                     assets::HostSettingRow row;
@@ -3267,6 +3501,15 @@ void ModManager::set_launcher_choice(const std::string& id, bool enabled) { impl
 void ModManager::set_other_rows(std::vector<assets::HostSettingRow> rows) { impl_->other_rows = std::move(rows); }
 void ModManager::set_control_rows(std::vector<assets::HostSettingRow> rows) { impl_->control_rows = std::move(rows); }
 void ModManager::on_choice(std::function<void(const ModInfo&)> saved) { impl_->on_choice = std::move(saved); }
+void ModManager::add_pack_mod(PackMod pack) {
+    if (pack.info.id.empty() || impl_->info(pack.info.id)) return;
+    pack.info.enabled = pack.info.default_on;
+    pack.info.loaded = false;
+    pack.info.from_pack = true; // ==== mods list ==== an installed mod's card
+    const auto at = std::find_if(impl_->mods.begin(), impl_->mods.end(), [&](const ModInfo& m) { return m.id > pack.info.id; });
+    impl_->mods.insert(at, pack.info); // in menu order (by id), as the built-in mods
+    impl_->packs.push_back(std::move(pack));
+}
 const std::vector<ModInfo>& ModManager::mods() const { return impl_->mods; }
 bool ModManager::is_running(const std::string& id) const {
     return std::any_of(impl_->running.begin(), impl_->running.end(), [&](const auto& m) { return m->id == id; });

@@ -24,8 +24,28 @@ def requested_page(argv: list[str]) -> tuple[bool, str]:
     return controllers, folder
 
 
+def after_update(argv: list[str]) -> int:
+    """`--after-update PID`: the launcher that put this (new) launcher.exe in place (backend/updater.py relaunch); 0 when absent."""
+    if "--after-update" not in argv:
+        return 0
+    at = argv.index("--after-update")
+    try:
+        return int(argv[at + 1])
+    except (IndexError, ValueError):
+        return -1
+
+
 def main() -> int:
+    updated_from = after_update(sys.argv[1:])
+    if updated_from:
+        from backend.updater import wait_for_process
+        wait_for_process(updated_from)  # the old launcher still holds the single-instance lock until it has ended
     services = Services.create()
+    from gui.error_report import install as report_errors
+    report_errors(services.paths.logs)  # an unexpected error is logged and shown, not the end of the launcher (gui/error_report.py)
+    if updated_from:
+        from backend.updater import Updater
+        Updater.for_services(services).finish_after_update()
     controllers, input_configs = requested_page(sys.argv[1:])
     message = ("controllers|" + input_configs if controllers else "show").encode("utf-8")
     if sys.platform == "win32":
@@ -75,6 +95,7 @@ def main() -> int:
         game_dir = needs_first_launch(services)  # a game folder with gamedata\: the first start, or its disc image / TU3 is missing
         if game_dir is not None:
             FirstLaunchDialog(services, game_dir, window).exec_(); window.refresh()
+        window.start_update_check(after_update=bool(updated_from))  # Settings > Launch > Automatic updates (gui/update_dialog.py)
     try: return app.exec_()
     except Exception: logging.exception("Unhandled GUI failure"); return 1
 

@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// ==== Better Party Play ==== "Scoring Boxes" (HOST; user 2026-12-07: "im not seeing any scoring boxes on any maps"): a Spot
+// Battle's SpotVolumes, which TU3 never draws, as their twelve edges (user: no blue fill, just the outline). World-ribbon triangles of the plain
+// `indicator` program (depth tested, no depth write) with the white texture. Display only.
+#pragma once
+#include "skate3/assets/park_world_data.hpp"
+#include "skate3/render/ui.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace scoring_boxes {
+using V3 = std::array<float, 3>;
+inline constexpr std::uint32_t kWhite = 0xFFFFFFFFu; // ribbon.frag reads images[texture + 1]; image 0 is the 1x1 white
+
+inline void append(const skate3::assets::ArenaTriggerVolume& box, const V3& eye, std::vector<skate3::render::RibbonVertex>& out,
+                   std::vector<skate3::render::RibbonBatch>& batches) {
+    const std::uint32_t first = static_cast<std::uint32_t>(out.size());
+    std::array<V3, 3> axis{}; // half edges in the world
+    for (std::size_t k = 0; k < 3; ++k) {
+        const auto& a = box.rows[k];
+        const float len = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+        if (len <= 0.f) return;
+        for (std::size_t c = 0; c < 3; ++c) axis[k][c] = a[c] / len * (box.half_extent[k] + box.fatness);
+    }
+    const auto corner = [&](int i) { // bit k: the + side of axis k
+        V3 p{box.rows[3][0], box.rows[3][1], box.rows[3][2]};
+        for (int k = 0; k < 3; ++k) for (std::size_t c = 0; c < 3; ++c) p[c] += (i >> k & 1 ? 1.f : -1.f) * axis[static_cast<std::size_t>(k)][c];
+        return p;
+    };
+    const auto quad = [&](const V3& a, const V3& b, const V3& c, const V3& d, float alpha) {
+        for (const V3* p : {&a, &b, &c, &a, &c, &d}) {
+            skate3::render::RibbonVertex v;
+            for (std::size_t k = 0; k < 3; ++k) v.position[k] = (*p)[k];
+            v.colour[0] = 0.1f; v.colour[1] = 0.75f; v.colour[2] = 1.f; v.colour[3] = alpha;
+            v.texture = kWhite;
+            out.push_back(v);
+        }
+    };
+    for (int k = 0; k < 3; ++k) // the twelve edges, each a strip turned to the camera, at least about two pixels wide
+        for (int i = 0; i < 8; ++i) {
+            if (i >> k & 1) continue;
+            const V3 a = corner(i), b = corner(i | 1 << k);
+            const V3 along{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+            const auto side_at = [&](const V3& p) {
+                const V3 to{eye[0] - p[0], eye[1] - p[1], eye[2] - p[2]};
+                V3 s{along[1] * to[2] - along[2] * to[1], along[2] * to[0] - along[0] * to[2], along[0] * to[1] - along[1] * to[0]};
+                const float len = std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
+                const float half = std::max(0.025f, 0.0015f * std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]));
+                for (auto& c : s) c = len > 1e-6f ? c / len * half : 0.f;
+                return s;
+            };
+            const V3 sa = side_at(a), sb = side_at(b);
+            quad({a[0] - sa[0], a[1] - sa[1], a[2] - sa[2]}, {a[0] + sa[0], a[1] + sa[1], a[2] + sa[2]},
+                 {b[0] + sb[0], b[1] + sb[1], b[2] + sb[2]}, {b[0] - sb[0], b[1] - sb[1], b[2] - sb[2]}, 0.9f);
+        }
+    skate3::render::RibbonBatch batch;
+    batch.first_vertex = first;
+    batch.vertex_count = static_cast<std::uint32_t>(out.size()) - first;
+    batches.push_back(batch);
+}
+} // namespace scoring_boxes

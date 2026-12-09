@@ -52,9 +52,10 @@ struct HostGraphics {
     int water_reflection_detail = 2;
     bool water_fine_waves = true, water_shore_foam = true, water_caustics = true, water_glitter = true, water_whitecaps = true, water_crest_light = true;
     // Weather (the Weather mod; render/host_sky.hpp HostLighting::weather): 0 clear, 1 snow, 2 rain, 3 thunderstorm, 4 cloudy, 5 sunny, 6 after rain
-    // (render::weather_kind_*); intensity 0.1..1
+    // (render::weather_kind_*); intensity 0.1..1; wetness 0.1..1: After Rain's Wetness (its puddles; the Intensity row is Wetness there)
     int weather = 0;
     float weather_intensity = 0.5f;
+    float weather_wetness = 0.3f;
     // true: the Graphics Overhaul is off (its stop, the replay studio without it): no weather at all, gone at once, nothing left drying or
     // melting (Clear lets it go slowly). User, 2026-12-05: "when the graphics overhaul is off the game still renders all the puddles so
     // people dont get the frame benifit of turning it off".
@@ -69,18 +70,6 @@ void set_host_graphics(const HostGraphics&);
 // ==== weather ==== a test run's weather (main.cpp --weather KIND[,LEVEL]): {kind 0..6, intensity 0.1..1} over the mod's setting, mods
 // on or off; nullopt = the mod's.
 void set_weather_override(std::optional<std::pair<int, float>> weather);
-// HOST (the Skater Trail mod, modding/src/builtin_mods.cpp): a neon light trail behind the player's board; main.cpp records the board's
-// path and draws it as a neon path (render/ui.hpp NeonPath) with its bloom and light. Off until the mod turns it on.
-struct HostSkaterTrail {
-    bool on = false;
-    std::int64_t colour = -2; // 0xRRGGBB; -1 the indicators' blue; -2 the HUD colour (the blue when HUD Colours has none)
-    float length = 6.f;       // metres behind the board (2..20)
-    float radius = 0.035f;    // m
-    bool light = true;        // it lights the ground round it
-    bool operator==(const HostSkaterTrail&) const = default;
-};
-HostSkaterTrail host_skater_trail();
-void set_host_skater_trail(const HostSkaterTrail&);
 struct LampEditorRect {
     float x = 0.f, y = 0.f, width = 0.f, height = 0.f;
     bool contains(float px, float py) const { return px >= x && py >= y && px < x + width && py < y + height; }

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import bpy
 
-from . import categories, export, skaters
+from . import categories, character, export, skaters
 
 
 class _Panel:
@@ -92,4 +92,46 @@ class S3COS_PT_pack(_Panel, bpy.types.Panel):
         row.operator("s3cos.export", icon="EXPORT")
 
 
-classes = (S3COS_PT_skaters, S3COS_PT_item, S3COS_PT_pack)
+class S3COS_PT_character(_Panel, bpy.types.Panel):
+    bl_label = "Full Character"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        layout = self.layout
+        col = layout.column(align=True)
+        col.label(text="A whole character from one .glb.", icon="INFO")
+        col.label(text="Game bones keep their names: move them")
+        col.label(text="(Edit Mode) to change proportions. Add your")
+        col.label(text="own bones under them. Then Check, Export.")
+        if not skaters.available():
+            layout.label(text="The kit's skaters are missing", icon="ERROR")
+            return
+        row = layout.row(align=True)
+        for g, label in (("female", "Female"), ("male", "Male")):
+            row.operator("s3cos.new_character", text="New " + label, icon="OUTLINER_OB_ARMATURE").gender = g
+        arm = character.find(context)
+        if arm is None:
+            layout.label(text="Select the character's skeleton")
+            return
+        c = context.scene.s3_char
+        layout.label(text="%s character: %s" % (arm[character.TAG].title(), arm.name))
+        col = layout.column()
+        col.prop(c, "name")
+        col.prop(c, "cid")
+        layout.operator("s3cos.check_character", icon="CHECKMARK")
+        errors = False
+        for line in c.report.split("\n") if c.report else []:
+            kind, text = line[:2], line[2:]
+            errors = errors or kind == "E:"
+            layout.label(text=text, icon={"E:": "ERROR", "W:": "QUESTION"}.get(kind, "DOT"))
+        if any(line.startswith("E:") and ("Fix Bone Names" in line) for line in c.report.split("\n")):
+            layout.operator("s3cos.fix_character_names", icon="SORTALPHA")
+        if "Apply Transforms" in c.report:
+            layout.operator("s3cos.fix_character_transforms", icon="OBJECT_ORIGIN")
+        row = layout.row()
+        row.scale_y = 1.5
+        row.enabled = not errors
+        row.operator("s3cos.export_character", icon="EXPORT")
+
+
+classes = (S3COS_PT_skaters, S3COS_PT_item, S3COS_PT_pack, S3COS_PT_character)

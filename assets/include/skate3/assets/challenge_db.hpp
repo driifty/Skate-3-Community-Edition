@@ -104,8 +104,8 @@ private:
     std::map<std::string, std::size_t, std::less<>> by_path_;
     std::multimap<std::string, std::size_t, std::less<>> by_name_;
     std::vector<std::unique_ptr<BigArchive>> archives_;
-    std::vector<std::uint8_t> schema_vlt_, schema_bin_;
-    NameTable names_;
+    // ==== memory ==== the schema and its names, parsed once and shared by every vault (attrib_vlt.hpp AttribSchema)
+    std::shared_ptr<const AttribSchema> schema_;
     const Vault* resolve(std::string_view vault) const;
 };
 

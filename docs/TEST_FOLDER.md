@@ -55,6 +55,12 @@ The game reads only this folder: nothing in it uses the repository, so it plays 
    `launcher_onefile.spec`) into `launcher/dist/launcher.exe`, then copied to `OUT\launcher.exe`. (`build.bat` alone still
    makes the portable two-exe launcher folder, `launcher.spec`.)
 4. **The stamp**: `OUT\gamedata\sce-build.json`.
+5. **Updates off, and the signature**: the folder's launcher gets Settings > Launch > Automatic updates OFF
+   (`gamedata\launcher\data\settings.json`; every test build, user 2026-12-07). The testers' zip leaves `gamedata\launcher` out,
+   so testers get updates on. With the release signing key on this PC (`local\release-signing\sce-release-signing-key.txt`,
+   or `SCE_RELEASE_SIGNING_KEY`), `tools/sign_release.py` writes `sce-release-<build>.sig` beside OUT: when the build goes on
+   GitHub, upload it with `launcher.exe` and `skate 3.exe` (or put `tools/sign_release.py OUT --notes`'s comment in the
+   release notes). An unsigned release is never installed by the launcher (`launcher/README.md` "Updates").
 
 The launcher needs a Python 3.10+ with `launcher/requirements.txt`. Once:
 

@@ -122,6 +122,9 @@ private:
     std::vector<Player> rows_;
     std::vector<int> actions_;
     int level_ = 0, selected_ = 0;
+    // HOST: the movie shows the sub-menu (GoToSubMenu sent, no GoToRootMenu since). An action (Kick, Make Host, Spectate) closes the
+    // pause menu from the sub-menu, so the next open sends GoToRootMenu before InitList (else both lists draw over each other).
+    bool movie_sub_ = false;
     double refresh_ = 0.0;
     std::optional<Action> action_;
 };
@@ -292,6 +295,18 @@ public:
     using GridCell = SettingsGridCell; // settings_grid.hpp (the Party Play setup page draws the same way)
     using Grid = SettingsGrid;
     std::optional<Grid> grid() const;
+    // ==== mods list ==== A host screen with `mod_list` (host_settings.hpp, Game Settings > Mods) is drawn by the HOST as cards or an icon
+    // grid: what it draws while that screen is current (nothing over it), else nullopt. Up / down (and left / right in the grid) move the
+    // cursor past greyed-out entries, A opens the entry, Y switches the list and the icon grid, B goes back.
+    std::optional<ModListView> mod_list() const;
+    int mod_list_columns = 5; // the icon grid's columns (the host sets it from its layout): up / down move by a row
+    bool mod_list_icons() const { return mod_list_icons_; }
+    // the view the list opens in, and `save` called on each switch (the host keeps it in config.ini)
+    void set_mod_list_icons(bool icons, std::function<void(bool)> save) { mod_list_icons_ = icons; save_mod_list_icons_ = std::move(save); }
+    // The mouse (the host hit-tests its cards): over an entry highlights it (the list's move cue when it changes), a click opens it.
+    void mod_list_hover(int index);
+    void mod_list_open(int index);
+    void mod_list_toggle_view();
     // HOST: the key ("owner/id") of the mod screen showing now, "" when none (==== online name colour boxes ==== the host draws the
     // leaderboard preview over HUD Colours > Online Name Colour Boxes)
     std::string host_screen_key() const;
@@ -303,9 +318,23 @@ private:
     const HostSettingsScreen* grid_screen() const; // the current host screen when it is a grid and nothing is over it
     bool grid_input(FeInput);
     int grid_selection_ = 0;
+    const HostSettingsScreen* mod_list_screen() const; // ==== mods list ==== the current host screen when it is the Mods list and nothing is over it
+    bool mod_list_input(FeInput);
+    bool mod_list_move(int next, bool sound);  // to entry `next` if it can be highlighted
+    int mod_list_selection_ = 0;               // kept while an entry's page is open: back lands on it
+    bool mod_list_icons_ = false;
+    std::function<void(bool)> save_mod_list_icons_;
     int row_at(int index) const;  // screens[+68][index] (-1 outside the list)
     void render_list(std::vector<render::UiVertex>&, std::vector<render::UiBatch>&) const; // the retail list (and a long mod screen fitted)
     const HostSettingRow* host_row_of(int row) const; // HOST: a mod's row (host_settings.hpp), else nullptr
+    std::vector<std::string> host_titles() const;      // HOST: the shown titles of the mod screen open now (empty on others)
+    // HOST: a row whose title follows a setting (HostSettingRow::title_now). The movie asks each row's title only when it draws the
+    // list (state 1; its value refresh, 50, keeps them) and drawing the list again puts its cursor back on the first row, so the
+    // titles it was given are noted here and a title that changed is written into the drawn title fields in place (retitle).
+    void note_title(int index, const std::string& title);
+    void retitle();
+    std::vector<std::string> titles_drawn_;
+    int titles_screen_ = -1;
     void change(int row, int direction);
     const CrossbarTables& tables_;
     GameSettings& settings_;

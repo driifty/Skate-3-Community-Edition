@@ -16,7 +16,7 @@ bl_info = {
 
 import bpy
 
-from . import categories, export, kit, operators, panels, props, skaters  # noqa: F401
+from . import categories, character, export, kit, operators, panels, props, skaters  # noqa: F401
 
 _registered = False
 
