@@ -162,8 +162,11 @@ std::uint64_t ref_key(std::span<const std::uint8_t> raw) { return raw.size() >= 
 
 // `used`: census keys an earlier layer took (extract_living_world.py census_keys.setdefault: a key both layers paint is the npc
 // layer's; pack_population.py then finds no vehicle census for it).
+// ==== classic worlds ==== `linear_colours` (Skate 1): its pedcharacterspec.psh / vehiclematerial.psh colour a mask texel R * red + B * blue
+// (RECOVERED, Skate 1 Shaders/Source/xbox2), where Skate 3's livingworld_stamp_defaultPS takes sqrt(R^2 * red + B^2 * blue): each colour
+// is written squared, so the port's shader (Skate 3's form) gives Skate 1's R * colour.
 void census_layer(const assets::AttribDatabase& db, const std::vector<Tile>& tiles, bool vehicle, bool classic, CensusText& text,
-                  std::set<std::uint64_t>& used, std::ostream& log) {
+                  std::set<std::uint64_t>& used, std::ostream& log, bool linear_colours = false) {
     const auto cls = [](const char* n) { return assets::attrib_hash64(n); };
     const auto c_census = cls("livingworld_census"), c_groups = cls("livingworld_categorygroups"), c_categories = cls("livingworld_entitycategories"),
                c_entities = cls("livingworld_entities"), c_models = cls("livingworld_models"), f_model = cls("Model");
@@ -229,7 +232,8 @@ void census_layer(const assets::AttribDatabase& db, const std::vector<Tile>& til
                             std::string s;
                             const auto list = v && v->array ? v->vector4_array() : std::vector<std::array<float, 4>>{};
                             s += std::to_string(list.size());
-                            for (const auto& c : list) s += ' ' + num(rnd(c[0], 6)) + ' ' + num(rnd(c[1], 6)) + ' ' + num(rnd(c[2], 6));
+                            const auto in_form = [&](float x) { return linear_colours ? x * x : x; };
+                            for (const auto& c : list) s += ' ' + num(rnd(in_form(c[0]), 6)) + ' ' + num(rnd(in_form(c[1]), 6)) + ' ' + num(rnd(in_form(c[2]), 6));
                             return s;
                         };
                         const auto three = [&](std::uint64_t f) -> std::optional<std::array<double, 3>> {
@@ -581,7 +585,7 @@ Files ensure(const Inputs& in, const std::string& world, const fs::path& cache_d
         const auto skate2_data = assets::is_skate2_world(world) ? assets::find_skate2_data() : std::nullopt;
         const auto db_big = skate2_data ? *skate2_data / "db" / "db.big" : skate1_data ? *skate1_data / "db" / "skater.vlt" : in.data_dir / "big" / "db.big";
         const auto stream_path = archive ? archive->big_path() : skate1_stream;
-        const std::string key = "living-world-data 1\n" + std::string(skate2_data ? "classic 1\n" : skate1_data ? "skate1 1\n" : "") + // ==== classic worlds ==== their build's version
+        const std::string key = "living-world-data 1\n" + std::string(skate2_data ? "classic 1\n" : skate1_data ? "skate1 2\n" : "") + // ==== classic worlds ==== their build's version (skate1 2: colours squared)
                                 stamp(stream_path) + '\n' + (archive ? archive->stream_directory() : std::string()) + '\n' + stamp(db_big) + '\n' +
                                 (in.tu3_image.empty() ? "no tu3\n" : "tu3 " + std::to_string(in.tu3_image.size()) + '\n');
         const auto base = cache_dir / world;
@@ -708,9 +712,9 @@ Files ensure(const Inputs& in, const std::string& world, const fs::path& cache_d
             const auto db = skate2_data ? assets::skate2_vault(*skate2_data) : skate1_data ? skate1_vault(*skate1_data) : assets::shared_attrib_database(db_big);
             CensusText npc, vehicle;
             std::set<std::uint64_t> used;
-            census_layer(*db, npc_tiles, false, classic, npc, used, log);
+            census_layer(*db, npc_tiles, false, classic, npc, used, log, skate1_data.has_value());
             vehicle.seen = npc.seen;
-            census_layer(*db, vehicle_tiles, true, classic, vehicle, used, log);
+            census_layer(*db, vehicle_tiles, true, classic, vehicle, used, log, skate1_data.has_value());
             std::string text = "S3CENSUS3\n";
             for (const auto* c : {&npc, &vehicle}) for (const auto& k : c->keys) text += k + '\n';
             for (const auto* c : {&npc, &vehicle}) for (const auto& m : c->models) text += m + '\n';

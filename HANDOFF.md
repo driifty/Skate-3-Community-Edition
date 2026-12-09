@@ -13,11 +13,16 @@ SKATE 1 + SKATE 2 PEDS AND TRAFFIC ON THEIR OWN MAPS (2026-12-07, branch `classi
   classic_pedestrians / classic_traffic, unset = on). Not Difficulty Settings: Play Mode swallows up / down there (retail).
 - Checks: hidden runs: San Vanelona 17 peds + 6-7 cars by a road, San Van 15-17 peds + 10 cars, toggles off -> none; mods_check PASS;
   Skate 3 maps' living-world files byte-identical (skate3_living_world_data_check OK); ctest -E world_query_candidate 246/246.
-- Open (user, 2026-12-07, a playtest screenshot): Skate 1's peds draw in flat red / blue ("the blue and red rendering bug"):
-  their clothes' colourisation, not yet looked at. Skate 1's AI paths / AI skaters left out; cars only appear on roads 80-100 m from you (the census rule), so a spawn far from
+- FIXED 2026-12-09 (user: "do the skate 2/1 peds things"; CE main 9ea20aff merged in first): Skate 1's red / blue peds and blue-painted
+  cars. Its colourised types are pedNormalSpecMapClothMaterialClass / vehicleMaterialClass (Skate 1's pedcharacterspec.psh /
+  vehiclematerial.psh: green < 0.035 -> R * red + B * blue, RECOVERED); they matched a native character program that drew the raw
+  masks, so a colourised living-world material is now always drawn by map.frag's stand-in path (Skate 2 / 3: no such material had a
+  native program, unchanged), and the census writes Skate 1's colours squared (cache key skate1 2). Diagnostic SKATE3_ACTOR_LOOK_TRACE=1.
+  Details: research/LIVING_WORLD.md Skate 1 "Colours". Open: Skate 1's AI paths / AI skaters left out; cars only appear on roads 80-100 m from you (the census rule), so a spawn far from
   a road has none until you move; not played by a person.
-- State: committed on `classic-peds`. DO NOT MERGE, not even on "merge all" (user, 2026-12-07: "mark that as a none merge
-  even if merge all is said until thats resolved"): first fix Skate 1's red / blue peds, then merge only on the user's word.
+- State: committed on `classic-peds` (the fix after the CE main merge). Not merged: the red / blue hold is resolved, but the
+  branch goes into CE main only when the user names it (user, 2026-12-07: "mark that as a none merge even if merge all is said
+  until thats resolved").
 
 MODS LIST UI OVERHAUL: CARDS WITH THE LAUNCHER'S ICONS, AN ICON GRID ON Y, THE MOUSE (2026-12-08, branch `mods-list-ui` from CE main
   67be33d0, worktree ..\.CLAUDE WORKSPACES\skate3-ce-mods-ui; user: "right time to make a ui overhaul for the mods list, so this as the bg",
@@ -424,6 +429,7 @@ A CONTROLLER LOST ON A BAD CONNECTION COMES BACK WITHOUT A REPLUG (2026-12-07, b
 DO NOT MERGE `classic-peds` (c2dea8c8 + this hold, Skate 1 / 2 peds and traffic), NOT EVEN ON "MERGE ALL" (user, 2026-12-07:
   "mark that as a none merge even if merge all is said until thats resolved"): Skate 1's peds draw in flat red / blue. It is
   merged only once that is fixed and the user names the branch.
+  (2026-12-09: the red / blue peds are fixed on the branch; it still waits for the user to name it.)
 
 SWAP SKATER HOVER CRASH (DEVICE LOST) FIXED (2026-12-07, branch `swap-hover-crash` from CE main 94ce3020, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-edit-skater; user: "hovering over a saved skater in swap skater after saving another crashes the

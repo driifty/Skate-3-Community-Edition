@@ -1831,6 +1831,20 @@ games' own data (read in place, nothing converted), and their own `content/livin
   bodies (`Accessory`) hold TWO meshes in one RX2: `read_cas_part_geometry(..., mesh_index)` reads one of several (without morphs;
   without it a part must still have exactly one) and `build_marquee_skater` reads each as its own part (`Accessory`, `Accessory_1`)
   with the n-th `<matinst>`'s material (the last one's when it has fewer). Peds: 46 joints on the pedestrian rig names.
+- Colours (fixed 2026-12-09; the peds drew in flat red / blue): Skate 1's recipes name the colourised types
+  `pedNormalSpecMapClothMaterialClass` (ped bodies) and `vehicleMaterialClass` (car bodies; `vehicleLightMaterialClass`,
+  `hairNormalSpecTransMapMaterialClass` and `normalSpecMapSkinMaterialClass` are not colourised). RECOVERED from the shader dump
+  (`Skate 1 Shaders/Source/xbox2/pedcharacterspec.psh` 25-27, `pedcharacterspeclod01.psh`, `vehiclematerial.psh` 27-29): a texel with
+  green < 0.035 becomes R * colorize_red + B * colorize_blue (Skate 3's livingworld_stamp_defaultPS: sqrt(R^2 red + B^2 blue), the same
+  test as G^2 < 0.001225). Three causes, all fixed: (1) the viewer colourised only `pedestrian_high_stamp` / `vehicle_chassis`
+  (debug_viewer.cpp now takes Skate 1's two types); (2) those two Skate 1 types matched a native character program (the CAS cloth
+  program), which samples the raw masks, so a colourised living-world material is now always drawn by map.frag's stand-in path,
+  where the colourise is (Skate 2 / 3 colourised materials have no native program: 0 of 42 University and 0 of 51 San Vanelona
+  bundles' colourised materials, 29 of 29 in San Van, by SKATE3_ACTOR_LOOK_TRACE=1); (3) the census writes Skate 1's colours squared
+  (`census_layer(..., linear_colours)`, cache key `skate1 2`) so the port's squared form gives Skate 1's R * colour. Skate 1's own
+  colour lists are on its `livingworld_models` (Colors1 / Colors2, the same field hashes as Skate 3's Num_Colors1 / 2).
+  Checked: the Library plaza's businessmen in black / grey suits and a woman in a black top and jeans (were red / blue), a yellow taxi
+  on the road by 575,60,-25 (paint, no blue).
 
 ### Toggles (HOST)
 - Game Settings > Video Settings > "Skate 1 & 2 Pedestrians" / "Skate 1 & 2 Traffic" (On / Off), after Performance Mode, saved as
