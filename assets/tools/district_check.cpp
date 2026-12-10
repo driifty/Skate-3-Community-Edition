@@ -869,6 +869,31 @@ int main(int argc, char** argv) try {
         for (const auto& [type, t] : types) std::printf("  type %08X: %zu records, %llu bytes\n", type, t.first, static_cast<unsigned long long>(t.second));
         return 0;
     }
+    if (argc >= 4 && std::string_view(argv[1]) == "--skate1-textures") {
+        // the world stream's textures (both detail levels) whose name or GUID contains argv[3] (lower case), with their asset and GUID;
+        // argv[4]: another stream of the same folder (DIST_ProxyHulls)
+        const auto data = resolve_skate1_data(argv[2]);
+        if (!data) { std::fprintf(stderr, "no Skate 1 world stream in %s\n", argv[2]); return 2; }
+        const std::string want = argv[3];
+        std::size_t found = 0;
+        visit_skate1_world(*data, [&](const AtocRecord& rec, std::span<const std::uint8_t> bytes) {
+            if (rec.asset_type != kAtocTexture) return;
+            const Rx2Arena arena = parse_rx2(bytes, {}, Rx2Layout::skate1);
+            for (std::size_t ti = 0; ti < arena.textures.size(); ++ti) {
+                const auto& t = arena.textures[ti];
+                char guid[24];
+                std::snprintf(guid, sizeof guid, "0x%016llx", static_cast<unsigned long long>(t.guid.value_or(0)));
+                std::string n = t.name + ' ' + converter_texture_name(bytes, rec.asset_id, ti) + ' ' + guid;
+                for (auto& ch : n) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (n.find(want) == std::string::npos) continue;
+                ++found;
+                std::printf("asset %016llX texture %-48s %ux%u guid %016llX\n", static_cast<unsigned long long>(rec.asset_id), t.name.c_str(), t.width, t.height,
+                            static_cast<unsigned long long>(t.guid.value_or(0)));
+            }
+        }, true, nullptr, argc >= 5 ? argv[4] : "BAM");
+        std::printf("%zu textures\n", found);
+        return 0;
+    }
     if (argc >= 3 && std::string_view(argv[1]) == "--skate1-records") {
         // the world stream's records by asset type (count, bytes), and the records whose asset id is one of argv[3..] (hex)
         const auto data = resolve_skate1_data(argv[2]);

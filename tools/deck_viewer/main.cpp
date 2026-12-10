@@ -5612,6 +5612,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 if(!d.locations.empty())skate2_districts.push_back(std::move(d));
                 std::cout<<"SKATE2_WORLD "<<skate2_count<<" teleports in "<<skate2_groups<<" sections of the Locations entry \"New San Van\" (Skate 2 fe_location_group)\n";
+                if([]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_LIST_LOCATIONS")==0&&e;std::free(e);return on;}())for(const auto& l:(skate2_districts.empty()?d:skate2_districts.back()).locations) // HOST diagnostic: each row's id and place
+                    std::cout<<"LOCATION "<<l.id<<' '<<l.transform[12]<<','<<l.transform[13]<<','<<l.transform[14]<<'\n';
             }
             for(const auto& d:skate2_districts)mission_host->add_map_district(d);
         }catch(const std::exception& e){std::cout<<"SKATE2_WORLD teleports unavailable: "<<e.what()<<'\n';}
@@ -5634,6 +5636,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         d.locations.push_back(std::move(ml));}
                 }
                 std::cout<<"SKATE1_WORLD "<<d.locations.size()<<" teleports in one Locations list, "<<skate1_sections<<" sections (BAM.loc)\n";
+                if([]{char* e=nullptr;std::size_t n=0;const bool on=_dupenv_s(&e,&n,"SKATE3_LIST_LOCATIONS")==0&&e;std::free(e);return on;}())for(const auto& l:d.locations) // HOST diagnostic: each row's id and place
+                    std::cout<<"LOCATION "<<l.id<<' '<<l.transform[12]<<','<<l.transform[13]<<','<<l.transform[14]<<'\n';
                 if(!d.locations.empty())skate1_districts.push_back(std::move(d));
             }
             for(const auto& d:skate1_districts)mission_host->add_map_district(d);

@@ -178,7 +178,53 @@ have weird lighting issues", a dark, flat shot at a Skate 1 pool)
   `RasterizerState_Solid` (tree, decalparallaxmap, glare, lightcone, occlusion, minimap, vp6) two-sided; `_CullMode_Back` only in ribbon.
   The material's effect comes from skater.vlt (Skate1MaterialRule::effect); load_skate1_district tags `__skate1_cull`, visual_map.cpp sets
   culls_back for "cw". Run: 30,515 meshes culled, 2,194 two-sided, 1 unknown (two-sided). Was: every Skate 1 mesh two-sided.
-- NOT done: the proxy world (`DIST_ProxyWorld.rx2`, `DIST_ProxyHulls.*`) beyond the 5 x 5 block.
+- DONE 2026-12-10: the proxy world beyond the 5 x 5 block (5c "Far city"); the hulls (`DIST_ProxyHulls` models) are still not read.
+
+## 5c. Far city: DIST_ProxyWorld beyond the 5 x 5 block (2026-12-10, branch `skate1-perf`; user: "The skate 1 map performance is like really bad ... the same spot in skate 2 ... skate 1 is like nearly 100 fps lower")
+
+- Cause (measured, hidden runs 2560x1440 uncapped, the user's config.ini, a fixed camera, the same coordinates in both maps: the Library
+  is at 105.6, -35.5, 720.0 in both): every box outside the focus tile's lists drew its LOW copy (the HOST stand-in above), so the whole
+  city's far level (~200 cells) stood in the frustum, and Skate 1 has no TU3 islands or curtains (HOST cull blocks, no occlusion). Looking
+  down the Library's street: 65,479 visible blocks in 8,350 draw ranges, 786k map triangles, cull 3.0 ms + record 3.3 ms on the render
+  thread = **269 fps** (Skate 2 at the same spot: 2,747 clusters, 173k triangles, 406 fps). The GPU was not the limit (1.4 ms).
+- RECOVERED (Skate 1 source, sk8/code): with the BAM stream `gamemodule.cpp` sets mLoadProxyWorld and loads the stream `DIST_ProxyHulls`
+  (LoadProxyWorldStreamFile); `gameload.cpp` loads `data\content/world/models/DIST_ProxyWorld.rx2` as a loose asset. The proxy's material
+  `model_diffusezclip` (Skate 1 Shaders diffusezclip.psh) discards a pixel whose world x / z lies inside `proxyClipXZ` (c17) and pushes
+  the depth back (`Out.Pos.z += 0.01`, diffusezclip.vsh). `cAssetStreamSystem::UpdateProxyMap` sends cMsgProxyUpdate with
+  proxyClipXZ = (floor(p.x + 0.5) - 500, + 500, floor(p.z + 0.5) - 500, + 500), p = the stream focus centre = the current tile's collection
+  position (GetStreamFocusCenter: mOctreeInfoVector[mCollectionIndex].mPos), i.e. exactly the tile's 5 x 5 block of 200 m cells;
+  WorldPresentation::ProxyUpdate stores it. The collections outside the tile's lists are not loaded at all. (The hulls: per-cell proxy
+  collections shown inside the block for a cell whose high and low collections are both inactive, i.e. while streaming: UpdateProxy.)
+- On the disc: DIST_ProxyWorld.rx2 232,584 bytes, 5 meshes (World_Proxy_Terrain1_1, World_Proxy_UrbanRes / Suburbs / OldTown /
+  Finacial_building), 4,095 triangles, all `model_diffusezclip`; no textures of its own: its 7 (proxyterrain, proxybuildings and 5 lightmaps,
+  by GUID) are in the DIST_ProxyHulls stream (`skate3_district_check --skate1-textures <iso> 03e3870a DIST_ProxyHulls`; the BAM stream has none).
+- Port: `load_skate1_district` (skate1_far_cells) reads the DIST_ProxyHulls textures (`visit_skate1_world(..., stem)`) and DIST_ProxyWorld,
+  cuts its meshes along the 200 m grid (`split_skate1_by_cell`: Sutherland-Hodgman per cell, every attribute interpolated; 10,103 triangles
+  in 386 cells) and makes each cell's piece an asset of its own whose cell is "c<x>_<z>_proxy" (District::skate1_proxy has the counts).
+  The block's edges are grid lines, so leaving out the pieces of the 25 block cells is the same picture as the pixel clip, with no shader
+  change. `skate1_lod_residency` puts the proxy cells after the collections; `Skate1Lod::update`: a proxy piece draws while its cell is
+  outside the tile centre +- 500 m; inside the block a box draws its high copy when listed, else its low copy (HOST stand-in for the
+  hull), a near-only box its high copy; outside it nothing of the stream. No depth push is needed: nothing drawn overlaps the proxy (every
+  Skate 1 mesh switches by cell, none is in the global cell). Without the proxy (not read, no tile yet, or the A / B switch
+  `SKATE3_SKATE1_PROXY=0`) the old rule draws. Log: `SKATE1_LOD ... proxy world 5 meshes, 10103 triangles in 386 cells`, per tile
+  `SKATE1_LOD tile c100_700_high: 9 cells high, 13 low, 361 proxy`.
+- Measured (same method; fps / render-thread cull + record ms / map triangles):
+
+| spot | before | after | Skate 2 |
+|---|---|---|---|
+| Library street (fixed camera 105,-33,720 -> 105,-33,620) | 269 / 3.0 + 3.3 / 786k | **631** / 0.9 + 1.1 / 158k | 406 |
+| Library, 45 m up, over the city | 451 / 1.7 + 2.0 / 671k | **671** / 0.8 + 1.0 / 146k | 491 |
+| over the city (600,200,0 -> 600,0,800) | 470 / 1.4 + 1.6 / 402k | **584** / 0.8 + 1.0 / 93k | 399 |
+| game camera: Urban Res top | 141 (GPU 6.7 ms) | **561** (GPU 1.7 ms) | |
+| game camera: School | 127 | 183 | |
+| game camera: X Games | 210 / 1.06 M triangles | 242 / 22k | |
+| game camera: Cathedral | 587 | 607 | |
+
+- Looks: at street level the same picture (the far buildings are the proxy's boxes now, as in retail); from high up the far city is
+  the proxy's terrain and buildings, where the far level had black gaps at the city's edges; a seam where the block's ground meets the
+  proxy terrain, as in retail. `--map-view` checks and a hand-played look not done.
+- Diagnostics added: `SKATE3_LIST_LOCATIONS=1` prints every Skate 1 / Skate 2 Locations row's place (`LOCATION fe:skate1_z_library
+  105.638,-35.5161,720.029`); `skate3_district_check --skate1-textures <iso> <name or GUID part> [stream]`.
 
 ## 6. Decals (RECOVERED from Skate 1's shader source and vertex declarations; the user's "decal rendering wrong ... clipped off")
 

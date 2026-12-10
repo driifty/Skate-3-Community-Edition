@@ -851,6 +851,24 @@ std::string converter_texture_name(std::span<const std::uint8_t> asset, std::uin
     return index == 0 ? base : base + "_" + std::to_string(index);
 }
 
+// ==== skate 1 proxy world ==== one DIST_ProxyWorld mesh cut along Skate 1's 200 m collection grid (split_skate1_by_cell), each
+// piece a copy of the mesh with that cell's triangles
+static std::map<std::pair<int, int>, MeshOut> split_skate1_proxy_mesh(const MeshOut& mesh) {
+    std::map<std::pair<int, int>, MeshOut> out;
+    for (auto& [cell, piece] : split_skate1_by_cell(mesh.vertices, mesh.faces)) {
+        MeshOut& p = out[cell];
+        p.index = mesh.index;
+        p.material = mesh.material;
+        p.texture_names = mesh.texture_names;
+        p.binding_names = mesh.binding_names;
+        p.texture_guids = mesh.texture_guids;
+        p.binding_guids = mesh.binding_guids;
+        p.vertices = std::move(piece.vertices);
+        p.faces = std::move(piece.faces);
+    }
+    return out;
+}
+
 static District load_district_impl(WorldArchive* world, const std::filesystem::path& skate1_data, const DistrictLoadOptions& options) {
     const auto began = Clock::now();
     District district;
@@ -920,6 +938,46 @@ static District load_district_impl(WorldArchive* world, const std::filesystem::p
             }
         }, options.skate1_far_cells, options.skate1_far_cells ? &skate1_cells : nullptr);
         if (options.skate1_far_cells) district.asset_cells = std::move(skate1_cells);
+        // ==== skate 1 proxy world ==== the far city (research/SKATE1_WORLD.md "Far city"): with the BAM stream retail loads the loose
+        // data\content/world/models/DIST_ProxyWorld.rx2 (gameload.cpp LooseAssetHelper; gamemodule.cpp mLoadProxyWorld) and draws it
+        // beyond the stream focus tile's 5 x 5 block; its seven textures (proxyterrain, proxybuildings and five lightmaps) are in the
+        // DIST_ProxyHulls stream. Each 200 m cell's piece (split_skate1_proxy_mesh) is an asset of its own whose one cell is
+        // "c<x>_<z>_proxy": the viewer draws it while that cell is outside the block. Drawn geometry only (no collision, no rails).
+        if (options.skate1_far_cells && options.models) try {
+            if (options.textures)
+                visit_skate1_world(skate1_data, [&](const AtocRecord& rec, std::span<const std::uint8_t> bytes) {
+                    if (rec.asset_type != kAtocTexture || textures.contains(rec.asset_id)) return;
+                    skate1_records.push_back(rec);
+                    first_cell.emplace(rec.asset_id, "DIST_ProxyHulls.xsf");
+                    process(bytes, rec, false, false, true);
+                }, true, nullptr, "DIST_ProxyHulls");
+            const auto path = skate1_data / "content" / "world" / "models" / "DIST_ProxyWorld.rx2";
+            std::vector<std::uint8_t> bytes;
+            {
+                skate3::io::ifstream in(path, std::ios::binary);
+                if (!in) fail("no " + path.string());
+                bytes.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            }
+            const ModelOut proxy = process_model(bytes, skate1_rw_hash64("DIST_ProxyWorld"), true, Rx2Layout::skate1);
+            std::map<std::pair<int, int>, ModelOut> cells;
+            for (const auto& mesh : proxy.meshes)
+                for (auto& [ij, piece] : split_skate1_proxy_mesh(mesh)) cells[ij].meshes.push_back(std::move(piece));
+            std::size_t triangles = 0;
+            for (auto& [ij, model] : cells) {
+                const std::string name = "c" + std::to_string(ij.first * 200 + 100) + "_" + std::to_string(ij.second * 200 + 100) + "_proxy";
+                AtocRecord rec;
+                rec.asset_id = skate1_rw_hash64("DIST_ProxyWorld|" + name);
+                rec.asset_type = kAtocModel;
+                for (const auto& m : model.meshes) triangles += m.faces.size() / 3;
+                skate1_records.push_back(rec);
+                first_cell.emplace(rec.asset_id, "DIST_ProxyWorld.rx2");
+                district.asset_cells[rec.asset_id] = {name};
+                models.emplace(rec.asset_id, std::move(model));
+            }
+            district.skate1_proxy = {proxy.meshes.size(), cells.size(), triangles};
+        } catch (const std::exception& e) {
+            district.notes.push_back(std::string("skate 1 proxy world not read: ") + e.what());
+        }
         district.stats.pres_cells = result.cells;
         district.stats.bytes_read = result.bytes_read;
     } else {

@@ -1,3 +1,25 @@
+SKATE 1 MAP RAN UP TO ~100 FPS BELOW SKATE 2: THE FAR CITY IS SKATE 1'S OWN PROXY WORLD NOW (2026-12-10, branch `skate1-perf` from CE
+  main 44ae83de, worktree ..\.CLAUDE WORKSPACES\skate3-ce-skate1-perf; user: "The skate 1 map performance is like really bad ... the
+  same spot in skate 2 ... skate 1 is like nearly 100 fps lower", and "this is not going into this playtest so keep branch seperate till
+  next playtest"). Details: research/SKATE1_WORLD.md 5c "Far city".
+- Cause: every 200 m cell outside the stream tile's 5 x 5 block drew its far (low) copy, so the render thread culled / recorded the whole
+  city (Library street: 65k blocks, 786k triangles, cull 3.0 + record 3.3 ms, 269 fps; Skate 2 there 406). Retail draws
+  DIST_ProxyWorld.rx2 (4k triangles) beyond the block instead (diffusezclip.psh proxyClipXZ = tile centre +- 500 m, UpdateProxyMap).
+- Now: world_district.cpp reads DIST_ProxyWorld + its 7 textures (DIST_ProxyHulls stream; visit_skate1_world takes a stem), cuts it on
+  the 200 m grid (skate1_world split_skate1_by_cell), one asset per cell "c<x>_<z>_proxy"; debug_viewer Skate1Lod draws a piece while
+  its cell is outside the block and draws nothing of the stream there. A / B: SKATE3_SKATE1_PROXY=0 = the old rule.
+- Measured: Library street 269 -> 631 fps, Library high 451 -> 671, over the city 470 -> 584, Urban Res top 141 -> 561, School 127 -> 183,
+  X Games 210 -> 242, Cathedral 587 -> 607 (Skate 2 at the shared spots 406 / 491 / 399). Same picture at street level; from high up the
+  far city is the proxy's terrain and buildings (was black gaps at the edges).
+- Also: SKATE3_LIST_LOCATIONS=1 (every Skate 1 / 2 Locations row's place), skate3_district_check --skate1-textures.
+- Checks: skate3_asset_tests 1680 (new: a stream by stem, the grid cut keeps the area, cells by floor); ctest -E world_query_candidate 256/256 (the 257th, the HUD colour
+  check, did not build in this worktree: C1128 /bigobj under its /Zi symbols configure; its files are untouched); hidden runs
+  (proxy on / off) at 7 spots, a teleport trip (the tile switches, exit 0). Seen, not from this change (same with
+  SKATE3_SKATE1_PROXY=0): SKATE3_TEST_TELEPORT drops every other Skate 1 location teleport in one run.
+- Not done: the hulls (DIST_ProxyHulls models, retail's stand-in while a block cell streams in); a hand-played look; Normal / Hardcore.
+- State: MERGED into CE main on the user's word ("are you nearly done, cause if so well put ts in main", 2026-12-10; first they said
+  to keep it apart until the next playtest). Not pushed; playtest not rebuilt.
+
 SMOKEY'S CHALLENGES CLEAN-UP: NO ROUNDS, NO SKATE IT MAPS, NO SKATE 2 OFFICIAL SPOTS, THE SESSIONS AS SPOT BATTLES (2026-12-10, branch `smokeys-cleanup` from CE
   main f2cf355e, worktree ..\.CLAUDE WORKSPACES\skate3-ce-grip; user: "all the round loading ones can go like hawaii round 1/2/3/4/5 ...
   all the 1 round 1ups needs changing into normal spot battles ... and all the ones that are like rio ... that are skate it maps we

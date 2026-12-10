@@ -2,11 +2,13 @@
 // layer, on synthetic data built in memory (no game files). The retail disc is checked by skate3_district_check --skate1-grade.
 #include "skate3/assets/skate1_world.hpp"
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -211,7 +213,68 @@ unsigned run_skate1_world_tests() {
         check(visited(root / "no-table", false, stats).size() == 7 && stats.far_cells == 0, "without BAM.xss every cell is read");
         write_bam(root / "two-near", true, 0);
         check(visited(root / "two-near", false, stats).size() == 7 && stats.far_cells == 0, "two near cells of one box are both read");
+        // ==== skate 1 proxy world ==== another stream of the same folder by its file name (DIST_ProxyHulls holds the proxy's textures)
+        write_bam(root / "stem", true);
+        const auto stream = root / "stem" / "content" / "world" / "stream";
+        for (const char* ext : {".xst", ".xsm", ".xsf", ".xss"}) std::filesystem::rename(stream / (std::string("BAM") + ext), stream / (std::string("DIST_ProxyHulls") + ext));
+        std::vector<std::uint64_t> hull_ids;
+        visit_skate1_world(root / "stem", [&](const AtocRecord& record, std::span<const std::uint8_t>) { hull_ids.push_back(record.asset_id); }, true, nullptr, "DIST_ProxyHulls");
+        check(hull_ids.size() == 7, "a stream named by its stem is read");
+        bool missing = false;
+        try { visit_skate1_world(root / "stem", [](const AtocRecord&, std::span<const std::uint8_t>) {}); } catch (const std::exception&) { missing = true; }
+        check(missing, "the default stem is BAM");
         std::filesystem::remove_all(root);
+    }
+
+    // ==== skate 1 proxy world ==== the far city cut along the 200 m collection grid (split_skate1_by_cell)
+    {
+        const auto vertex = [](float x, float y, float z, float u) {
+            SkateVertex v{};
+            v.position[0] = x, v.position[1] = y, v.position[2] = z;
+            v.normal[1] = 1.f;
+            v.uv[0] = u, v.lightmap_uv[0] = u;
+            v.material = 7;
+            return v;
+        };
+        // one triangle inside cell (0, 0); one from x 150 to 450 across cells 0, 1 and 2 (z 20 .. 80, cell row 0); one with no area;
+        // one with an index past the vertices
+        const std::vector<SkateVertex> v{vertex(10, 0, 10, 0), vertex(20, 0, 10, 0), vertex(10, 0, 20, 0),
+                                         vertex(150, 5, 20, 0.f), vertex(450, 5, 20, 1.f), vertex(150, 5, 80, 0.f),
+                                         vertex(50, 0, 50, 0), vertex(60, 0, 50, 0), vertex(70, 0, 50, 0)};
+        const std::vector<std::uint32_t> f{0, 1, 2, 3, 5, 4, 6, 7, 8, 0, 1, 99};
+        const auto pieces = split_skate1_by_cell(v, f);
+        check(pieces.size() == 3 && pieces.contains({0, 0}) && pieces.contains({1, 0}) && pieces.contains({2, 0}), "the crossing triangle lies in cells 0, 1 and 2");
+        const auto area = [](const Skate1CellPiece& p) { // xz area of the piece's triangles
+            double a = 0.0;
+            for (std::size_t k = 0; k + 2 < p.faces.size(); k += 3) {
+                const auto& A = p.vertices[p.faces[k]].position;
+                const auto& B = p.vertices[p.faces[k + 1]].position;
+                const auto& C = p.vertices[p.faces[k + 2]].position;
+                a += 0.5 * std::abs(double(B[0] - A[0]) * (C[2] - A[2]) - double(C[0] - A[0]) * (B[2] - A[2]));
+            }
+            return a;
+        };
+        double crossing = 0.0;
+        bool inside = true, uv_follows_x = true, attributes = true;
+        for (const auto& [cell, p] : pieces) {
+            for (const auto& q : p.vertices) {
+                inside = inside && q.position[0] >= cell.first * 200.f - 1e-3f && q.position[0] <= (cell.first + 1) * 200.f + 1e-3f &&
+                         q.position[2] >= cell.second * 200.f - 1e-3f && q.position[2] <= (cell.second + 1) * 200.f + 1e-3f;
+                uv_follows_x = uv_follows_x && (q.position[0] < 100.f || std::abs(q.uv[0] - (q.position[0] - 150.f) / 300.f) < 1e-4f);
+                attributes = attributes && q.material == 7 && q.normal[1] == 1.f && q.position[1] == (q.position[0] < 100.f ? 0.f : 5.f) && q.lightmap_uv[0] == q.uv[0];
+            }
+            crossing += area(p);
+        }
+        crossing -= 50.0; // the first triangle (cell 0)
+        check(inside, "every piece lies in its cell");
+        check(std::abs(crossing - 9000.0) < 1e-2, "the cut pieces cover the crossing triangle exactly (300 x 60 / 2)");
+        check(uv_follows_x && attributes, "a cut vertex interpolates the texture coordinates and keeps the rest");
+        const auto& first = pieces.at({0, 0}).vertices; // the triangle within cell 0 comes first there, then the crossing triangle's piece
+        check(first.size() > 3 && first[0].position[0] == 10.f && first[1].position[0] == 20.f && first[2].position[2] == 20.f, "a triangle within one cell is kept as it is");
+        check(split_skate1_by_cell(v, std::vector<std::uint32_t>{6, 7, 8}).empty(), "a triangle with no area gives no piece");
+        // a triangle at negative coordinates: cells by floor
+        const std::vector<SkateVertex> w{vertex(-10, 0, -10, 0), vertex(-20, 0, -10, 0), vertex(-10, 0, -20, 0)};
+        check(split_skate1_by_cell(w, std::vector<std::uint32_t>{0, 1, 2}).contains({-1, -1}), "negative coordinates are in cell -1");
     }
 
     // the data folder (the 2007 preview's layout, with and without data/)
