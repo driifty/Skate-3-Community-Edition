@@ -881,10 +881,21 @@ facial hair words (clean shaven, stubble, soul patch, stache, handle bar, goatee
 - **Drawing**: through i_decal of TU3's face program cac_face_defaultPS (RECOVERED, listing 12 / 20 / 22 / 23: mix(diffuse^2 x skin colour,
   decal.rgb, decal.a x i_params.z), on the diffuse UVs), which nothing else binds on a face. It comes after the skin colour, so a colour does not change with the skin. Brightness of a colour: kShine (PROVISIONAL).
 - **Menu**: Brow gets the hair presets (option 125) and the Colour sliders. With nothing picked the brows are retail's, following the hair
-  colour. The sliders commit every 12 ticks there (each step rebuilds the head). Beards follow the hair colour.
-- **Record**: colour slot 22 = the brow colour, 23 = the style's id; saved, undone and kept in saved setups as the other host colours are.
-- **Profile text / online**: `tint FaceBrow` and `tint FaceHair_<style id>` lines. Tints of slots no part has pass every build's
-  checked_profile_text, so an older build shows the skater without them (INFERRED from that code, not seen with two games).
+  colour. The sliders commit every 12 ticks there (each step rebuilds the head).
+- **Beard colour** (2026-12-10, user: "the eyebrow and beard thing are meant to be seperate from the hair in color they currently are not";
+  before, beards always took the hair colour): Facial Hair gets the hair presets (option 132), the Colour sliders and the Colour Code on
+  Skate 3's heads (men). A new style takes it as its colour. One of the game's eight (a head painted with it) is drawn as the brows are:
+  the same head clean shaven under it (the maps agree texel for texel outside the hair: skate3_foreign_cosmetics_tests checks that every
+  bearded head has that twin), the style's hair (`art`, Skate 3's black beard against the clean shaven head) drawn again in the colour;
+  the head keeps its own normal and specular maps (the beard's). With nothing picked the beard follows the hair, as in TU3.
+- **Hair colour leaves them alone** (same request): picking a hair colour in Edit Skater (the colour row, the sliders, a typed code) first
+  gives brows and a beard that still follow the hair the hair's colour so far as their own (`CasSession::keep_face_colours`), so they look
+  the same afterwards. Skate 3's heads only. A face preset (Presets) still sets the hair with brows / beard that follow it.
+- **Record**: colour slot 22 = the brow colour, 23 = the style's id, 26 = the beard colour; saved, undone and kept in saved setups as the
+  other host colours are.
+- **Profile text / online**: `tint FaceBrow`, `tint FaceHair_<style id>` (in the beard colour) and `tint FaceBeard` (the game's beard in
+  its own colour) lines. Tints of slots no part has pass every build's checked_profile_text, so an older build shows the skater without
+  them (INFERRED from that code, not seen with two games): there a game beard is in the hair colour.
 - Check: skate3_foreign_cosmetics_tests (`SKATE3_FACE_HAIR_SHEET=<out.pam>` draws every style on a light and a dark head).
 
 ## Griptape colour and graphic (HOST, 2026-12-07; user: "a colour picker exclusively for the griptape and also a graphics picker", then "i just want the same stuff from the clothing graphics dropper including drop in pngs")

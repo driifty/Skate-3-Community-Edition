@@ -1,3 +1,19 @@
+BEARD COLOUR OF ITS OWN; A HAIR COLOUR LEAVES BROWS AND BEARD ALONE (2026-12-10, branch `face-colours` from CE main f2cf355e, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "the eyebrow and beard thing are meant to be seperate from the hair in color they
+  currently are not"). How it works: research/CREATE_A_SKATER.md "Eyebrow colour and more facial hair" (Beard colour, Hair colour leaves
+  them alone).
+- Facial Hair: colour row (option 132) + Colour sliders + Colour Code on Skate 3's heads (men); record colour slot 26; `tint FaceBeard`
+  for one of the game's beards (FaceHairBuilder: clean shaven twin under it, its hair drawn again), a new style takes the colour as before.
+- CasSession::keep_face_colours before Edit Skater sets the hair colour: brows / beard that follow the hair keep the old hair colour.
+- Checks: skate3_foreign_cosmetics_tests: every bearded Skate 3 man's head (336, browless ones aside) has its clean shaven twin; the
+  seven game beards in a colour on a light and a dark man (SKATE3_FACE_HAIR_SHEET looked at: no black beard left under); a session:
+  new hair colour leaves brows + beard in the old one, FaceBrow / FaceBeard lines, record keeps slot 26. online_net_tests: FaceBeard
+  passes checked_profile_text. Hidden Edit Skater runs (`--scene-picker --cas --physical-skater --character
+  local/cache/skaters/default.s3skater`; Body Mods is the first row, Facial Hair has no B, A leaves it): the Colour row + sliders +
+  code show, a green preset turns the Billy Goat green, pink hair leaves the goatee and brows brown. Seen: a beard switched to the
+  decal path is a little warmer than the painted one (Drifty's PROVISIONAL kShine).
+- State: NOT merged, not pushed.
+
 PEDS / CARS: SKATE 1 / 2 MAPS RUN THEIR OWN PEDS AND TRAFFIC WITH THE LIVING WORLD OFF; MODS > OTHER > PEDS / CARS (2026-12-10, branch
   `peds-cars-menu` from CE main 42332862, worktree ..\.CLAUDE WORKSPACES\skate3-ce-mods-ui; user: "i went on my game yesterday and it
   just wasnt there", "add this to other section in mods called peds/cars clicked pulls up a submenu to toggle them on and off").

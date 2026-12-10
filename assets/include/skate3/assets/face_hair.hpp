@@ -35,13 +35,15 @@ struct FaceHairStyle {
 std::span<const FaceHairStyle> face_hair_styles();
 const FaceHairStyle* find_face_hair_style(std::string_view id);
 
-// What a skater's head wears beyond its part: a style (worn on a clean shaven Skate 3 head) and a brow colour. Colours are cac_colour
-// bases (what i_modulateColor1 takes).
+// What a skater's head wears beyond its part: a style (worn on a clean shaven Skate 3 head), a brow colour, and a colour for the game's
+// own beard the head is painted with (user 2026-12-10: "the eyebrow and beard thing are meant to be seperate from the hair in color"; a
+// style's colour is style_colour). Colours are cac_colour bases (what i_modulateColor1 takes).
 struct FaceHairLook {
     std::string style;
     std::array<float, 3> style_colour{};
     std::optional<std::array<float, 3>> brow;
-    bool empty() const { return style.empty() && !brow; }
+    std::optional<std::array<float, 3>> beard;
+    bool empty() const { return style.empty() && !brow && !beard; }
     bool operator==(const FaceHairLook&) const = default;
 };
 

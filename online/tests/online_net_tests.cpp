@@ -983,7 +983,8 @@ void remote_looks() {
         check(checked_profile_text(kept) == kept, "a checked text checks to itself");
         // ==== face hair ==== the brow colour and the added styles travel as tints of slots no part has, which every build accepts
         const std::string face = "select\tArm\t12\t12\ntint\tFaceBrow\t0.5,0.1,0.1\t0.5,0.1,0.1\n"
-                                 "tint\tFaceHair_s2_goatee\t0.1,0.1,0.1\t0.1,0.1,0.1\n";
+                                 "tint\tFaceHair_s2_goatee\t0.1,0.1,0.1\t0.1,0.1,0.1\n"
+                                 "tint\tFaceBeard\t0.6,0.3,0.1\t0.6,0.3,0.1\n"; // (2026-12-10) the game's beard in its own colour
         check(checked_profile_text(face) == face, "the face hair lines are kept");
         const Bytes created = encode_skate3_look({Kind::Created, text});
         const auto look = decode_look(created);

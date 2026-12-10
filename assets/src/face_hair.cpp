@@ -300,6 +300,42 @@ std::optional<SkateTexture> FaceHairBuilder::apply(const CasDb& db, std::uint64_
                             }
                     }
         }
+    // ==== face hair ==== (HOST, user 2026-12-10: "the eyebrow and beard thing are meant to be seperate from the hair in color") the game's
+    // own beard in a colour of its own: the same head clean shaven under it (the maps agree texel for texel outside the hair), the style's
+    // hair (art: Skate 3's black beard against the clean shaven head, every style of the eight) drawn again in the colour. The head keeps its
+    // own bumps and shine: they are this beard's.
+    if (look.beard && !find_face_hair_style(look.style)) {
+        const auto& m = worn->second;
+        const auto from = m.attribute("FacialHairStyle");
+        const auto* mask = from.empty() || from == "clean shaven" ? nullptr : art(db, FaceHairArt::skate3, from, read);
+        Want same{{"SkinTone", m.attribute("SkinTone")}, {"FacialHairStyle", "clean shaven"}, {"EyebrowStyle", m.attribute("EyebrowStyle")},
+                  {"EyebrowColour", m.attribute("EyebrowColour")}};
+        Want exact = same;
+        exact.emplace_back("HairlineShadowStyle", m.attribute("HairlineShadowStyle"));
+        exact.emplace_back("HairlineShadowColour", m.attribute("HairlineShadowColour"));
+        const CasDbMaterial* clean = mask ? find_head(db, head->second, exact) : nullptr;
+        const bool whole = clean != nullptr; // every other field the worn head's: its whole beard area is the worn head's without the beard
+        if (mask && !clean) clean = find_head(db, head->second, same);
+        const auto bare = clean ? read(diffuse_of(*clean)) : SkateTexture{};
+        if (mask && face_map(bare)) {
+            any = true;
+            const auto near_hair = [&](int x, int y) { // (another hairline: only around the beard)
+                for (int dy = -4; dy <= 4; ++dy)
+                    for (int dx = -4; dx <= 4; ++dx) {
+                        const int u = std::clamp(x + dx, 0, kSide - 1), v = std::clamp(y + dy, 0, kSide - 1);
+                        if ((*mask)[at(u, v)] > 0.f) return true;
+                    }
+                return false;
+            };
+            for (int y = kY0; y < kY1; ++y)
+                for (int x = kX0; x < kX1; ++x) {
+                    const auto i = at(x, y);
+                    paint(i, (*mask)[i], *look.beard);
+                    if (whole || near_hair(x, y)) for (std::size_t k = 0; k < 3; ++k) diffuse->rgba[i * 4 + k] = bare.rgba[i * 4 + k];
+                }
+            diffuse->original.reset();
+        }
+    }
     if (look.brow) {
         const auto& m = worn->second;
         const auto tone = m.attribute("SkinTone");
@@ -314,7 +350,8 @@ std::optional<SkateTexture> FaceHairBuilder::apply(const CasDb& db, std::uint64_
                 for (int y = kBrowY0; y < kBrowY1; ++y)
                     for (int x = kBrowX0; x < kBrowX1; ++x) {
                         const auto i = at(x, y);
-                        paint(i, coverage(&pale->rgba[i * 4], &haired.rgba[i * 4]), *look.brow);
+                        const float c = coverage(&pale->rgba[i * 4], &haired.rgba[i * 4]);
+                        if (std::min(1.f, c * kCover) * 255.f + .5f >= float(out.rgba[i * 4 + 3])) paint(i, c, *look.brow); // (not over a coloured beard)
                         for (std::size_t k = 0; k < 3; ++k) diffuse->rgba[i * 4 + k] = bare->rgba[i * 4 + k];
                     }
                 diffuse->original.reset();
