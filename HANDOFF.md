@@ -7,7 +7,7 @@ SCORING: STATIONARY TAKE-OFF READS THE DAMPED COM VELOCITY (2026-12-10, branch `
 - Checks: the demo replays bit-exact (scratch playtest layout M:\S3T\pts-game); 38 of its 264 take-offs no longer cut, 8 newly cut.
   Real game (recomp + trace mod, AirCollector flag +2390 watched): 6 kickflips at a raw 3.64-3.74 / damped ~4.0-4.1 m/s = full points
   (old port x0.2, new port full); at damped ~3.3-3.6 = x0.2 in both. score_feed_tests "stationary take-off".
-- State: on the branch, not merged. The same feed is in skate 3 cpp (retail fix: ask to port).
+- State: MERGED into CE main on the user's word ("Yes fix in cpp too", 2026-12-10); ported to skate 3 cpp the same day. Not pushed.
 
 SHADER SAFETY: LIBRARIES ON NVIDIA ONLY, A CRASH GUARD (2026-12-10, branch `ce-bugs-dec09` at CE main 42332862; a tester: "new
   version insta crashes and my graphics driver gives crash report now", exit 0xC0000005; user: "it did touch the renderer you changed
