@@ -73,6 +73,28 @@ TYPES) has it too.
   warnings), copied into gamedata\challenges at each launch (a folder without the launcher's marker is left alone).
 - build: `Smokeys Challenges.sce` (target skate3_smokeys_challenges_pack) and `challenges\smokeys-challenges` beside the exe.
 
+### Online (2026-12-10)
+
+User: "the smokey challenges, make em work online". HOST throughout (retail has no packs).
+
+- **Games of their own key.** main.cpp lists every installed pack's games where it lists the custom maps' boxes
+  (online_play.hpp ChallengeInfo::pack): name `cc_<id>`, key `challenge_wire_key(id + online_rules)` ("skate3-native/" + ...), where
+  `online_rules` (challenge_packs_party.hpp) is the turn time (Host::custom_rules_key), `/pack=<pack id>@<version>` and the challenge
+  as it runs (type, world, start, waiting spot, area). Only Community Edition players with the same pack meet; a pack edited or another
+  version is another game.
+- **Map.** The challenge's world's map stem as the Party Play row travels to it (WorldDirectory: SanVanelona -> `sanvanelona`,
+  DIST_University -> `university`, DIST_AGPark -> `agpark`, DLC_Community_Center -> `dlc_community_center`). A world this install has
+  no map of (no Skate 2 data, a DLC park not installed) leaves its games out (logged). Worlds no other online place has (the Skate 3 DLC
+  parks) are `online_play::pack_worlds()`, so `world_of` finds them for travel and the Sessions tab names them.
+- **The round.** As Party Play runs it: `online_challenge.hpp load_custom` with `challenge_packs::custom_of` (the first placed retail
+  game of its type, the pack's start and waiting spot over its locators, its area, its turn time over TimeLimit). Arrival: the start,
+  the slots 1.2 m apart along its right axis (as a custom map's box).
+- **The Online Challenge Map** (mission_host.hpp populate_online_map, OnlineMap::packs): in their type's Versus list, each pack group
+  under its own header ("Smokey's Challenges: Skate 2 Custom Spots"), after the custom maps; the Game filter by their world (Skate 2
+  and its DLC worlds under Skate 2, San Van under Skate 1, the rest Skate 3).
+- **The Custom Challenges mod.** The games are always registered (the mod can be switched in the game); while it is off the map does
+  not list them, the Sessions tab does not show their games and Quick Match does not join them.
+
 A 1-Up record has no volumes (no ChallengeBoundary): the area is only the custom path's placeholder. The watch cameras
 (CameraLocations) stay the retail ones: the Party Play host does not use them.
 

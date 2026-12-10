@@ -282,7 +282,8 @@ public:
             cumulative_ = cumulative_of(self_); // ==== demo files v2 ====
             graph_ = db_->graph(challenge_);
             manuals_rule_ = party_play::Host::custom_manuals_rule(custom); // ==== manuals connect ==== a plain Spot Battle box: false
-            log.push_back("ONLINE_CHALLENGE " + custom.id + " (custom map) runs on the retail game " + retail + party_play::Host::custom_fields_text(custom) + "; " +
+            log.push_back("ONLINE_CHALLENGE " + custom.id + (custom.id.starts_with("cc_") ? " (challenge pack)" : " (custom map)") + " runs on the retail game " + retail +
+                          party_play::Host::custom_fields_text(custom) + "; " +
                           party_play::Host::place_custom(custom, *self_, challenge_.start_locator, index_).second);
             loaded_ = true;
             return true;

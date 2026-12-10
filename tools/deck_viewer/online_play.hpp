@@ -103,6 +103,14 @@ struct ChallengeInfo {
     // Skate 1's world stem in lower case, key this port's own): the round host runs the retail Spot Battle graph with the battle's own
     // data and volumes (online_challenge.hpp load_skate1), as Party Play does.
     bool skate1 = false;
+    // ==== custom challenges ==== a challenge pack's game (challenge_packs.hpp, "cc_<id>"; user 2026-12-10: "the smokey challenges, make
+    // em work online"): `map` its world's map stem (lower case), `game_type` its Skate 3 type, `title_id` its title as "#" text, `group`
+    // its pack group's header ("Smokey's Challenges: Skate 2 Custom Spots"), `game` the Game filter's game of its world (1 Skate 1, 2
+    // Skate 2, 3 Skate 3). Its key is this port's own and holds the pack (id, version) and the challenge's data: only Community Edition
+    // players with the same pack meet. The round host runs it as a custom map's box (online_challenge.hpp load_custom).
+    bool pack = false;
+    std::string group;
+    int game = 3;
 };
 
 // The challenge types the port runs (TU3's own graphs, as Party Play runs them) and their type on the wire; nullopt for
@@ -657,6 +665,21 @@ inline std::string free_skate_title(std::string_view name) {
     }
     return {};
 }
+// ==== custom challenges ==== the worlds of the challenge packs' games that are no other online place's (a Skate 3 DLC park: Danny
+// Way's Mega Park, the Sanitarium ...): the map stem (lower case), the world (record name or stream, as WorldDirectory finds it) and
+// its title for the Sessions tab. main.cpp sets them where it lists the packs' games.
+struct PackWorld {
+    std::string stem, world, title;
+};
+inline std::vector<PackWorld>& pack_worlds() {
+    static std::vector<PackWorld> list;
+    return list;
+}
+inline const PackWorld* pack_world(std::string_view map_stem) {
+    for (const auto& w : pack_worlds())
+        if (w.stem == map_stem) return &w;
+    return nullptr;
+}
 // The world (db.big WorldStream) of a map this port knows online; empty for a custom map.
 inline std::string world_of(std::string_view map_stem) {
     if (map_stem == "university") return "DIST_University";
@@ -666,6 +689,7 @@ inline std::string world_of(std::string_view map_stem) {
     if (map_stem == "sanvanelona") return std::string(skate3::assets::kSkate2WorldStem);
     if (map_stem == "sanvanelonaskate1") return std::string(skate3::assets::kSkate1WorldStem);
     if (const auto* dlc = skate3::assets::find_skate2_dlc_world(map_stem)) return dlc->stream; // ==== skate 2 dlc ====
+    if (const auto* pack = pack_world(map_stem)) return pack->world; // ==== custom challenges ====
     return {};
 }
 
