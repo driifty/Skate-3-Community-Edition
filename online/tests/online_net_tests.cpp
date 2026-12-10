@@ -1005,15 +1005,30 @@ void remote_looks() {
             const std::string kept_custom = checked_profile_text(custom, &why);
             check(why.empty() && kept_custom.find("\twhole\n") != std::string::npos && kept_custom.find("skin\tOuterTorso\t1122334455667788\taabbccddeeff0011\n") != std::string::npos &&
                       kept_custom.find("stamp_png") == std::string::npos && kept_custom.find("select\tAccessory_1\t") != std::string::npos && kept_custom.find("stamp\tHat\t") != std::string::npos,
-                  "a custom-cosmetics skater's text is kept (a whole tint, a skin line, the extras), its local graphic left out");
+                  "a custom-cosmetics skater's text is kept (a whole tint, a skin line, the extras), a graphic line that names a path left out");
             check(checked_profile_text(kept_custom) == kept_custom, "and checks to itself");
             check(decode_look(encode_skate3_look({Kind::Created, custom})).skate3.text == kept_custom, "and goes through the Recipe");
             check(checked_profile_text("select\tArm\t1\t2\ntint\tHair\t0.1,0.1,0.1\t0.2,0.2,0.2\tpart\n", &why).empty() && why == "line 2 (tint)", "a tint's fifth field is only 'whole'; the refusal names the line");
             check(checked_profile_text("select\tArm\t1\t2\nskin\tOuterTorso\tzz\t1\n").empty(), "a skin line's ids are hex");
             check(checked_profile_text("male\t1\n", &why).empty() && why == "no part selected", "no part selected");
-            // ==== griptape ==== its colour and a game graphic go (an older build takes the lines too), the player's own picture stays home
+            // ==== griptape ==== its colour and a game graphic go (an older build takes the lines too), the player's own picture's line too
+            // (==== custom pictures online ==== 2026-12-10: a receiver draws it from the item the sender's game sends)
             const std::string grip = "select\tSkateBoard\t1\t2\ntint\tGripColour\t0.2,0.4,0.6\t0.2,0.4,0.6\ntint\tGripGraphic_00000c4c03e38817\t1,2,0\t0,0,0\n";
-            check(checked_profile_text(grip + "stamp_png\tGripGraphic\t0\t0\t1\t0\t0\t0\tlocal-png:mine.png\tmedia5:1:2\n", &why) == grip && why.empty(), "a griptape's lines");
+            const std::string grip_picture = "stamp_png\tGripGraphic\t0\t0\t1\t0\t0\t0\tlocal-png:mine.png\tmedia5:1:2\n";
+            check(checked_profile_text(grip + grip_picture, &why) == grip + grip_picture && why.empty(), "a griptape's lines");
+            // ==== custom pictures online ==== a picture line is kept only when every field reads; else it is dropped, not a refusal
+            for (const char* moving : {"local-png:clip.mp4", "local-png:Spin 2.GIF", "local-png:a-b_c.jpeg"}) {
+                const std::string line = std::string("stamp_png\tOuterTorso\t00000c4c03e38817\t0\t1\t-1\t-1\t1\t") + moving + "\tmedia5:10:20\n";
+                check(checked_profile_text(grip + line) == grip + line, std::string("a picture line is kept: ") + moving);
+            }
+            for (const char* bad : {"stamp_png\tOuterTorso\t00000c4c03e38817\t0\t1\t-1\t-1\t1\tnet-png:x.png\tnet\n",         // only the sender's own names
+                                    "stamp_png\tOuterTorso\t00000c4c03e38817\t0\t1\t-1\t-1\t1\tlocal-png:../x.png\tmedia5:1:2\n", // no path
+                                    "stamp_png\tOuterTorso\t00000c4c03e38817\t0\t1\t-1\t-1\t1\tlocal-png:x.exe\tmedia5:1:2\n",    // a picture's name
+                                    "stamp_png\tOuterTorso\t00000c4c03e38817\t0\t1\t-1\t-1\t1\tlocal-png:x.png\tmedia5/1\n",      // the revision's characters
+                                    "stamp_png\tOuterTorso\tzz\t0\t1\t-1\t-1\t1\tlocal-png:x.png\tmedia5:1:2\n",                  // a hex material
+                                    "stamp_png\tOuterTorso\t00000c4c03e38817\tnan\t1\t-1\t-1\t1\tlocal-png:x.png\tmedia5:1:2\n",  // numbers
+                                    "stamp_png\tOuterTorso\t00000c4c03e38817\t0\t1\t-1\t-1\t1\tlocal-png:x.png\n"})               // ten fields
+                check(checked_profile_text(grip + bad, &why) == grip && why.empty(), std::string("a picture line that does not read is dropped: ") + bad);
         }
         check(checked_profile_text(std::string(SKATE3_LOOK_TEXT + 1, 'a')).empty(), "a text over the limit is refused");
         std::string many;

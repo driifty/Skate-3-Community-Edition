@@ -1,3 +1,37 @@
+CUSTOM PICTURES BETWEEN PLAYERS; GIF AND AV1 ON EVERY CUSTOM PICTURE (2026-12-10, branch `online-sync`, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "add support for GIFs and mp4s including av1 on all custom like logos tattoos n
+  all that, and secondly the clients aren't streaming the custom images just the custom textures attempt to do this without
+  modifyibg wispps server"). Details: research/ONLINE.md "Custom pictures between players".
+- Online (no server change: the Rust port 0.3.7's custom items extension carries them as ordinary S3CI items): a look's stamp_png
+  pictures (Custom Logos on clothes, hats, tattoos) go as items slot CustomPicture, key 0xCE63.. from the line (online_items.hpp
+  worn_pictures / make_picture_item / picture_frames); a moving one as up to 6 pages of frames. checked_profile_text keeps valid
+  stamp_png lines; the receiver draws them as net-png:<hash>.png/.gif from memory (assets::set_streamed_cas_graphic) via
+  online_pictures_text, never a file the look names; the look key gains #pictures. Deck and grip pictures too: a puppet now rides
+  the player's own board (CasLiveSkater::board_for_puppet + marquee_board_model, swapped onto its board instance; the stock board
+  again for a look without one).
+- GIF: Custom Logos takes .gif (WIC GifReader with frame disposal and delays, assets/local_cas_video.cpp), played like an MP4.
+  AV1 MP4s decode through Media Foundation with Windows' AV1 Video Extension; without it the drop message names the codec
+  (local_cas_graphic_problem). Tattoos and the grip no longer refuse moving pictures (the grip and a zone's extra tattoos show
+  the first frame). Custom Logos 1.1.0.
+- Checks: two hidden clients on the local 0.3.7 server (pictures_e2e.ps1): a PNG, a GIF (48 frames) and an AV1 MP4 (72 frames)
+  sent, received, checked, drawn; B's screenshots show A's GIF arm tattoo moving, A's own board with the GIF under the deck and the
+  MP4's first frame on the grip; a second run from the cache. ctest
+  -E world_query_candidate 256/256. NOT RUN: a GIF / MP4 dropped and worn by hand, the public server, an older build alongside.
+- State: committed on `online-sync` and MERGED into CE main on the user's word ("Yup merge", 2026-12-10). Not pushed.
+
+SKATE 2 DLC FROM THE LAUNCHER'S PACKAGES (gamedata\skate2\DLC) (2026-12-10, branch `online-sync`, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "So the skate 2 dlcs challenges still don't show up in party play/online
+  bro"). Details: research/SKATE2_WORLD.md section 7.
+- Cause (the user's My version last_run.log: "0 in 0 DLC worlds, 0 DLC vaults"): skate2_data is the Skate 2 disc image (its data
+  is read inside it, no dlc folder beside it) and the launcher keeps the player's packs in gamedata\skate2\DLC as Xbox 360 STFS
+  packages named by hash (no .big files): skate2_dlc_packs read only an extracted <data>/../dlc.
+- Fix: main.cpp sets SKATE2_DLC = <--config's folder>\skate2\DLC; assets skate2_dlc_packs looks there first, mounts each package
+  (game_volume mount_container, as Skate 3's DLC) and lists the .big files inside, then the extracted folders as before.
+- Checks: hidden runs with the user's layout (the ISO + copies of the user's 6 packages beside a scratch config.ini): "36 in 5 DLC
+  worlds, 3 DLC vaults", "25 in its DLC worlds, 5 DLC worlds with free skates" (0 before); Community Center loads from its
+  package (picture). ctest -E world_query_candidate.
+- State: committed on `online-sync` and MERGED into CE main on the user's word ("Yup merge", 2026-12-10). Not pushed.
+
 EDIT SKATER: THE OTHER GENDER'S OUTFIT IS KEPT BETWEEN RUNS (2026-12-10, branch `ce-bugs-dec09` at CE main 9c75fbba; user:
   "switching genders now just sometimes resets the skater completely"). Details: research/CREATE_A_SKATER.md "Closet kept between runs".
 - Within a run the switch was right (hidden run: a cap came back after male -> female -> male). TU3 keeps the closet in the save; the

@@ -2387,6 +2387,13 @@ struct OnlineItemsState {
     // ==== full characters ==== Mods > Other > Custom Meshes off: the received items with a mesh of their own, by key (a wear style's: its
     // base model; an item's: 0), drawn as their game's version
     std::map<std::uint64_t,std::uint64_t> received_meshes;
+    // ==== custom pictures online ==== (online_items.hpp "custom pictures") this game's look's pictures (made with the pack items, on the
+    // worker), and the other players' that came: by hash, the name each is drawn under (assets::set_streamed_cas_graphic), cut out on a worker
+    std::vector<online_items::WornPicture> pictures;
+    std::map<online_items::items::Hash,std::string> picture_names;
+    struct PictureDone{online_items::items::Hash hash{};std::uint64_t key=0;std::string name,why;};
+    std::vector<std::future<PictureDone>> picture_jobs;
+    bool pictures_capped_logged=false;
 };
 // ==== full characters ==== (user 2026-12-08: "allow a toggle in other that turns off custom mesh rendering") Game Settings > Mods > Other >
 // Custom Meshes: off, other players' characters are the default skater (their items are not even asked for) and their pack items with a
@@ -2400,6 +2407,10 @@ static void online_items_wear(const std::string& text){
     auto keys=online_items::worn_pack_keys(text);
     if(keys!=s.wear){s.wear=std::move(keys);s.wear_dirty=true;}
     if(!s.wear.empty())std::cout<<"ONLINE custom items: this game's skater wears "<<s.wear.size()<<" pack item(s)\n";
+    // ==== custom pictures online ==== the player's own pictures its stamp_png lines name (made with the pack items)
+    auto pictures=online_items::worn_pictures(text);
+    if(pictures!=s.pictures){s.pictures=std::move(pictures);s.wear_dirty=true;}
+    if(!s.pictures.empty())std::cout<<"ONLINE custom pictures: this game's skater wears "<<s.pictures.size()<<" picture(s) of the player's\n";
     // ==== full characters ==== the character it is (its items are made once, on a worker: online_items_frame)
     if(const auto ch=online_items::worn_character(text);ch!=s.character){s.character=ch;s.character_dirty=true;}
 }
@@ -2464,6 +2475,36 @@ static std::string online_items_suffix(const std::string& text){
     for(const auto key:online_items::worn_pack_keys(text))if(s.received.contains(key))out+="+"+online_items::hex16(key);
     return out.empty()?out:"#items"+out;
 }
+// ==== custom pictures online ==== another player's look: each stamp_png line (a picture of that player's, named as their game names it)
+// drawn from the picture their game sent (its key from the line's reference and revision, its hash from their manifest) under the name
+// this game gave it; a line whose picture is not here (still coming, or from a sender of an older build) is left out, as every one was
+// before. The line's reference is only matched, never opened: no file of this game's is drawn for another player. `suffix` (when given)
+// gets the names drawn (the look's key: the puppet is built again as they come).
+static std::string online_pictures_text(const std::string& text,online_play::Session& online,std::uint64_t user,std::string* suffix=nullptr,bool log=true){
+    auto& s=online_items_state();
+    const auto* refs=online.items().worn_by(user);
+    std::string out;int drawn=0,left=0;
+    for(std::size_t at=0;at<text.size();){
+        const auto end=std::min(text.find('\n',at),text.size());
+        std::string line=text.substr(at,end-at);at=end+1;
+        if(line.rfind("stamp_png\t",0)==0){
+            const auto f=online_items::line_fields(line);
+            std::string name;
+            if(f.size()==10&&refs){
+                const auto key=online_items::picture_key(f[8],f[9]);
+                for(const auto& r:*refs)if(r.key==key){if(const auto it=s.picture_names.find(r.hash);it!=s.picture_names.end())name=it->second;break;}
+            }
+            if(name.empty()){++left;continue;}
+            std::string rewritten;for(std::size_t k=0;k<8;++k){rewritten+=std::string(f[k]);rewritten+='\t';}
+            rewritten+=std::string(assets::streamed_cas_graphic_prefix)+name+"\tnet";
+            line=std::move(rewritten);++drawn;
+            if(suffix)*suffix+="+"+name;
+        }
+        out+=line;out+='\n';
+    }
+    if(log&&(drawn||left))std::cout<<"ONLINE look: "<<drawn<<" picture(s) of the player's drawn from what their game sent, "<<left<<" left out (not here yet)\n";
+    return out;
+}
 static void online_items_frame(online_play::Session& online){
     auto& s=online_items_state();
     auto& exchange=online.items();
@@ -2477,13 +2518,22 @@ static void online_items_frame(online_play::Session& online){
             const auto db=st.db?st.db:(cas_live_skater().ready()?cas_live_skater().db():nullptr);
             // ==== full characters ==== a character's items are always asked for (a pack of the same id may differ), none with Custom Meshes off
             if(assets::is_full_character(key)||online_items::is_character_part_key(key))return !db||!online_custom_meshes();
+            if(online_items::is_picture_key(key))return false; // ==== custom pictures online ==== always asked for (by hash: once)
             return !db||db->materials.contains(key)||db->models.contains(key);});
     }
     // ==== full characters ==== this game's character as items: made on a worker, once a character, then announced with the rest
+    // ==== custom pictures online ==== then the pictures, while the manifest's limits hold (24 items, 32 MiB): past them a picture stays
+    // home (the others see that part without it), as does anything after it
     const auto set_local=[&]{
         std::vector<online_items::Exchange::Local> local;
         for(const auto key:s.wear)if(const auto it=s.made.find(key);it!=s.made.end())local.push_back(it->second);
         if(s.character&&s.character_made_for==s.character)local.insert(local.end(),s.character_made.begin(),s.character_made.end());
+        std::uint64_t bytes=0;for(const auto& l:local)bytes+=l.bytes->size();
+        std::size_t left_home=0;
+        for(const auto& p:s.pictures)if(const auto it=s.made.find(p.key);it!=s.made.end()){
+            if(local.size()+1>online_items::items::MAX_MANIFEST_ITEMS||bytes+it->second.bytes->size()>online_items::items::MAX_MANIFEST_BYTES){++left_home;continue;}
+            bytes+=it->second.bytes->size();local.push_back(it->second);}
+        if(left_home&&!s.pictures_capped_logged){s.pictures_capped_logged=true;std::cout<<"ONLINE custom pictures: "<<left_home<<" not shared (a player shares 24 items and 32 MiB at most)\n";}
         exchange.set_local(std::move(local));};
     if(s.character_job.valid()&&s.character_job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
         auto [id,made]=s.character_job.get();
@@ -2515,8 +2565,21 @@ static void online_items_frame(online_play::Session& online){
     if(s.wear_dirty&&!s.make_job.valid()){
         s.wear_dirty=false;
         std::vector<std::uint64_t> todo;for(const auto key:s.wear)if(!s.made.contains(key))todo.push_back(key);
-        s.make_job=std::async(std::launch::async,[todo]{
+        std::vector<online_items::WornPicture> pictures;for(const auto& p:s.pictures)if(!s.made.contains(p.key))pictures.push_back(p);
+        if(todo.empty()&&pictures.empty())set_local(); // (a picture taken off: announced without it)
+        else s.make_job=std::async(std::launch::async,[todo,pictures]{
             std::vector<online_items::Exchange::Local> out;
+            for(const auto& p:pictures){ // ==== custom pictures online ====
+                std::string why;
+                const auto began=std::chrono::steady_clock::now();
+                if(auto bytes=online_items::make_picture_item(p,why)){
+                    online_items::Exchange::Local l;l.key=p.key;l.hash=online_play::net::sha256(*bytes);
+                    l.bytes=std::make_shared<const online_play::net::Bytes>(std::move(*bytes));
+                    std::cout<<"ONLINE custom picture "<<p.reference<<" (0x"<<online_items::hex16(p.key)<<"): ready to share ("<<l.bytes->size()<<" bytes, "
+                             <<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms)\n";
+                    out.push_back(std::move(l));
+                }else std::cout<<"ONLINE custom picture "<<p.reference<<": not shared ("<<why<<")\n";
+            }
             for(const auto key:todo){
                 std::string why;
                 const auto began=std::chrono::steady_clock::now();
@@ -2545,7 +2608,28 @@ static void online_items_frame(online_play::Session& online){
             for(const auto user:exchange.wearers(r.key))online.refresh_look(user);
             continue;
         }
+        // ==== custom pictures online ==== a picture: checked and cut into its frames on a worker, then drawn under a name of this game's
+        if(r.item.slot=="CustomPicture"||online_items::is_picture_key(r.key)){
+            s.picture_jobs.push_back(std::async(std::launch::async,[r=std::move(r)]{
+                OnlineItemsState::PictureDone done{r.hash,r.key,{},{}};
+                if(auto frames=online_items::picture_frames(r.item,r.key,done.why)){
+                    done.name=online_items::hash_text(r.hash).substr(0,24)+(frames->moving?".gif":".png");
+                    const auto count=frames->graphic.frames.size();const auto ms=frames->graphic.frame_ms;
+                    assets::set_streamed_cas_graphic(done.name,std::move(frames->graphic));
+                    std::cout<<"ONLINE custom picture "<<online_items::hash_text(r.hash).substr(0,8)<<": \""<<r.item.key<<"\" ("<<(count>1?std::to_string(count)+" frames, "+std::to_string(ms)+" ms each":std::string("a still"))
+                             <<") drawn here as "<<assets::streamed_cas_graphic_prefix<<done.name<<'\n';
+                }
+                return done;}));
+            continue;
+        }
         s.pending.push_back(std::move(r));
+    }
+    for(auto job=s.picture_jobs.begin();job!=s.picture_jobs.end();){ // ==== custom pictures online ====
+        if(job->wait_for(std::chrono::seconds(0))!=std::future_status::ready){++job;continue;}
+        const auto done=job->get();job=s.picture_jobs.erase(job);
+        if(done.name.empty()){std::cout<<"ONLINE custom picture "<<online_items::hash_text(done.hash).substr(0,8)<<": not used ("<<done.why<<")\n";exchange.mark_failed(done.hash);continue;}
+        s.picture_names[done.hash]=done.name;
+        for(const auto user:exchange.wearers(done.key))online.refresh_look(user);
     }
     if(s.apply_job.valid()&&s.apply_job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
         auto applied=s.apply_job.get();
@@ -22769,8 +22853,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(!online_bytes)continue;
                             auto online_look=online_play::net::decode_look(*online_bytes);
                             std::string online_key=online_looks::key_of(online_look,*online_bytes);
-                            if(online_look.format==online_play::net::DecodedLook::Format::Skate3&&online_look.skate3.kind==online_play::net::Skate3Look::Kind::Created)
+                            if(online_look.format==online_play::net::DecodedLook::Format::Skate3&&online_look.skate3.kind==online_play::net::Skate3Look::Kind::Created){
                                 online_key+=online_items_suffix(online_look.skate3.text); // ==== online ==== the received items it wears
+                                std::string online_pictures; // ==== custom pictures online ==== and the pictures of the player's that came
+                                online_pictures_text(online_look.skate3.text,online,view.user_id,&online_pictures,false);
+                                if(!online_pictures.empty())online_key+="#pictures"+online_pictures;
+                            }
                             // ==== full characters ==== the character the look names: built from its items once all are here (the key changes
                             // as they come), the default skater until then, past the stream limit, or with Custom Meshes off
                             std::uint64_t online_character_id=0;std::vector<std::shared_ptr<const online_items::items::Item>> online_character;
@@ -22801,9 +22889,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::optional<online_play::net::Skate2Look> online_s2_look;
                             if(online_s2)online_s2_look=std::move(online_look.skate2);
                             std::string online_text_now=online_created&&cas_live_skater().ready()?online_drawable_text(online_look.skate3.text):std::string();
+                            if(!online_text_now.empty())online_text_now=online_pictures_text(online_text_now,online,view.user_id); // ==== custom pictures online ====
                             if(!online_text_now.empty()&&!online_custom_meshes()) // ==== full characters ==== Custom Meshes off: the game's version of mesh items
                                 if(const auto db=online_items_state().db?online_items_state().db:cas_live_skater().db())online_text_now=online_without_meshes(online_text_now,*db);
+                            // ==== custom pictures online ==== the board: the player's own with a created skater's look, the stock one again for
+                            // a puppet whose last look had its own (the default skater's recipe, as default_board builds it)
+                            const auto online_board_settings=stock_board_settings(options.game_big_dir);
+                            const bool online_revert_board=online_slot.own_board&&online_text_now.empty();
+                            const std::string online_default_text=online_revert_board?default_recipe_text(options.game_big_dir).value_or(std::string()):std::string();
                             online_look_board.start(std::async(std::launch::async,[online_puppet=view.puppet,online_user=view.user_id,online_serial=view.look_serial,online_key,online_text=std::move(online_text_now),
+                                    online_board_settings,online_default_text,
                                     online_character_id,online_character=std::move(online_character),
                                     online_pro,online_s2,online_s2_look=std::move(online_s2_look),online_items_db=online_items_state().db,big=options.game_big_dir,online_banks,material=shared_material_maps,native=shared_native_maps,anim=anim_assets,v=&viewer]{
                                 online_looks::Built out;out.puppet=online_puppet;out.user=online_user;out.serial=online_serial;out.key=online_key;
@@ -22847,6 +22942,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                         const auto& pres=presentation_skeleton(anim);
                                         skin->joint_parents=helpers::presentation_skin_parents(skin->joint_names,skin->joint_parents,pres.names,pres.parents,nullptr);}
                                 }
+                                // ==== custom pictures online ==== (user 2026-12-10: "Deck and grip pictures should be sent bro") the player's own
+                                // board, made as a marquee pro's is (its parts on the seven bodies, its banks: the deck graphic and the grip their
+                                // game sent, online_pictures_text), or the stock board again (online_default_text)
+                                if(out.model&&online_board_settings&&(!online_text.empty()||!online_default_text.empty()))try{
+                                    const bool own=!online_text.empty();
+                                    auto board=cas_live_skater().board_for_puppet(viewer::host::CasLiveSkater::parse(own?online_text:online_default_text),own?online_items_db:nullptr);
+                                    out.board=viewer::host::marquee_board_model(board.parts.parts,board.parts.albedo,*online_board_settings);
+                                    out.board_maps=std::move(board.maps);
+                                    out.board_stock=!own;
+                                    out.what+=own?" + their own board":" + the stock board";
+                                }catch(const std::exception& e){out.board.reset();out.board_maps.clear();out.error+=(out.error.empty()?"":"; ")+std::string("board: ")+e.what();}
                                 out.ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();return out;}));
                         }
                         if(auto online_built=online_look_board.take()){
@@ -22865,6 +22971,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 auto& online_slot=online_look_board.slot(static_cast<std::size_t>(online_ready.puppet));
                                 if(online_slot.user!=online_ready.user||online_slot.serial!=online_ready.serial)continue; // overtaken while it waited
                                 online_swaps.push_back({online_first+2*static_cast<std::size_t>(online_ready.puppet),std::move(*online_ready.model),std::move(online_ready.maps)});
+                                if(online_ready.board){ // ==== custom pictures online ==== its board instance (the skater's + 1)
+                                    online_swaps.push_back({online_first+2*static_cast<std::size_t>(online_ready.puppet)+1,std::move(*online_ready.board),std::move(online_ready.board_maps)});
+                                    online_slot.own_board=!online_ready.board_stock;}
                                 online_swapped.emplace_back(online_ready.puppet,online_ready.shown);
                             }
                             online_look_board.ready().clear();
@@ -25323,6 +25432,11 @@ static int deck_viewer_main(int argc,char** argv){
         const auto config=playtest_config::load(arguments[i+1]);
         if(config.skate2_data&&!config.skate2_data->empty())_putenv_s("SKATE2_DATA",config.skate2_data->c_str());
         if(config.skate1_data&&!config.skate1_data->empty())_putenv_s("SKATE1_DATA",config.skate1_data->c_str());
+        // ==== skate 2 dlc ==== the launcher keeps the player's Skate 2 packages in <gamedata>\skate2\DLC (beside this config.ini):
+        // assets::skate2_dlc_packs mounts and reads them from there (a Skate 2 disc image has no DLC beside its data folder)
+        std::error_code s2_dlc_ec;
+        if(const auto s2_dlc=std::filesystem::path(arguments[i+1]).parent_path()/"skate2"/"DLC";skate3::io::is_directory(s2_dlc,s2_dlc_ec))
+            _wputenv_s(L"SKATE2_DLC",s2_dlc.wstring().c_str());
     }catch(const std::exception&){}
     // ==== Export Assets ==== (assets/asset_export.hpp; the launcher's Export Assets tab in developer mode) --export-asset ITEM glb|obj
     // OUT [--export-report FILE]: ITEM's model written to OUT, then exit (no window, no world). ITEM: an alias, a model name or Edit

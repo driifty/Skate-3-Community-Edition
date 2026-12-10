@@ -38,7 +38,7 @@ std::optional<GripGraphic> parse_grip_graphic(std::string_view text) {
         text = text.substr(0, bar);
     }
     g.placement = checked_grip_placement(g.placement);
-    if (is_local_cas_graphic(text) && !is_local_cas_video(text)) { g.local_png = text; return g; }
+    if (is_local_cas_graphic(text)) { g.local_png = text; return g; } // (a moving picture too since 2026-12-10: its first frame)
     const auto r = std::from_chars(text.data(), text.data() + text.size(), g.material, 16);
     if (text.size() != 16 || r.ec != std::errc{} || r.ptr != text.data() + text.size() || !g.material) return std::nullopt;
     return g;

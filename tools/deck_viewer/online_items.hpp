@@ -14,6 +14,7 @@
 #include "skate3/assets/bc_encode.hpp"
 #include "skate3/assets/cas_parts.hpp"
 #include "skate3/assets/custom_cosmetics.hpp"
+#include "skate3/assets/local_cas_graphics.hpp" // ==== custom pictures online ====
 #include "skate3/io/long_path.hpp"
 #include "skate3/online/ce_items.hpp"
 
@@ -601,6 +602,173 @@ inline assets::FullCharacterGlb assemble_character(const items::Item& skeleton, 
         }
     }
     return glb;
+}
+
+// ---------------------------------------------------------------------------------------------------------------- custom pictures
+// ==== custom pictures online ==== (user 2026-12-10: "the clients aren't streaming the custom images just the custom textures attempt to
+// do this without modifying wispps server") A picture of the player's (Custom Logos: a logo, a deck or hat graphic, a tattoo, the grip;
+// a PNG / JPEG, or a moving GIF / MP4) goes as an ordinary S3CI version 1 item, so the server's check_item (the Rust port's 0.3.7) takes
+// it unchanged:
+//   slot "CustomPicture", model = its key (0xCE63...: from the look's reference and revision, so a receiver finds it from the look's
+//   stamp_png line), pack "custom-pictures", key = the file's name, location "still" / "moving";
+//   a still: one picture (image role), its sheet as this game fits it (a clear border), 1024 a side;
+//   a moving one: its frames sampled every frame_ms, side x side each, laid out in rows on up to six 1024 x 1024 pages (texture roles
+//   0..pages-1 in turn); material = the frame count, base_under_material = frame_ms | side << 16 | pages << 32.
+// A receiver checks every one of these (picture_frames) before a frame is cut out, and draws the picture under a name of its own
+// ("<hash>.png" / "<hash>.gif", assets::set_streamed_cas_graphic), never a file of its own the look names.
+inline constexpr std::uint64_t picture_tag = 0xCE63ull << 48;
+inline constexpr std::uint32_t picture_page = 1024;
+inline bool is_picture_key(std::uint64_t key) { return (key >> 48) == 0xCE63u; }
+inline std::uint64_t picture_key(std::string_view reference, std::string_view revision) {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    const auto mix = [&](std::string_view s) { for (const char c : s) { h ^= static_cast<unsigned char>(c); h *= 0x100000001b3ull; } };
+    mix(reference);
+    mix("\t");
+    mix(revision);
+    return picture_tag | (h & 0x0000FFFFFFFFFFFFull);
+}
+struct WornPicture {
+    std::uint64_t key = 0;
+    std::string reference, revision;
+    bool operator==(const WornPicture&) const = default;
+};
+// The fields of a profile text line.
+inline std::vector<std::string_view> line_fields(std::string_view line) {
+    std::vector<std::string_view> f;
+    for (std::size_t p = 0; p <= line.size();) {
+        const auto q = std::min(line.find('\t', p), line.size());
+        f.push_back(line.substr(p, q - p));
+        p = q + 1;
+    }
+    return f;
+}
+// The player's own pictures a look's stamp_png lines name (each once): "stamp_png <slot> <material> <4 numbers> <zone> <reference> <revision>".
+inline std::vector<WornPicture> worn_pictures(std::string_view text) {
+    std::vector<WornPicture> out;
+    for (std::size_t at = 0; at < text.size();) {
+        const auto end = std::min(text.find('\n', at), text.size());
+        const auto line = text.substr(at, end - at);
+        at = end + 1;
+        if (!line.starts_with("stamp_png\t")) continue;
+        const auto f = line_fields(line);
+        if (f.size() != 10 || !f[8].starts_with(assets::local_cas_graphic_prefix) || !assets::is_local_cas_graphic(f[8])) continue;
+        // (the deck's and the grip's too, user 2026-12-10: "Deck and grip pictures should be sent bro": a receiver draws the player's
+        // own board, CasLiveSkater::board_for_puppet)
+        WornPicture p{picture_key(f[8], f[9]), std::string(f[8]), std::string(f[9])};
+        if (std::none_of(out.begin(), out.end(), [&](const WornPicture& o) { return o.key == p.key; })) out.push_back(std::move(p));
+    }
+    return out;
+}
+// The frame size and interval a moving picture of `ms` goes with: 512 a side while 24 frames hold it at 24 a second, else 256 while 96
+// frames hold it at 12 a second or more, else 128 (384 frames, 8 a second at least: a longer one is cut there).
+struct PictureTiming { std::uint32_t side = 0, frame_ms = 0; std::size_t max_frames = 0; };
+inline PictureTiming picture_timing(std::uint32_t ms) {
+    PictureTiming t;
+    if (ms <= 24 * 42) t.side = 512, t.frame_ms = 42;
+    else if (ms <= 96 * 83) t.side = 256, t.frame_ms = std::max<std::uint32_t>(42, (ms + 95) / 96);
+    else t.side = 128, t.frame_ms = std::clamp<std::uint32_t>((ms + 383) / 384, 42, 125);
+    const std::size_t across = picture_page / t.side;
+    t.max_frames = across * across * items::MAX_TEXTURES;
+    return t;
+}
+// The container of a picture of this game's, or none (and `why`).
+inline std::optional<net::Bytes> make_picture_item(const WornPicture& p, std::string& why) {
+    if (!p.reference.starts_with(assets::local_cas_graphic_prefix) || !assets::is_local_cas_graphic(p.reference) ||
+        assets::local_cas_graphic_path(p.reference).empty()) {
+        why = "no picture of this game's has that name";
+        return std::nullopt;
+    }
+    items::Item it;
+    it.pack = "custom-pictures";
+    it.key = wire_text(p.reference.substr(assets::local_cas_graphic_prefix.size()), "_.-() ", items::MAX_STRING_KEY);
+    it.slot = "CustomPicture";
+    it.model = p.key;
+    if (!assets::is_local_cas_video(p.reference)) {
+        const auto sheet = assets::load_local_cas_graphic(p.reference, picture_page, picture_page);
+        if (!sheet) { why = "it does not open"; return std::nullopt; }
+        it.location = "still";
+        it.textures.push_back(wire_texture(*sheet, items::Item::Image, picture_page));
+    } else {
+        const auto ms = assets::local_cas_movie_ms(p.reference).value_or(10000);
+        const auto timing = picture_timing(ms);
+        const auto movie = assets::sample_local_cas_movie(p.reference, timing.side, timing.frame_ms, static_cast<std::uint32_t>(timing.max_frames));
+        if (!movie || movie->frames.empty()) { why = "its frames do not decode (" + assets::local_cas_graphic_problem(assets::local_cas_graphic_path(p.reference)) + ")"; return std::nullopt; }
+        const std::size_t across = picture_page / timing.side, per_page = across * across, n = movie->frames.size();
+        const std::size_t pages = (n + per_page - 1) / per_page;
+        it.location = "moving";
+        it.material = n;
+        it.base_under_material = std::uint64_t(timing.frame_ms) | (std::uint64_t(timing.side) << 16) | (std::uint64_t(pages) << 32);
+        for (std::size_t page = 0; page < pages; ++page) {
+            assets::SkateTexture sheet;
+            sheet.width = sheet.height = picture_page;
+            sheet.rgba.assign(std::size_t(picture_page) * picture_page * 4, 0);
+            for (std::size_t k = 0; k < per_page && page * per_page + k < n; ++k) {
+                const auto& frame = movie->frames[page * per_page + k];
+                if (frame.width != timing.side || frame.height != timing.side || frame.rgba.size() != std::size_t(timing.side) * timing.side * 4) continue;
+                const std::size_t x0 = (k % across) * timing.side, y0 = (k / across) * timing.side;
+                for (std::uint32_t y = 0; y < timing.side; ++y)
+                    std::copy_n(frame.rgba.data() + std::size_t(y) * timing.side * 4, std::size_t(timing.side) * 4,
+                                sheet.rgba.data() + ((y0 + y) * picture_page + x0) * 4);
+            }
+            it.textures.push_back(wire_texture(sheet, static_cast<std::uint8_t>(page), picture_page));
+        }
+    }
+    try {
+        auto bytes = items::encode_item(it);
+        if (bytes.size() > items::MAX_ITEM) { why = "over 8 MiB"; return std::nullopt; }
+        return bytes;
+    } catch (const std::exception& e) {
+        why = e.what();
+        return std::nullopt;
+    }
+}
+// A received picture's frames (its item checked by decode_item), each its own sheet; none (and `why`) when anything is not as a sender of
+// this build makes it: another slot or key, a frame count, size, interval or page count out of range, pages that are not 1024 square.
+struct PictureFrames { assets::StreamedCasGraphic graphic; bool moving = false; };
+inline std::optional<PictureFrames> picture_frames(const items::Item& item, std::uint64_t key, std::string& why) {
+    if (item.slot != "CustomPicture" || item.model != key || !is_picture_key(key) || !item.meshes.empty()) { why = "not the picture it was worn as"; return std::nullopt; }
+    const auto rgba = [](const items::Item::Texture& t) {
+        auto s = std::make_shared<assets::SkateTexture>();
+        s->width = t.width;
+        s->height = t.height;
+        s->rgba = assets::bc::decode(t.data.data(), t.width, t.height, t.format == items::Item::Bc3);
+        return s;
+    };
+    PictureFrames out;
+    if (item.location == "still") {
+        if (item.textures.size() != 1 || item.textures[0].role != items::Item::Image || item.material || item.base_under_material) { why = "a still that is not one picture"; return std::nullopt; }
+        out.graphic.frames.push_back(rgba(item.textures[0]));
+        return out;
+    }
+    if (item.location != "moving") { why = "neither still nor moving"; return std::nullopt; }
+    const std::uint64_t b = item.base_under_material;
+    const auto frame_ms = static_cast<std::uint32_t>(b & 0xFFFF), side = static_cast<std::uint32_t>((b >> 16) & 0xFFFF);
+    const auto pages = static_cast<std::size_t>((b >> 32) & 0xFF);
+    const auto n = static_cast<std::size_t>(item.material);
+    if ((b >> 40) || frame_ms < 20 || frame_ms > 1000 || (side != 128 && side != 256 && side != 512) || pages < 1 || pages > items::MAX_TEXTURES ||
+        item.textures.size() != pages) { why = "its frame size, interval or pages out of range"; return std::nullopt; }
+    const std::size_t across = picture_page / side, per_page = across * across;
+    if (n < 1 || n > pages * per_page || n <= (pages - 1) * per_page) { why = "its frame count does not fit its pages"; return std::nullopt; }
+    std::vector<const items::Item::Texture*> by_role(pages, nullptr);
+    for (const auto& t : item.textures) {
+        if (t.role >= pages || by_role[t.role] || t.width != picture_page || t.height != picture_page) { why = "a page out of place"; return std::nullopt; }
+        by_role[t.role] = &t;
+    }
+    out.moving = true;
+    out.graphic.frame_ms = frame_ms;
+    for (std::size_t page = 0; page < pages; ++page) {
+        const auto sheet = rgba(*by_role[page]);
+        for (std::size_t k = 0; k < per_page && page * per_page + k < n; ++k) {
+            auto frame = std::make_shared<assets::SkateTexture>();
+            frame->width = frame->height = side;
+            frame->rgba.resize(std::size_t(side) * side * 4);
+            const std::size_t x0 = (k % across) * side, y0 = (k / across) * side;
+            for (std::uint32_t y = 0; y < side; ++y)
+                std::copy_n(sheet->rgba.data() + ((y0 + y) * picture_page + x0) * 4, std::size_t(side) * 4, frame->rgba.data() + std::size_t(y) * side * 4);
+            out.graphic.frames.push_back(std::move(frame));
+        }
+    }
+    return out;
 }
 
 // Whether `key` names an item of the pack `item` came from (pack id and entry), after it was applied.
