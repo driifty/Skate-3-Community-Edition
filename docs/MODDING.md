@@ -801,10 +801,10 @@ travels to its world at its spot; the game is the game's own of its kind (its ru
 round, the pack's waiting spot for the players not skating, and the pack's turn time. The mod's page lists the installed packs.
 
 **Smokey's Challenges** (`Smokeys Challenges.sce`) is the comp menu's sessions (S3Native by Smokey and Wispp; the sessions are the Skate 3 comp
-community's): its 1-Up Replacer's 116 sessions (Skate 2 Official, Skate 2 Official Vert, Skate 2 Custom, Skate 3 Custom, Skate 2
-Custom Vert and Skate 3 Custom Vert), each a Spot Battle at its spot with its turn time, scored wherever a line is landed (they were 1-Ups,
-which have no spot). Its Skate It sessions (Skate It's maps are not in the game) and its Round Loader's rounds of the retail 1-Ups are left
-out. The Skate 2 sessions need your Skate 2 game files and its DLC worlds (the launcher's settings); the Danny Way, Sanitarium and Art
+community's): its 1-Up Replacer's 97 sessions (Skate 2 Custom, Skate 3 Custom, Skate 2 Custom Vert and Skate 3 Custom Vert), each a
+Spot Battle at its spot with its turn time, scored wherever a line is landed (they were 1-Ups, which have no spot). Left out: its Skate 2
+Official sessions (Skate 2's own spots are in Party Play), its Skate It sessions (Skate It's maps are not in the game) and its Round
+Loader's rounds of the retail 1-Ups. The Skate 2 sessions need your Skate 2 game files and its DLC worlds (the launcher's settings); the Danny Way, Sanitarium and Art
 Gallery spots need those Skate 3 packs.
 
 ## Challenge packs (`challenges`)

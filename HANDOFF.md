@@ -1,16 +1,18 @@
-SMOKEY'S CHALLENGES CLEAN-UP: NO ROUNDS, NO SKATE IT MAPS, THE SESSIONS AS SPOT BATTLES (2026-12-10, branch `smokeys-cleanup` from CE
+SMOKEY'S CHALLENGES CLEAN-UP: NO ROUNDS, NO SKATE IT MAPS, NO SKATE 2 OFFICIAL SPOTS, THE SESSIONS AS SPOT BATTLES (2026-12-10, branch `smokeys-cleanup` from CE
   main f2cf355e, worktree ..\.CLAUDE WORKSPACES\skate3-ce-grip; user: "all the round loading ones can go like hawaii round 1/2/3/4/5 ...
   all the 1 round 1ups needs changing into normal spot battles ... and all the ones that are like rio ... that are skate it maps we
   dont have in ours"). Details: research/modding/CUSTOM_CHALLENGES.md "The clean-up".
 - tools/comp_sessions/import_comp_menu.py: the Round Loader's 61 rounds and the Skate It pages (Rio Riot Street / Mega) left out; the
-  116 sessions are `spot_battle` with "area": "anywhere"; titles and ids lose "1-Up", groups "... Spots"; pack 1.1.0.
+  116 sessions are `spot_battle` with "area": "anywhere"; titles and ids lose "1-Up", groups "... Spots"; pack 1.1.0. Then (user: "all
+  skate 2 official spots including vert can go they are in our build now") the Skate 2 Official / Official Vert pages too: 97 left.
 - Format: optional "area" (challenge_packs.hpp): "anywhere" (kAnywhere, 20 x 10 x 20 km half box) or [x, y, z] half sizes; without it
   the 16 x 12 x 16 m box. A Spot Battle's line must touch the box (SpotVolumes) and the box is its out of bounds: hidden run, Car Park,
   push then kickflip: no score with the 16 m box, "Spot Owned!" with "anywhere".
-- Checks: ctest -E world_query_candidate 257/257 (challenge_packs: 116 Spot Battles, area anywhere, no round / Skate It / "1-Up"
-  title); launcher test_challenges 8 passed; hidden Party Play (DownTown.skate, cc_s3c_car_park, 2 players): 3 rounds, each turn
+- Checks: ctest -E world_query_candidate 257/257 (challenge_packs: 97 Spot Battles, area anywhere, no round / Skate It / Skate 2
+  Official / "1-Up" title); launcher test_challenges 8 passed; hidden Party Play (DownTown.skate, cc_s3c_car_park, 2 players): 3 rounds, each turn
   ends 2 s after its line (retail NumSequencesToEndTurn 1), Challenge Complete, results.
-- State: committed on `smokeys-cleanup`, NOT merged. The user will name more sessions to remove.
+- State: MERGED into CE main on the user's word ("rebuild the mod and merge into main", 2026-12-10); the rebuilt Smokeys
+  Challenges.sce (1.1.0) copied to build-dist\Distributable mods (over the 1.0.0 one). Not pushed; playtest not rebuilt.
 
 PEDS / CARS: SKATE 1 / 2 MAPS RUN THEIR OWN PEDS AND TRAFFIC WITH THE LIVING WORLD OFF; MODS > OTHER > PEDS / CARS (2026-12-10, branch
   `peds-cars-menu` from CE main 42332862, worktree ..\.CLAUDE WORKSPACES\skate3-ce-mods-ui; user: "i went on my game yesterday and it

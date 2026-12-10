@@ -33,8 +33,11 @@ User: "all the round loading ones can go like hawaii round 1/2/3/4/5 can go and 
 spot battles / and all the ones that are like rio ... that are skate it maps we dont have in ours".
 
 - Left out: the Round Loader's 61 rounds (the retail 1-Ups' rounds one at a time) and the Skate It pages (Rio Riot Street, Rio Riot Mega:
-  Skate It's Rio is not in the game; the menu put them at Black Box's locator). Pack 1.0.0 had 179 (118 sessions + 61 rounds).
-- The 116 sessions left (Super Eight 1-Up is in the menu but has no case) are Spot Battles (`"type": "spot_battle"`) with the 1-Up's turn
+  Skate It's Rio is not in the game; the menu put them at Black Box's locator). Then (user: "all skate 2 official spots including vert
+  can go they are in our build now") the Skate 2 Official (8) and Official Vert (11) pages: Skate 2's own spots are Party Play games.
+  Pack 1.0.0 had 179 (118 sessions + 61 rounds).
+- The 97 sessions left (Skate 2 Custom 35, Skate 3 Custom 37, Skate 2 Custom Vert 18, Skate 3 Custom Vert 7; Super Eight 1-Up is in
+  the menu but has no case) are Spot Battles (`"type": "spot_battle"`) with the 1-Up's turn
   time as the turn's TimeLimit. Titles and ids lose "1-Up" (`s2_alphabet`, "Alphabet"), the groups are "... Spots".
 - A 1-Up has no spot (`1up_sequence_anywhere`), and a Spot Battle's line scores only when it touches the SpotVolumes (research/PARTY_PLAY.md
   31), with ChallengeBoundary out of bounds: the pack's default 16 x 12 x 16 m box round the start would leave most sessions' lines
@@ -74,8 +77,8 @@ a fixed 16 x 12 x 16 m box round the start for now (a size field would be the ed
 ## Checks
 
 - `challenge_packs` (tools/deck_viewer/challenge_packs_tests.cpp): the format's rules, the folders, shared ids, the locator rows, and
-  the Smokey's Challenges pack (116 Spot Battles with turn times, scored anywhere, 72 in Skate 2's worlds; no round, no Skate It map, no
-  "1-Up" title), the "area" field.
+  the Smokey's Challenges pack (97 Spot Battles with turn times, scored anywhere, 53 in Skate 2's worlds; no round, no Skate It map, no
+  Skate 2 Official spot, no "1-Up" title), the "area" field.
 - launcher `tests/test_challenges.py`.
 - `mods_builtin`: thirteen built-in mods, Custom Challenges among them.
 - Hidden Party Play runs (`--party-play cc_<id>:player,mike_carroll` on the session's map): Mini-Mega Redux in New San Van runs on the

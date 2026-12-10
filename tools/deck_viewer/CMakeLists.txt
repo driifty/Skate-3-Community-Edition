@@ -343,7 +343,7 @@ target_link_libraries(skate3_other_settings_tests PRIVATE skate3_assets)
 add_test(NAME other_settings COMMAND skate3_other_settings_tests)
 # ==== Party Play setup ==== the one settings page after the Challenge Map pick (assets party_play_setup.hpp): rows, cursor, limits,
 # Start, Better Party Play's saved keys, the picks kept for Change Settings.
-# ==== custom challenges ==== challenge_packs.hpp: the packs' challenges.json, their folders, and the Smokey's Challenges pack's 116 sessions
+# ==== custom challenges ==== challenge_packs.hpp: the packs' challenges.json, their folders, and the Smokey's Challenges pack's 97 sessions
 add_executable(skate3_challenge_packs_tests challenge_packs_tests.cpp)
 target_compile_features(skate3_challenge_packs_tests PRIVATE cxx_std_20)
 target_link_libraries(skate3_challenge_packs_tests PRIVATE skate3_replay_studio skate3_assets)

@@ -4,6 +4,6 @@
   "version": "1.1.0",
   "type": "challenges",
   "author": "Smokey and Wispp's comp menu, sessions by the Skate 3 comp community",
-  "description": "The comp menu's sessions as Party Play Spot Battles: 116 sessions from its 1-Up Replacer (Skate 2 Official, Skate 2 Official Vert, Skate 2 Custom, Skate 3 Custom, Skate 2 Custom Vert and Skate 3 Custom Vert), each at its spot with its turn time; a line scores wherever it is landed, as in the 1-Ups they came from. In the game: SinglePlayer > Party Play > Spot Battle, under Smokey's Challenges (Game Settings > Mods > Custom Challenges switches them off). The Skate 2 sessions need your Skate 2 game files and its DLC worlds (the launcher's settings); the DLC spots need those Skate 3 packs. mod/challenges.json lists every session.",
+  "description": "The comp menu's sessions as Party Play Spot Battles: 97 sessions from its 1-Up Replacer (Skate 2 Custom, Skate 3 Custom, Skate 2 Custom Vert and Skate 3 Custom Vert), each at its spot with its turn time; a line scores wherever it is landed, as in the 1-Ups they came from. In the game: SinglePlayer > Party Play > Spot Battle, under Smokey's Challenges (Game Settings > Mods > Custom Challenges switches them off). The Skate 2 sessions need your Skate 2 game files and its DLC worlds (the launcher's settings); the DLC spots need those Skate 3 packs. mod/challenges.json lists every session.",
   "tags": ["challenges", "spot battle", "party play", "comp"]
 }

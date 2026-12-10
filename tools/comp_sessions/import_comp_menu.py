@@ -12,7 +12,8 @@ spot: a line scores wherever it is landed, as it did in the menu's 1-Up).
 
 User, 2026-12-10: "all the round loading ones can go like hawaii round 1/2/3/4/5 ... all the 1 round 1ups needs changing into normal
 spot battles ... and all the ones that are like rio ... that are skate it maps we dont have in ours": the Round Loader's rounds and the
-Skate It pages are left out, the titles lose their "1-Up" (the ids too).
+Skate It pages are left out, the titles lose their "1-Up" (the ids too). Then: "all skate 2 official spots including vert can go they
+are in our build now": the Skate 2 Official and Skate 2 Official Vert pages are left out too (Skate 2's own spots are in Party Play).
 
     python tools/comp_sessions/import_comp_menu.py <S3Native folder> assets/mods/smokeys-challenges/mod/challenges.json
 """
@@ -23,10 +24,10 @@ import struct
 import sys
 from pathlib import Path
 
-# The 1-Up Replacer's pages in the menu's order (its Skate It pages are left out: Skate It's maps are not in the game; the Round
-# Loader's rounds of the retail 1-Ups too), the Values.OneUpCategories key of each and the ids' prefix.
+# The 1-Up Replacer's pages in the menu's order (left out: its Skate It pages, Skate It's maps are not in the game; its Skate 2
+# Official and Official Vert pages, Skate 2's own spots are the game's Party Play games; the Round Loader's rounds of the retail
+# 1-Ups), the Values.OneUpCategories key of each and the ids' prefix.
 REPLACER = [
-    ("Skate 2 Official Spots", "SkateTwo", "s2"), ("Skate 2 Official Vert Spots", "SkateTwoVert", "s2v"),
     ("Skate 2 Custom Spots", "SkateTwoCustom", "s2c"), ("Skate 3 Custom Spots", "SkateThree", "s3c"),
     ("Skate 2 Custom Vert Spots", "SkateTwoCustomVert", "s2cv"), ("Skate 3 Custom Vert Spots", "SkateThreeVert", "s3cv"),
 ]

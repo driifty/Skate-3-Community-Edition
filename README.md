@@ -55,7 +55,7 @@ launcher, a Replay Editor with video export, and a long list of quality-of-life 
 ### Party Play and challenges
 - **Better Party Play**: 1–4 players on your own skaters, your own difficulty, 1-Up rounds, Infinite Rounds, a cutscene
   toggle, scoring boxes and Skate 1 Spot Battles.
-- **Custom Challenges**, with the **Smokey's Challenges** pack (116 comp scene sessions as Spot Battles).
+- **Custom Challenges**, with the **Smokey's Challenges** pack (97 comp scene sessions as Spot Battles).
 - All DLC career challenges open.
 
 ### Create-a-Skater and customisation

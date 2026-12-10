@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // ==== custom challenges ==== challenge_packs.hpp: a pack's challenges.json (what is read, what is left out and why), the folders a game
-// reads packs from, ids two packs share, a spot as a locator, and the Smokey's Challenges pack the build makes (its 116 Spot Battles).
+// reads packs from, ids two packs share, a spot as a locator, and the Smokey's Challenges pack the build makes (its 97 Spot Battles).
 // Usage: skate3_challenge_packs_tests [assets/mods/smokeys-challenges]   (exit 0 when every check holds; prints "ALL PASSED")
 #include "challenge_packs.hpp"
 
@@ -110,13 +110,16 @@ int main(int argc, char** argv) {
         if (pack)
             for (const auto& c : pack->challenges) {
                 if (c.world == "SanVanelona" || (c.world.starts_with("DLC_") && c.world != "DLC_DW_MegaCompund")) ++s2;
-                if (c.group.find("Round Loader") != std::string::npos || c.group.find("Skate It") != std::string::npos || c.title.ends_with("1-Up")) ++gone;
+                if (c.group.find("Round Loader") != std::string::npos || c.group.find("Skate It") != std::string::npos ||
+                    c.group.find("Official") != std::string::npos || c.title.ends_with("1-Up"))
+                    ++gone;
             }
-        check(pack && problem.empty() && pack->name == "Smokey's Challenges" && pack->challenges.size() == 116 && pack->problems.empty() &&
+        check(pack && problem.empty() && pack->name == "Smokey's Challenges" && pack->challenges.size() == 97 && pack->problems.empty() &&
                   std::all_of(pack->challenges.begin(), pack->challenges.end(),
                               [](const cp::Challenge& c) { return c.type == 53 && c.time_limit && c.area_half == cp::kAnywhere; }),
-              "Smokey's Challenges: 116 Spot Battles, each with its turn time, scored anywhere, nothing left out");
-        check(s2 == 72 && gone == 0, "72 of them in Skate 2's worlds (San Vanelona and its DLC packs); no Round Loader round, no Skate It map, no \"1-Up\" title");
+              "Smokey's Challenges: 97 Spot Battles, each with its turn time, scored anywhere, nothing left out");
+        check(s2 == 53 && gone == 0, "53 of them in Skate 2's worlds (San Vanelona and its DLC packs); no Round Loader round, no Skate It map, no "
+                                     "Skate 2 Official spot, no \"1-Up\" title");
     }
     std::printf(failures ? "%d FAILED\n" : "ALL PASSED\n", failures);
     return failures ? 1 : 0;
