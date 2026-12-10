@@ -1,3 +1,18 @@
+COLOURED GRIPTAPE KEEPS THE TAPE'S SCRATCHES (2026-12-10, branch `grip-fixes` from CE main b0a65b1a, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-grip; user: "colored griptape has no scratches and going to a different boards that aren't the
+  customizable one makes the griptape go back to being whatever default preset you chose"). Details: research/CREATE_A_SKATER.md
+  "Griptape colour and graphic" (The tape's own shading).
+- Scratches: paint_griptape (assets/src/griptape.cpp) replaced the deck's grip with the colour times a made-up grain, so the deck's own
+  grain and worn patches went. The colour (and a picture on the grip) now takes the tape's own shading against its median
+  (tape_median / on_tape): darker scales down, lighter goes towards white. griptape_tests: "a coloured grip keeps the tape's scuffs
+  (pale) and dirt (dark)"; the deck maps sheet (SKATE3_GRIP_SHEET) shows the scuffs round the trucks through a red grip; a red grip's
+  average between the trucks 204,25,25 -> 194,27,27.
+- Board switch: NOT REPRODUCED. Hidden Edit Skater runs (this build): a preset grip colour on the Customizable Board, then Dyrdek
+  Relentless worn (Edit Deck > Accept), Griptape reopened: the grip still red; the other order (brand deck first, then presets) paints
+  each preset. Waiting on the user's steps (a slider / typed colour, a picture, or in the game after Finish).
+- Checks: ctest -E world_query_candidate 256/256 (build/game Release). State: committed on `grip-fixes` and MERGED into CE main on
+  the user's word ("merge it and I'll test when I get home", 2026-12-10). Not pushed. The board switch waits for the user's test.
+
 CUSTOM PICTURES BETWEEN PLAYERS; GIF AND AV1 ON EVERY CUSTOM PICTURE (2026-12-10, branch `online-sync`, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "add support for GIFs and mp4s including av1 on all custom like logos tattoos n
   all that, and secondly the clients aren't streaming the custom images just the custom textures attempt to do this without

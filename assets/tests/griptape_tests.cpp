@@ -74,6 +74,17 @@ void synthetic() {
     check(at(paint_griptape(deck, texels, look, {}, std::nullopt), 10, 10) == std::array{215, 215, 215, 99} &&
               paint_griptape(deck, texels, GripLook{}, {}, std::nullopt).rgba == deck.rgba, "a truck bolt shows on a coloured grip");
     texels.on[10 * n + 10] = 1;
+    { // (user 2026-12-10: "colored griptape has no scratches") the tape's own shading stays under a colour: a scuff pale, dirt dark
+        auto worn = flat(n, n, {60, 60, 60, 99});
+        const auto put = [&](std::uint32_t x, std::uint32_t y, std::uint8_t v) { auto* p = &worn.rgba[(std::size_t(y) * n + x) * 4]; p[0] = p[1] = p[2] = v; };
+        put(20, 5, 160); // a scuff
+        put(30, 5, 20);  // dirt
+        const auto shaded = paint_griptape(worn, texels, look, {}, std::nullopt);
+        const auto plain = at(shaded, 40, 5), scuff = at(shaded, 20, 5), dirt = at(shaded, 30, 5);
+        std::printf("INFO   red tape: plain %d %d %d, scuff %d %d %d, dirt %d %d %d\n", plain[0], plain[1], plain[2], scuff[0], scuff[1], scuff[2], dirt[0], dirt[1], dirt[2]);
+        check(std::abs(plain[0] - 128) <= 3 && plain[1] == 0 && scuff[0] > 170 && scuff[1] > 100 && scuff[1] == scuff[2] && dirt[0] < 60 && dirt[1] == 0,
+              "a coloured grip keeps the tape's scuffs (pale) and dirt (dark)");
+    }
     look.colour.reset();
     look.graphic = own;
     auto art = flat(8, 8, {255, 255, 255, 255}); // the left half green, the right half blue

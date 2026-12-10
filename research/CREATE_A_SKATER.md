@@ -895,8 +895,13 @@ its underside to the front.
 
 - **Where it is drawn** (assets/src/griptape.cpp): every skater rides Skate 3's deck mesh with the picked deck's map on it, so one set of
   texels (`deck_grip_texels`, from that mesh's faces) is the grip of every deck. The deck's diffuse map (kind 5; a PBR pack deck's base
-  colour, kind 12) is enlarged to at least 1024 a side and painted on the CPU: colour with a small grain, the picture over it, the eight
-  bolt heads over both. The map's alpha (gloss) is kept. The rim's up-facing bevel reads the ply strips (u > .905) and is left out.
+  colour, kind 12) is enlarged to at least 1024 a side and painted on the CPU: the colour, the picture over it, the eight bolt heads over
+  both. The map's alpha (gloss) is kept. The rim's up-facing bevel reads the ply strips (u > .905) and is left out.
+- **The tape's own shading** (2026-12-10, user: "colored griptape has no scratches"): the colour and the picture take the deck's own grip
+  texel's lightness against the grip's median (`tape_median`, every second texel of the grip): darker scales the colour down (grain,
+  dirt), lighter moves it towards white by (t - median) / (255 - median) (a scuff shows pale on any colour; scaling up would clip a light
+  tape and only brighten a red one). Skate 3's decks carry grain and some carry worn patches round the trucks; before, a colour replaced
+  them with an even made-up grain. A red grip's average stays the pick's (204,25,25 -> 194,27,27 between the trucks).
 - **A deck with its own colour** (the whole-item tint, bank word 14): baked into the painted map, the word left off. A grip with a colour of
   its own does not take the deck's. No grip look: nothing of this runs and the board is as before.
 - **Graphics**: the clothes' own lists (Graphic Categories > Brand / Team / Custom Logos, with file drop, X Delete and Y Unlimited), known to be

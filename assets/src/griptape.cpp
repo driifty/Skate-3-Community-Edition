@@ -100,11 +100,33 @@ SkateTexture halved(const SkateTexture& t, bool across, bool down) {
             }
     return out;
 }
-// The tape's grain (the same on every deck, whatever is printed on its own grip): about +-7 %, fixed per texel
-float grain(std::uint32_t x, std::uint32_t y) {
-    std::uint32_t h = x * 374761393u + y * 668265263u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    return 1.f + .14f * (static_cast<float>((h ^ (h >> 16)) & 255u) / 255.f - .5f);
+float lightness(const Pixel& c) { return .299f * c[0] + .587f * c[1] + .114f * c[2]; }
+// The middle lightness of the deck's own tape (the grip's texels, not its margin or bolts; every second texel each way, nearest): the
+// median, so a scuffed patch or a print on the grip does not move it. 0 when the map has no grip.
+float tape_median(const SkateTexture& diffuse, const GripTexels& texels) {
+    std::array<std::uint32_t, 256> count{};
+    std::uint32_t n = 0;
+    for (std::uint32_t y = 0; y < texels.height; y += 2)
+        for (std::uint32_t x = 0; x < texels.width; x += 2) {
+            if (texels.on[std::size_t(y) * texels.width + x] != 1) continue;
+            const auto sx = std::min(diffuse.width - 1, static_cast<std::uint32_t>(std::uint64_t(x) * diffuse.width / texels.width));
+            const auto sy = std::min(diffuse.height - 1, static_cast<std::uint32_t>(std::uint64_t(y) * diffuse.height / texels.height));
+            const auto* s = &diffuse.rgba[(std::size_t(sy) * diffuse.width + sx) * 4];
+            ++count[static_cast<std::size_t>(std::clamp(lightness({float(s[0]), float(s[1]), float(s[2]), 0.f}) + .5f, 0.f, 255.f))];
+            ++n;
+        }
+    for (std::uint32_t k = 0, seen = 0; k < 256; ++k)
+        if ((seen += count[k]) * 2 >= n && n) return static_cast<float>(k) + .5f;
+    return 0.f;
+}
+// (user 2026-12-10: "colored griptape has no scratches") A colour, or a picture, printed on the deck's own tape takes its shading: `v`
+// (0 .. `alpha`, premultiplied) where the tape is `t` light against its middle `median`. Darker than the middle scales it down (the
+// grain, the dirt); lighter goes towards white by that share of the way from the middle to white (a scuff or a scratch shows pale on
+// any colour, where scaling up would clip a light tape and only brighten a red one).
+float on_tape(float v, float alpha, float t, float median) {
+    if (median <= 1.f) return v;
+    if (t <= median) return v * t / median;
+    return v + (alpha - v) * std::min(1.f, (t - median) / std::max(1.f, 255.f - median));
 }
 } // namespace
 
@@ -146,6 +168,7 @@ SkateTexture paint_griptape(const SkateTexture& diffuse, const GripTexels& texel
         }
     }
     const auto byte = [](float v) { return static_cast<std::uint8_t>(std::clamp(v + .5f, 0.f, 255.f)); };
+    const float median = look.empty() ? 0.f : tape_median(diffuse, texels);
     std::vector<std::uint32_t> rows(h);
     std::iota(rows.begin(), rows.end(), 0u);
     std::for_each(std::execution::par, rows.begin(), rows.end(), [&](std::uint32_t y) { // (the Adjust screen paints as the stick moves)
@@ -156,17 +179,18 @@ SkateTexture paint_griptape(const SkateTexture& diffuse, const GripTexels& texel
             if (same && !grip && !deck_tint) continue;
             Pixel c = same ? Pixel{float(px[0]), float(px[1]), float(px[2]), float(px[3])}
                            : fetch(diffuse, (static_cast<float>(x) + .5f) * ex, (static_cast<float>(y) + .5f) * ey);
+            // the deck's own tape here (before the deck's colour); the margin round the grip (only the mips read it) in the tape's middle
+            const float t = texels.on[i] == 2 ? median : lightness(c);
             if (deck_tint) for (std::size_t k = 0; k < 3; ++k) c[k] *= (*deck_tint)[k];
             if (grip) {
-                const float g = grain(x, y);
                 float over = look.colour ? 1.f : 0.f; // how much of the deck's own grip is covered
-                if (look.colour) for (std::size_t k = 0; k < 3; ++k) c[k] = (*look.colour)[k] * 255.f * g;
+                if (look.colour) for (std::size_t k = 0; k < 3; ++k) c[k] = on_tape((*look.colour)[k] * 255.f, 255.f, t, median);
                 if (art) {
                     const float along = texels.at[i][0] * texels.aspect - place[2], across = texels.at[i][1] - place[3];
                     const float u = (cs * along + sn * across) / pw + .5f, v = (cs * across - sn * along) / ph + .5f;
                     if (u >= 0.f && u < 1.f && v >= 0.f && v < 1.f) {
                         const auto a = fetch(*art, u * static_cast<float>(art->width), v * static_cast<float>(art->height));
-                        for (std::size_t k = 0; k < 3; ++k) c[k] = c[k] * (1.f - a[3] / 255.f) + a[k] * g;
+                        for (std::size_t k = 0; k < 3; ++k) c[k] = c[k] * (1.f - a[3] / 255.f) + on_tape(a[k], a[3], t, median);
                         over = std::max(over, a[3] / 255.f);
                     }
                 }
