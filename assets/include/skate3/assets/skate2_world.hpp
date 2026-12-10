@@ -69,8 +69,9 @@ std::vector<std::string> skate2_free_roam_hulls();
 WorldStreamLocation skate2_hull_location(const std::filesystem::path& data, std::string_view hull);
 
 // ==== skate 2 dlc ==== (user 2026-12-09: "the skate 2 dlc maps and challenges dont show up in party play or online") Skate 2's
-// downloadable packs, extracted: <Skate 2 data>/../dlc (any depth) holds each pack's BIGF .big (the launcher copies the user's
-// packs to gamedata/skate2/DLC beside gamedata/skate2/data). A pack's world is a world stream of the ordinary layout under
+// downloadable packs: first SKATE2_DLC (the deck viewer sets it to <gamedata>/skate2/DLC beside --config's config.ini, where the
+// launcher copies the player's packs: Xbox 360 STFS packages named by hash, mounted here and read in place, as Skate 3's DLC),
+// else extracted, <Skate 2 data>/../dlc or <data>/dlc (any depth), each pack's BIGF .big. A pack's world is a world stream of the ordinary layout under
 // data/content/world/stream/<stream> (San Van Classic Pack: DLC_Community_Center, DLC_School, DLC_Parkade; DLC_Rob_Fantasy_Plaza;
 // DLC_MaloofMoneyCup), read by the district reader as San Vanelona's is. The map stem of a DLC world is its stream name.
 struct Skate2DlcWorld {

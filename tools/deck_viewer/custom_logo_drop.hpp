@@ -16,7 +16,7 @@ namespace skate3::viewer::host {
 
 // Collect the Explorer drop on the HWND's thread. The normal viewer loop imports
 // each file outside message dispatch, where it can also refresh Create-A-Skater.
-// Two kinds of file: Custom Logos (PNG / JPEG / MP4), taken only while Edit Skater is
+// Two kinds of file: Custom Logos (PNG / JPEG / GIF / MP4), taken only while Edit Skater is
 // open (set_enabled), and custom skies (.hdr / .exr, assets/host_graphics.hpp), taken
 // at any time while set_skies_enabled. A file of a kind that is off is discarded.
 class CustomLogoDrop {

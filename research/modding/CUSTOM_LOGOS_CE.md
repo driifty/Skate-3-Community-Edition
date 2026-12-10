@@ -81,7 +81,7 @@ through `FrameParams`. `main.cpp` calls `assets::host_graphics_tick()` once a fr
 - **Custom sky**: drop a `.hdr` (Radiance RGBE: flat, old and new RLE, -Y or +Y) or `.exr` (single-part scanline; NONE /
   RLE / ZIPS / ZIP via `zlib_decompress`; HALF / FLOAT / UINT; R G B or Y; no PIZ / PXR24 / B44 / DWA, tiled or deep; PIZ since
   2026-11-24 and DWAA / DWAB since 2026-12-04: research/modding/SKY_FILES.md)
-  on the window at any time. `CustomLogoDrop` keeps PNG / JPEG / MP4 for Edit Skater only. The file is decoded on a
+  on the window at any time. `CustomLogoDrop` keeps PNG / JPEG / GIF / MP4 for Edit Skater only (GIF since 2026-12-10: research/ONLINE.md "Custom pictures between players"). The file is decoded on a
   worker, copied to `private/custom-skies/` (a byte-identical re-drop reuses it) and selected. The equirect is reduced
   to at most 4096 wide and uploaded as `VK_FORMAT_E5B9G9R9_UFLOAT_PACK32` to map binding 14. The renderer re-uploads
   when `HostSkyImage::id` changes, with a 1 x 1 black stand-in otherwise. `map.frag` replaces the family-40 dome

@@ -169,10 +169,37 @@ std::vector<std::filesystem::path> skate2_dlc_packs(const std::filesystem::path&
     std::vector<std::filesystem::path> out;
     const auto* data = &data_in;
     std::error_code ec;
-    for (const auto& dir : {data->parent_path() / "dlc", *data / "dlc"}) {
+    // The launcher's copy first: SKATE2_DLC (the deck viewer sets it to <gamedata>\skate2\DLC, where the launcher keeps the
+    // player's Skate 2 packages: Xbox 360 STFS files named by their hash, read in place as Skate 3's DLC is), then an extracted
+    // "dlc" folder beside or inside the data folder (a "skate 2 data" dump). A data folder inside the Skate 2 disc image has none.
+    std::vector<std::filesystem::path> dirs;
+#ifdef _WIN32
+    wchar_t* dlc_env = nullptr; // (wide: a gamedata path outside the code page)
+    if (_wdupenv_s(&dlc_env, nullptr, L"SKATE2_DLC") == 0 && dlc_env) {
+        if (*dlc_env) dirs.emplace_back(dlc_env);
+        std::free(dlc_env);
+    }
+#else
+    if (const char* env = std::getenv("SKATE2_DLC"); env && *env) dirs.emplace_back(env);
+#endif
+    dirs.push_back(data->parent_path() / "dlc");
+    dirs.push_back(*data / "dlc");
+    for (const auto& dir : dirs) {
         if (!io::is_directory(dir, ec)) continue;
-        for (auto it = io::recursive_directory_iterator(dir, ec); !ec && it != io::recursive_directory_iterator(); it.increment(ec))
-            if (it->is_regular_file(ec) && lower(it->path().extension().string()) == ".big") out.push_back(it->path());
+        // its packages mounted (once: mount_container keeps them), so their .big files list and open below
+        for (io::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code type;
+            const auto p = io::plain_path(it->path());
+            if (!it->is_regular_file(type) || identify_container(p) != ContainerKind::package) continue;
+            try {
+                mount_container(p);
+            } catch (const std::exception&) {} // (a damaged package lists nothing)
+        }
+        ec.clear();
+        for (auto it = io::recursive_directory_iterator(dir, ec); !ec && it != io::recursive_directory_iterator(); it.increment(ec)) {
+            std::error_code type;
+            if (it->is_regular_file(type) && lower(it->path().extension().string()) == ".big") out.push_back(io::plain_path(it->path()));
+        }
         if (!out.empty()) break;
     }
     std::sort(out.begin(), out.end());

@@ -298,8 +298,11 @@ Before: San Vanelona had no grade (load_retail_colour_lut asks University's `cc_
 User: "the skate 2 dlc maps and challenges dont show up in party play or online". HOST where marked; the data rules follow the
 Rust port (crates/skate2-core/src/dlc/dlc.rs, challenge/attrib_db.rs, session/selected_location_manager.rs, online/catalog.rs).
 
-- **The packs** (verified on this PC): `<Skate 2 data>/../dlc/<hash>/*.big` (BIGF; the launcher copies a user's to
-  gamedata/skate2/DLC). San Van Classic Pack `skate1_classic_xbox2.big` (worlds DLC_Community_Center, DLC_School, DLC_Parkade),
+- **The packs** (verified on this PC): `<Skate 2 data>/../dlc/<hash>/*.big` (BIGF, extracted). A player's own packs are where the
+  launcher copies them, `gamedata/skate2/DLC/<hash>`: Xbox 360 STFS packages, not folders (2026-12-10, user: "the skate 2 dlcs
+  challenges still don't show up in party play/online" - the build read only the extracted layout, and a Skate 2 disc image has
+  no dlc folder beside its data). The deck viewer sets SKATE2_DLC to `<--config's folder>/skate2/DLC`; `skate2_dlc_packs` looks
+  there first, mounts each package (game_volume mount_container, as Skate 3's DLC) and lists the .big files inside. San Van Classic Pack `skate1_classic_xbox2.big` (worlds DLC_Community_Center, DLC_School, DLC_Parkade),
   `rob_fantasy_plaza_xbox2.big` (DLC_Rob_Fantasy_Plaza), `maloof_money_cup_xbox2.big` (DLC_MaloofMoneyCup); timeismoney / throwback /
   filmpack hold only unlocks or a movie. Each world pack: vault `data/db/dlc_*.vlt + .bin` (stored), world stream
   `data/content/world/stream/<W>/` (the ordinary cPres_/cSim_ cells and _Pres/_Sim/_Tex tables), `<W>_Sim.loc` (none for Maloof),

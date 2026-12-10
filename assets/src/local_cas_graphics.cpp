@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <mutex>
+#include <string>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -26,7 +29,7 @@ constexpr std::uint32_t max_dimension = 4096;
 constexpr std::uint32_t image_sheet = 2048, video_sheet = 1024; // PNG / JPEG keep up to 2044 px of detail; video frames are streamed every tick
 constexpr auto scaling_setting = "custom-graphics-scaling.txt";
 
-enum class Format { unknown, png, jpeg, mp4 };
+enum class Format { unknown, png, jpeg, mp4, gif };
 Format format_of(std::string_view name) {
     const auto dot = name.rfind('.');
     if (dot == std::string_view::npos || name.size() - dot > 5) return Format::unknown;
@@ -35,8 +38,10 @@ Format format_of(std::string_view name) {
     if (ext == ".png") return Format::png;
     if (ext == ".jpg" || ext == ".jpeg") return Format::jpeg;
     if (ext == ".mp4") return Format::mp4;
+    if (ext == ".gif") return Format::gif; // ==== moving pictures ==== (2026-12-10)
     return Format::unknown;
 }
+bool moving(Format f) { return f == Format::mp4 || f == Format::gif; }
 bool graphic_filename(std::string_view name) {
     if (name.size() < 5 || name.size() > 120 || name.front() == ' ' || name.front() == '.') return false;
     if (format_of(name) == Format::unknown) return false;
@@ -50,7 +55,16 @@ bool readable_graphic_file(const std::filesystem::path& path, Format format) {
     std::error_code ec;
     if (!skate3::io::is_regular_file(std::filesystem::symlink_status(path, ec))) return false;
     const auto size = skate3::io::file_size(path, ec);
-    return !ec && size && size <= (format == Format::mp4 ? max_video_bytes : max_file_bytes);
+    return !ec && size && size <= (moving(format) ? max_video_bytes : max_file_bytes);
+}
+
+// ==== custom pictures online ==== the pictures other players' games sent, by the name this game gave each (streamed_cas_graphic)
+std::mutex g_streamed_mutex;
+std::map<std::string, StreamedCasGraphic, std::less<>> g_streamed;
+std::string_view streamed_name(std::string_view reference) {
+    if (!reference.starts_with(streamed_cas_graphic_prefix)) return {};
+    const auto name = reference.substr(streamed_cas_graphic_prefix.size());
+    return graphic_filename(name) ? name : std::string_view{};
 }
 
 #ifdef _WIN32
@@ -73,11 +87,56 @@ std::filesystem::path unused_file(const std::filesystem::path& dir, const std::s
 } // namespace
 
 bool is_local_cas_graphic(std::string_view reference) {
+    if (!streamed_name(reference).empty()) return true;
     return reference.starts_with(local_cas_graphic_prefix) &&
            graphic_filename(reference.substr(local_cas_graphic_prefix.size()));
 }
 bool is_local_cas_video(std::string_view reference) {
-    return is_local_cas_graphic(reference) && format_of(reference) == Format::mp4;
+    return is_local_cas_graphic(reference) && moving(format_of(reference));
+}
+
+void set_streamed_cas_graphic(std::string_view name, StreamedCasGraphic graphic) {
+    if (!graphic_filename(name) || graphic.frames.empty()) return;
+    std::lock_guard lock(g_streamed_mutex);
+    g_streamed[std::string(name)] = std::move(graphic);
+}
+std::optional<StreamedCasGraphic> streamed_cas_graphic(std::string_view reference) {
+    const auto name = streamed_name(reference);
+    if (name.empty()) return std::nullopt;
+    std::lock_guard lock(g_streamed_mutex);
+    const auto it = g_streamed.find(name);
+    if (it == g_streamed.end()) return std::nullopt;
+    return it->second;
+}
+
+std::string local_cas_graphic_problem(const std::filesystem::path& file) {
+    // An MP4's sample entry names its codec (the 'stsd' box, in 'moov' at the start or the end of the file): the ones Windows
+    // decodes only with a Store extension (Media Foundation has H.264 built in)
+    if (format_of(file.filename().string()) != Format::mp4) return {};
+    skate3::io::ifstream in(file, std::ios::binary);
+    if (!in) return {};
+    std::error_code ec;
+    const auto size = skate3::io::file_size(file, ec);
+    if (ec) return {};
+    constexpr std::uintmax_t span = 8u << 20;
+    std::string bytes;
+    const auto read = [&](std::uintmax_t at, std::uintmax_t n) {
+        std::string part(static_cast<std::size_t>(n), '\0');
+        in.clear();
+        in.seekg(static_cast<std::streamoff>(at));
+        in.read(part.data(), static_cast<std::streamsize>(n));
+        part.resize(static_cast<std::size_t>(std::max<std::streamsize>(in.gcount(), 0)));
+        bytes += part;
+    };
+    read(0, std::min(size, span));
+    if (size > span) read(size - std::min(size - span, span), std::min(size - span, span));
+    if (bytes.find("av01") != std::string::npos)
+        return "an AV1 video: Windows plays it with the free AV1 Video Extension (Microsoft Store)";
+    if (bytes.find("hvc1") != std::string::npos || bytes.find("hev1") != std::string::npos)
+        return "an HEVC (H.265) video: Windows plays it with the HEVC Video Extensions (Microsoft Store)";
+    if (bytes.find("vp09") != std::string::npos)
+        return "a VP9 video: Windows plays it with the VP9 Video Extensions (Microsoft Store)";
+    return {};
 }
 std::filesystem::path local_cas_graphic_path(std::string_view reference) {
     if (!is_local_cas_graphic(reference)) return {};
@@ -103,6 +162,7 @@ std::vector<std::string> local_cas_graphics() {
 }
 
 std::string local_cas_graphic_revision(std::string_view reference) {
+    if (!streamed_name(reference).empty()) return streamed_cas_graphic(reference) ? "net" : "missing"; // ==== custom pictures online ====
     const auto path = local_cas_graphic_path(reference);
     if (path.empty()) return "missing";
     std::error_code ec;
@@ -117,7 +177,7 @@ std::string local_cas_graphic_revision(std::string_view reference) {
 static std::optional<SkateTexture> decode_graphic(const std::filesystem::path& path, Format kind, std::uint32_t width, std::uint32_t height) {
     if (kind == Format::unknown || !readable_graphic_file(path, kind) || width < 5 || height < 5 || width > image_sheet || height > image_sheet)
         return std::nullopt;
-    if (kind == Format::mp4) return local_cas_video_poster(path, width, height);
+    if (moving(kind)) return local_cas_video_poster(path, width, height); // an MP4 / GIF: its first picture
     const ComApartment apartment;
     if (FAILED(apartment.result) && apartment.result != RPC_E_CHANGED_MODE) return std::nullopt;
     using Microsoft::WRL::ComPtr;
@@ -164,9 +224,19 @@ static std::optional<SkateTexture> decode_graphic(const std::filesystem::path& p
 #endif
 
 std::optional<SkateTexture> load_local_cas_graphic(std::string_view reference, std::uint32_t width, std::uint32_t height) {
+    if (!streamed_name(reference).empty()) { // ==== custom pictures online ==== its first frame, at its own size unless one is asked
+        const auto streamed = streamed_cas_graphic(reference);
+        if (!streamed || !streamed->frames.front() || !streamed->frames.front()->width) return std::nullopt;
+        const auto& first = *streamed->frames.front();
+        auto image = (width == 0 && height == 0) || (width == first.width && height == first.height) ? first
+                     : width >= 5 && height >= 5 && width <= image_sheet && height <= image_sheet ? scale_cas_sheet(first, width, height) : SkateTexture{};
+        if (!image.width) return std::nullopt;
+        image.name = reference;
+        return image;
+    }
 #ifdef _WIN32
     const auto kind = format_of(reference);
-    if (width == 0 && height == 0) width = height = kind == Format::mp4 ? video_sheet : image_sheet;
+    if (width == 0 && height == 0) width = height = moving(kind) ? video_sheet : image_sheet;
     if (auto image = decode_graphic(local_cas_graphic_path(reference), kind, width, height)) {
         image->name = reference;
         return image;
