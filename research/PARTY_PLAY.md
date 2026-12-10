@@ -962,7 +962,9 @@ look"), by `PauseMenuHost::fill_party_map`:
   S.K.A.T.E., 1-Up; the DLC worlds' challenges with the rest, as retail lists them; then **New San Van** (Skate 2's own games) and
   **San Van** (Skate 1's Spot Battles), as the online map's parts.
   The San Van rows have the online map's titles (`party_play::skate1::map_title`, shared with it: Skate 1's capitals in Title Case, "Are
-  You Nuts?"; was "Skate 1 - ARE YOU NUTS?"); the challenge's own Title (the in-game banner) is unchanged.
+  You Nuts?"; was "Skate 1 - ARE YOU NUTS?"). Since 2026-12-10 the challenge's own Title (the banner and the leaderboard's heading,
+  Party Play and online) is the same text (`skate1::title` = `map_title`; user: "change all skate 1 challenges to not have the Skate 1 -
+  at the start ... THE WALRUS becomes The Walrus"; hidden Party Play run: the leaderboard reads "The Walrus / Session Spot").
 - **Custom Maps** (only when a custom map has boxes): the online map's Custom Maps tab, a row a type (Spot Battle, Session Spots, Hall
   Of Meat Battle, S.K.A.T.E., 1-Up), the boxes under their map's title.
 - Where it opens: the last pick's list on its row (`ChallengeMapModel::open_child` / `open_child_selected`, consumed by

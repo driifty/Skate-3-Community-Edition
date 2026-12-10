@@ -1,3 +1,13 @@
+SKATE 1 CHALLENGE TITLES: "THE WALRUS" -> "The Walrus" (2026-12-10, branch `skate1-titles` from CE main 36d52132, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-grip; user: "change all skate 1 challenges to not have the Skate 1 - at the start ... remove the
+  allcaps thing ... THE WALRUS becomes The Walrus").
+- skate1_party_play.hpp `title()` (the banner and the leaderboard's heading, Party Play and online) = `map_title()`: no "Skate 1 - ",
+  the capitals in Title Case (the 25 names: "Are You Nuts?", "No Man's Land", "30 Stair Rail" ...), as the map rows already were.
+- Checks: hidden Party Play run (skate1_mp_spotbattle_oldtown_warehouststeps): leaderboard "The Walrus / Session Spot";
+  ctest -E world_query_candidate 257/257.
+- State: MERGED into CE main on the user's word ("Merge it", 2026-12-10). Not pushed; playtest not rebuilt.
+
+
 CUSTOM PICTURES NO LONGER SMEAR ACROSS CLOTHES AT SHALLOW ANGLES OR SMALL SIZES (2026-12-10, branch `picture-edges` from CE main
   f2cf355e, worktree ..\.CLAUDE WORKSPACES\skate3-ce-picture-edges; user: "on shallow veiwing angles clothing item custom images get
   fucked up", "also if you make it really small it does this too" (a cross over the whole shirt back)).

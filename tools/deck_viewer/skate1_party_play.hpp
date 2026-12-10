@@ -25,11 +25,6 @@ inline bool available(const skate3::assets::Skate1SpotBattle& battle) {
            resolved(battle.trigger_boundaries) && resolved(battle.spot_volumes);
 }
 
-// The challenge's Title field (the in-game banner): "#Skate 1 - ARE YOU NUTS?".
-inline std::string title(const skate3::assets::Skate1SpotBattle& battle) {
-    return "#Skate 1 - " + (battle.location_name.empty() ? battle.location_key : battle.location_name);
-}
-
 // The Challenge Maps' row (the online map's San Van part and Party Play's; their San Van heading says the game): HOST, Skate 1's
 // spot names are capitals ("ARE YOU NUTS?"), the rows are in Title Case ("#Are You Nuts?"). A name with a lower-case letter is kept.
 inline std::string map_title(const skate3::assets::Skate1SpotBattle& battle) {
@@ -43,6 +38,11 @@ inline std::string map_title(const skate3::assets::Skate1SpotBattle& battle) {
     }
     return "#" + name;
 }
+
+// The challenge's Title field (the in-game banner and the leaderboard's heading): the map's row title, "#The Walrus". User
+// 2026-12-10: "change all skate 1 challenges to not have the Skate 1 - at the start ... remove the allcaps thing ... THE WALRUS
+// becomes The Walrus" (was "#Skate 1 - THE WALRUS").
+inline std::string title(const skate3::assets::Skate1SpotBattle& battle) { return map_title(battle); }
 
 inline const std::vector<skate3::assets::Skate1SpotBattle>& battles() {
     static const auto entries = [] {
