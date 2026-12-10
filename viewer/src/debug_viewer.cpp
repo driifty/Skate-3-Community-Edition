@@ -818,6 +818,8 @@ render::MapResidency merge_proxy_world(assets::SkateMap& map, const assets::Dist
 // ==== skate 1 lods ==== the Skate 1 map's per-cell levels of detail (research/SKATE1_WORLD.md "Detail levels"): one MapResidency cell
 // per Skate 1 collection (BAM.xss order: "c<x>_<z>_high" and "c<x>_<z>_low"), one set per district material = the cells holding its model
 // (District::asset_cells; a model in the global cell is always drawn). Skate1Lod picks which collections draw each frame.
+// ==== skate 1 proxy world ==== the pieces of DIST_ProxyWorld (load_skate1_district: asset cells "c<x>_<z>_proxy") are MapResidency cells
+// after the collections, one per 200 m cell, in name order; Skate1Lod shows a piece while its cell is outside the focus tile's block.
 render::MapResidency skate1_lod_residency(const assets::SkateMap& map, const assets::District& district, const assets::Skate1StreamLods& lods) {
     render::MapResidency r;
     r.cell_size = 200.f; // kCollectionBoxSize (assetstreamsystem.cpp); only the RENDER_STATS focus-cell print uses it here
@@ -825,6 +827,17 @@ render::MapResidency skate1_lod_residency(const assets::SkateMap& map, const ass
     for (const auto& c : lods.cells) {
         index.emplace(c.name, static_cast<std::uint32_t>(r.cells.size()));
         r.cells.push_back({static_cast<float>(c.x), static_cast<float>(c.z), c.min_x, c.min_z, c.max_x, c.max_z});
+    }
+    std::set<std::string> proxy_names;
+    for (const auto& [asset, names] : district.asset_cells)
+        for (const auto& name : names)
+            if (name.ends_with("_proxy")) proxy_names.insert(name);
+    for (const auto& name : proxy_names) {
+        int x = 0, z = 0;
+        if (sscanf_s(name.c_str(), "c%d_%d_proxy", &x, &z) != 2) continue;
+        index.emplace(name, static_cast<std::uint32_t>(r.cells.size()));
+        const float fx = static_cast<float>(x), fz = static_cast<float>(z);
+        r.cells.push_back({fx, fz, fx - 100.f, fz - 100.f, fx + 100.f, fz + 100.f});
     }
     r.sets.push_back({}); // 0: always
     std::map<std::vector<std::uint32_t>, std::uint16_t> ids;
@@ -856,15 +869,31 @@ render::MapResidency skate1_lod_residency(const assets::SkateMap& map, const ass
 // becomes current. Its BAM.xml tile lists the high collections (at most 9: the cell and its 8 neighbours) and the low ones (at most 25:
 // the 5 x 5 block). A box draws its high copy when the high collection is in that list; otherwise its low copy (LoadComplete activates a
 // low collection only while its high one is not active, and deactivates it when the high one activates).
-// HOST: Skate 1 draws DIST_ProxyWorld beyond the 5 x 5 block, which the port does not read; the boxes outside the tile's low list draw
-// their low copy in its place (still the far level, never both copies). Retail loads one collection at a time; here the switch is
-// immediate. A box with no low copy (3 near-only cells) draws its high copy.
+// ==== skate 1 proxy world ==== beyond the block retail draws DIST_ProxyWorld (research/SKATE1_WORLD.md "Far city"): the collections
+// outside the tile's lists are not loaded, and the proxy's pixels inside proxyClipXZ = the tile centre +- 500 m (cAssetStreamSystem::
+// UpdateProxyMap; diffusezclip.psh) are discarded, so it shows only outside the 5 x 5 block. Here (proxy_cells, the MapResidency cells
+// after lods->cells): a proxy piece draws while its cell is outside the block; inside it a box draws its high copy when listed, else its
+// low copy (HOST: retail shows the cell's DIST_ProxyHulls hull while a block cell has no active collection), a near-only box (3 cells)
+// its high copy. Without the proxy (not read, SKATE3_SKATE1_PROXY=0, or no tile yet) every box outside the lists draws its low copy as
+// before (the far level everywhere: 2 - 4 times the draw work, the user's "skate 1 is like nearly 100 fps lower", 2026-12-10).
+// Retail loads one collection at a time; here the switch is immediate.
 struct Skate1Lod {
     std::shared_ptr<const assets::Skate1StreamLods> lods;
+    std::vector<std::pair<int, int>> proxy_cells; // the proxy pieces' cell centres (MapResidency cells after lods->cells)
     int tile = -1;                       // current BAM.xml tile, -1 before the first update
-    std::vector<std::uint8_t> resident;  // per lods->cells (MapResidency::cells order)
+    std::vector<std::uint8_t> resident;  // per MapResidency cell: lods->cells, then proxy_cells
     std::uint32_t switches = 0;
     bool active() const { return lods && !lods->cells.empty(); }
+    static bool proxy_enabled() { // HOST A / B: SKATE3_SKATE1_PROXY=0 draws the far level everywhere instead (the old rule)
+        static const bool on = [] {
+            char* v = nullptr; std::size_t n = 0; bool r = true;
+            if (_dupenv_s(&v, &n, "SKATE3_SKATE1_PROXY") == 0 && v) r = *v != '0';
+            std::free(v);
+            return r;
+        }();
+        return on;
+    }
+    bool proxy_drawn() const { return tile >= 0 && !proxy_cells.empty() && proxy_enabled(); }
     // Returns true when the tile changed.
     bool update(float x, float z) {
         if (!active()) return false;
@@ -886,19 +915,31 @@ struct Skate1Lod {
             }
             if (best >= 0) next = best; // outside every tile: keep the last one (FindCollections keeps its lists)
         }
-        const bool changed = next != tile || resident.size() != cells.size();
+        const std::size_t total = cells.size() + proxy_cells.size();
+        const bool changed = next != tile || resident.size() != total;
         if (!changed) return false;
         tile = next;
         ++switches;
-        resident.assign(cells.size(), 0);
+        resident.assign(total, 0);
         std::vector<std::uint8_t> high_active(cells.size(), 0);
         if (tile >= 0)
             for (const int h : lods->tiles[static_cast<std::size_t>(tile)].high) high_active[static_cast<std::size_t>(h)] = 1;
+        const bool proxy = proxy_drawn();
+        int tx = 0, tz = 0;
+        if (proxy) {
+            const auto& centre = cells[static_cast<std::size_t>(lods->tiles[static_cast<std::size_t>(tile)].centre)];
+            tx = centre.x, tz = centre.z;
+        }
+        // proxyClipXZ: the tile centre +- 500 m; cell centres lie on the same 200 m grid, so "inside" = at most two cells away
+        const auto in_block = [&](int cx, int cz) { return std::abs(cx - tx) < 500 && std::abs(cz - tz) < 500; };
         for (std::size_t c = 0; c < cells.size(); ++c) {
             const auto& cell = cells[c];
-            if (cell.high) resident[c] = high_active[c] || cell.pair < 0 ? 1 : 0;
-            else resident[c] = cell.pair < 0 || !high_active[static_cast<std::size_t>(cell.pair)] ? 1 : 0;
+            const bool shown = !proxy || in_block(cell.x, cell.z);
+            if (cell.high) resident[c] = high_active[c] || (cell.pair < 0 && shown) ? 1 : 0;
+            else resident[c] = shown && (cell.pair < 0 || !high_active[static_cast<std::size_t>(cell.pair)]) ? 1 : 0;
         }
+        for (std::size_t p = 0; p < proxy_cells.size(); ++p)
+            resident[cells.size() + p] = proxy && !in_block(proxy_cells[p].first, proxy_cells[p].second) ? 1 : 0;
         return true;
     }
 };
@@ -2281,10 +2322,16 @@ struct DebugViewer::Impl {
                     try {
                         map_residency = skate1_lod_residency(*skate, native.district, *native.skate1_lods);
                         skate1_lod.lods = native.skate1_lods;
+                        skate1_lod.proxy_cells.clear();
+                        for (std::size_t c = native.skate1_lods->cells.size(); c < map_residency.cells.size(); ++c) // ==== skate 1 proxy world ====
+                            skate1_lod.proxy_cells.emplace_back(static_cast<int>(map_residency.cells[c].x), static_cast<int>(map_residency.cells[c].z));
                         std::size_t placed = 0;
                         for (std::size_t i = 1; i < map_residency.material_set.size(); ++i) placed += map_residency.material_set[i] != 0;
-                        std::cout << "SKATE1_LOD " << map_residency.cells.size() << " collections, " << map_residency.sets.size() - 1 << " cell sets, "
-                                  << placed << " of " << skate->materials.size() << " meshes switch by cell (the rest are in the global cell)\n";
+                        const auto& px = native.district.skate1_proxy;
+                        std::cout << "SKATE1_LOD " << native.skate1_lods->cells.size() << " collections, " << map_residency.sets.size() - 1 << " cell sets, "
+                                  << placed << " of " << skate->materials.size() << " meshes switch by cell (the rest are in the global cell); proxy world "
+                                  << px.meshes << " meshes, " << px.triangles << " triangles in " << skate1_lod.proxy_cells.size() << " cells"
+                                  << (Skate1Lod::proxy_enabled() ? "" : " (off: SKATE3_SKATE1_PROXY=0)") << '\n';
                     } catch (const std::exception& e) {
                         map_residency = {};
                         skate1_lod = {};
@@ -3942,10 +3989,10 @@ struct DebugViewer::Impl {
             if (skate1_lod.active() && map_residency.active()) { // ==== skate 1 lods ==== BAM.xml's tile of the stream focus
                 if (skate1_lod.update(params.stream_focus.x, params.stream_focus.z) && skate1_lod.switches <= 64) {
                     const auto& centre = skate1_lod.lods->cells[static_cast<std::size_t>(skate1_lod.lods->tiles[static_cast<std::size_t>(std::max(skate1_lod.tile, 0))].centre)];
-                    std::size_t high = 0, low = 0;
+                    std::size_t high = 0, low = 0, proxy = 0;
                     for (std::size_t c = 0; c < skate1_lod.resident.size(); ++c)
-                        if (skate1_lod.resident[c]) (skate1_lod.lods->cells[c].high ? high : low) += 1;
-                    std::cout << "SKATE1_LOD tile " << centre.name << ": " << high << " cells high, " << low << " low\n";
+                        if (skate1_lod.resident[c]) (c >= skate1_lod.lods->cells.size() ? proxy : skate1_lod.lods->cells[c].high ? high : low) += 1;
+                    std::cout << "SKATE1_LOD tile " << centre.name << ": " << high << " cells high, " << low << " low, " << proxy << " proxy\n";
                 }
                 params.resident_cells = skate1_lod.resident;
             } else if (map_residency.active() && options.proxy_world && replay_stream_focus) {

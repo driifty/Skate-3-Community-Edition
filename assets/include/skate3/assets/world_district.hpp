@@ -74,6 +74,9 @@ struct District {
     std::unordered_map<std::uint64_t, std::vector<std::string>> asset_cells;
     std::vector<std::string> notes; // non-fatal: unread formats, unresolved bindings (the converter would have stopped)
     DistrictReadStats stats;
+    // ==== skate 1 proxy world ==== DIST_ProxyWorld as read (load_skate1_district with skate1_far_cells): its meshes, the 200 m cells
+    // its pieces lie in (asset cells "c<x>_<z>_proxy") and their triangles; all zero when it was not read.
+    struct Skate1Proxy { std::size_t meshes{}, cells{}, triangles{}; } skate1_proxy;
 };
 
 // Reads the district. Throws std::runtime_error on structural errors in the stream.

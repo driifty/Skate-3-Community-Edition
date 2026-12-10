@@ -90,13 +90,14 @@ std::optional<std::filesystem::path> find_skate1_data() {
 
 Skate1WorldStats visit_skate1_world(const std::filesystem::path& data_dir,
     const std::function<void(const AtocRecord&, std::span<const std::uint8_t>)>& visit, bool far_detail,
-    std::unordered_map<std::uint64_t, std::vector<std::string>>* asset_cells) {
+    std::unordered_map<std::uint64_t, std::vector<std::string>>* asset_cells, std::string_view stem) {
+    const std::string s(stem);
     const auto dir = data_dir / "content" / "world" / "stream";
-    const auto atoc = read_table(dir / "BAM.xst");
+    const auto atoc = read_table(dir / (s + ".xst"));
     const auto table = parse_atoc(atoc);
     if (table.version != version) fail("expected a version 2 ATOC");
 
-    const auto cmap = read_table(dir / "BAM.xsm");
+    const auto cmap = read_table(dir / (s + ".xsm"));
     constexpr std::size_t cmap_header = 32, cmap_entry = 40;
     if (cmap.size() < cmap_header || std::memcmp(cmap.data(), "CMAP", 4) != 0 ||
         be32(cmap.data() + 4) != version || be32(cmap.data() + 12) != table.table_id)
@@ -107,7 +108,7 @@ Skate1WorldStats visit_skate1_world(const std::filesystem::path& data_dir,
     if (cmap_header + std::uint64_t(stats.cells) * cmap_entry != cmap.size())
         fail("CMAP cell count does not match table size");
 
-    const auto sfil_path = dir / "BAM.xsf";
+    const auto sfil_path = dir / (s + ".xsf");
     const auto sfil_size = skate3::io::file_size(sfil_path);
     skate3::io::ifstream in(sfil_path, std::ios::binary);
     std::array<std::uint8_t, slot_header_size> header{};
@@ -131,7 +132,7 @@ Skate1WorldStats visit_skate1_world(const std::filesystem::path& data_dir,
     std::unordered_map<std::uint64_t, std::string> cell_names; // ==== skate 1 lods ==== BAM.xss cell id -> "c<x>_<z>_high|low"
     {
         std::error_code ec;
-        const auto cspa_path = dir / "BAM.xss";
+        const auto cspa_path = dir / (s + ".xss");
         if (skate3::io::is_regular_file(cspa_path, ec)) {
             const auto cspa = read_table(cspa_path);
             constexpr std::size_t cspa_header = 24, cspa_entry = 80;
@@ -753,6 +754,72 @@ std::optional<Skate1StreamLods> read_skate1_stream_lods(const std::filesystem::p
         out.tiles.push_back(std::move(tile));
     }
     if (out.tiles.empty()) fail("BAM.xml has no stream tiles");
+    return out;
+}
+
+// ==== skate 1 proxy world ==== (research/SKATE1_WORLD.md "Far city") Retail draws DIST_ProxyWorld whole and discards its pixels inside
+// proxyClipXZ (diffusezclip.psh), the stream focus tile's centre +- 500 m (cAssetStreamSystem::UpdateProxyMap); that square's edges are
+// lines of the 200 m collection grid, so the pieces of the cells outside it are the same picture with no shader of its own.
+std::map<std::pair<int, int>, Skate1CellPiece> split_skate1_by_cell(std::span<const SkateVertex> vertices, std::span<const std::uint32_t> faces) {
+    constexpr float kCell = 200.f; // kCollectionBoxSize (assetstreamsystem.cpp)
+    std::map<std::pair<int, int>, Skate1CellPiece> out;
+    const auto lerp = [](const SkateVertex& a, const SkateVertex& b, float t) {
+        SkateVertex v = t > 0.5f ? b : a;
+        const auto mix = [t](float x, float y) { return x + (y - x) * t; };
+        for (int k = 0; k < 3; ++k) v.position[k] = mix(a.position[k], b.position[k]), v.normal[k] = mix(a.normal[k], b.normal[k]);
+        for (int k = 0; k < 2; ++k)
+            v.uv[k] = mix(a.uv[k], b.uv[k]), v.lightmap_uv[k] = mix(a.lightmap_uv[k], b.lightmap_uv[k]), v.decal_uv[k] = mix(a.decal_uv[k], b.decal_uv[k]);
+        const float n = std::sqrt(v.normal[0] * v.normal[0] + v.normal[1] * v.normal[1] + v.normal[2] * v.normal[2]);
+        if (n > 1e-6f) for (float& c : v.normal) c /= n;
+        return v;
+    };
+    const auto area2 = [](const SkateVertex& a, const SkateVertex& b, const SkateVertex& c) { // |cross|^2 = (2 * area)^2
+        const float u[3]{b.position[0] - a.position[0], b.position[1] - a.position[1], b.position[2] - a.position[2]};
+        const float w[3]{c.position[0] - a.position[0], c.position[1] - a.position[1], c.position[2] - a.position[2]};
+        const float x = u[1] * w[2] - u[2] * w[1], y = u[2] * w[0] - u[0] * w[2], z = u[0] * w[1] - u[1] * w[0];
+        return x * x + y * y + z * z;
+    };
+    std::vector<SkateVertex> poly, next;
+    const auto clip = [&](int axis, float bound, float sign) { // Sutherland-Hodgman: keeps sign * (p - bound) >= 0
+        next.clear();
+        for (std::size_t k = 0; k < poly.size(); ++k) {
+            const SkateVertex& a = poly[k];
+            const SkateVertex& b = poly[(k + 1) % poly.size()];
+            const float da = sign * (a.position[axis] - bound), db = sign * (b.position[axis] - bound);
+            if (da >= 0.f) next.push_back(a);
+            if ((da >= 0.f) != (db >= 0.f)) next.push_back(lerp(a, b, da / (da - db)));
+        }
+        poly.swap(next);
+    };
+    for (std::size_t f = 0; f + 2 < faces.size(); f += 3) {
+        if (faces[f] >= vertices.size() || faces[f + 1] >= vertices.size() || faces[f + 2] >= vertices.size()) continue;
+        const SkateVertex* t[3]{&vertices[faces[f]], &vertices[faces[f + 1]], &vertices[faces[f + 2]]};
+        float x0 = t[0]->position[0], x1 = x0, z0 = t[0]->position[2], z1 = z0;
+        for (const auto* v : t) x0 = std::min(x0, v->position[0]), x1 = std::max(x1, v->position[0]), z0 = std::min(z0, v->position[2]), z1 = std::max(z1, v->position[2]);
+        const int i0 = static_cast<int>(std::floor(x0 / kCell)), i1 = static_cast<int>(std::floor(x1 / kCell));
+        const int j0 = static_cast<int>(std::floor(z0 / kCell)), j1 = static_cast<int>(std::floor(z1 / kCell));
+        for (int i = i0; i <= i1; ++i)
+            for (int j = j0; j <= j1; ++j) {
+                poly.assign({*t[0], *t[1], *t[2]});
+                if (i0 != i1 || j0 != j1) {
+                    clip(0, static_cast<float>(i) * kCell, 1.f);
+                    if (poly.size() >= 3) clip(0, static_cast<float>(i + 1) * kCell, -1.f);
+                    if (poly.size() >= 3) clip(2, static_cast<float>(j) * kCell, 1.f);
+                    if (poly.size() >= 3) clip(2, static_cast<float>(j + 1) * kCell, -1.f);
+                }
+                if (poly.size() < 3) continue;
+                Skate1CellPiece* p = nullptr;
+                for (std::size_t k = 1; k + 1 < poly.size(); ++k) { // a fan over the clipped (convex) polygon
+                    if (area2(poly[0], poly[k], poly[k + 1]) < 1e-8f) continue;
+                    if (!p) p = &out[{i, j}];
+                    const auto base = static_cast<std::uint32_t>(p->vertices.size());
+                    p->vertices.push_back(poly[0]);
+                    p->vertices.push_back(poly[k]);
+                    p->vertices.push_back(poly[k + 1]);
+                    p->faces.insert(p->faces.end(), {base, base + 1, base + 2});
+                }
+            }
+    }
     return out;
 }
 

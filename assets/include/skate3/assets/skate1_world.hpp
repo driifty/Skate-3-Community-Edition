@@ -2,17 +2,20 @@
 #pragma once
 
 #include "skate3/assets/rx2_world.hpp"
+#include "skate3/assets/skate_map.hpp" // SkateVertex
 #include "skate3/assets/skate2_world.hpp" // Skate2Location: BAM.loc is the same <LocationTable> XML
 
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace skate3::assets {
@@ -38,6 +41,7 @@ struct Skate1WorldStats {
 
 // data_dir contains content/world/stream. The visitor receives the first copy
 // of each asset in CMAP order and owns no bytes beyond the callback.
+// stem: the stream's file name ("BAM"; "DIST_ProxyHulls" is the proxy stream of the same format).
 // The world holds every 200 m cell twice (BAM.xss: level 0 the near copy, level 1 the far copy of the same ground). Only the near
 // copy is visited: the far copies' own models and textures are left out, or both would be drawn on top of each other
 // (research/SKATE1_WORLD.md "Detail levels"). far_detail = true visits them too (diagnostics).
@@ -46,7 +50,7 @@ struct Skate1WorldStats {
 // per-cell levels of detail (far_detail true: both copies are in the map and the draw picks one per cell).
 Skate1WorldStats visit_skate1_world(const std::filesystem::path& data_dir,
     const std::function<void(const AtocRecord&, std::span<const std::uint8_t>)>& visit, bool far_detail = false,
-    std::unordered_map<std::uint64_t, std::vector<std::string>>* asset_cells = nullptr);
+    std::unordered_map<std::uint64_t, std::vector<std::string>>* asset_cells = nullptr, std::string_view stem = "BAM");
 
 // ==== skate 1 lods ==== Skate 1's own level-of-detail rule (research/SKATE1_WORLD.md "Detail levels", RECOVERED from the disc and the
 // Skate 1 source's cAssetStreamSystem, sk8/code/assets/assetstreamsystem.cpp). Every 200 m cell is two collections: "c<x>_<z>_high" (the
@@ -76,6 +80,14 @@ struct Skate1StreamLods {
 std::optional<Skate1StreamLods> read_skate1_stream_lods(const std::filesystem::path& data_dir);
 // The 64-bit name hash Skate 1's asset system keys collections by (rw::RwHash64String: FNV-1 64, multiply then xor).
 std::uint64_t skate1_rw_hash64(std::string_view text);
+
+// ==== skate 1 proxy world ==== a triangle list cut along Skate 1's 200 m collection grid (research/SKATE1_WORLD.md "Far city"), so the
+// far city (DIST_ProxyWorld) can be left out cell by cell: the pieces by cell (floor(x / 200), floor(z / 200); the cell named c<x>_<z>
+// spans x - 100 .. x + 100), each a list of whole triangles (three vertices each, nothing shared) lying in its cell. A cut vertex
+// interpolates every attribute (the normal renormalised, the tangent frame of the nearer end); zero-area pieces are dropped, and so
+// are triangles whose indices are out of range.
+struct Skate1CellPiece { std::vector<SkateVertex> vertices; std::vector<std::uint32_t> faces; };
+std::map<std::pair<int, int>, Skate1CellPiece> split_skate1_by_cell(std::span<const SkateVertex> vertices, std::span<const std::uint32_t> faces);
 
 // ==== skate 1 world ==== the colour grade (research/SKATE1_WORLD.md "Colour grade"). Skate 1 grades the picture with nine 32^3
 // colour cubes (data\colourcubes\cc_<name>.rgb in big/miscboot.big) and picks one by the camera's position from the world-painter
