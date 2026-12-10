@@ -1199,6 +1199,13 @@ User: "the press a to start toggle doesnt work in 1 up my guy fix that shi".
 - 1-Ups: every one (15 base, 5 DLC) has empty SpotVolumes / ScoringBoundary / ChallengeBoundary and the objective
   `1up_sequence_anywhere`. missions.big still holds per-round boxes for two of them, `_1up_univ_01` (5) and `_1up_univ_04` (14);
   no record in db.big holds their ids (a byte search), so they look like leftovers of a cut rule and are not drawn.
+- **Online too (2026-12-10, branch `online-scoring-boxes`; user: "driftys scoring areas, are meant to show up in online, they
+  dont").** Only Party Play's draw call passed the boxes. `online_challenge::Host::spot_boxes` gives the running round's SpotVolumes
+  (Skate 2's own spots, type 9: LocalSpotVolumes too) from its own spatial index; main.cpp's online indicator draw passes them while
+  the same switch (`show_boxes`) is on and logs `ONLINE_CHALLENGE scoring boxes drawn N`. A box wider than a world (a challenge
+  pack's "area": "anywhere") is not outlined (scoring_boxes.hpp). Checked: hidden game on the local 0.3.7 server, ots_univ_01_ol
+  (The Kink): 1 box, its outline round the kink rail; switch off: none; f_1a_02_ots_wf01_artstructure_ol (Skate 2 graph, Swiss
+  Cheese Moon): 1 box drawn; each cleared at the round's end.
 
 ## 32. The Party Play map: no Custom Maps tab, the Game row (2026-12-09, branch `online-sync`)
 
