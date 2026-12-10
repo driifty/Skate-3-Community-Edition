@@ -45,6 +45,16 @@ spot battles / and all the ones that are like rio ... that are skate it maps we 
   20 km half sizes round the start: every volume the record names, so a line scores wherever it lands and nothing is out of bounds, as
   in the 1-Up) or `[x, y, z]` half sizes; the importer writes `"anywhere"` for every session.
 
+### Session Spots (2026-12-10, pack 1.2.0)
+
+User, after playing 1.1.0: "they are fucked up it only runs for 3 seconds before like blackscreening and going to the next round it only
+started doing this with switching em to spot battle", then "make em all session spots". The importer writes `"type": "session_spot"`
+for every session (still 97, still `"area": "anywhere"`). The format's `session_spot` is the game's own Session Spot, as a custom map's
+box (research/CUSTOM_MAPS.md "Session Spots"): type 53 (the Spot Battle record and graph) with `CumulativeScoring = true` over the
+template's record (challenge_packs_party.hpp `custom_of`; `Challenge::session`), so the turn runs its whole TimeLimit and its lines add
+up (the points bar's turn score over the best, the leaderboard's Session Spot line). The launcher's type list (backend/challenges.py
+TYPES) has it too.
+
 ## In the game
 
 - `tools/deck_viewer/challenge_packs.hpp`: the format (docs/MODDING.md "Challenge packs"), the folders (--challenges-dir, else
@@ -99,8 +109,8 @@ a fixed 16 x 12 x 16 m box round the start for now (a size field would be the ed
 ## Checks
 
 - `challenge_packs` (tools/deck_viewer/challenge_packs_tests.cpp): the format's rules, the folders, shared ids, the locator rows, and
-  the Smokey's Challenges pack (97 Spot Battles with turn times, scored anywhere, 53 in Skate 2's worlds; no round, no Skate It map, no
-  Skate 2 Official spot, no "1-Up" title), the "area" field.
+  the Smokey's Challenges pack (97 Session Spots with turn times, scored anywhere, 53 in Skate 2's worlds; no round, no Skate It map, no
+  Skate 2 Official spot, no "1-Up" title), the "area" field, `session_spot` = type 53 with the session flag.
 - launcher `tests/test_challenges.py`.
 - `mods_builtin`: thirteen built-in mods, Custom Challenges among them.
 - Hidden Party Play runs (`--party-play cc_<id>:player,mike_carroll` on the session's map): Mini-Mega Redux in New San Van runs on the

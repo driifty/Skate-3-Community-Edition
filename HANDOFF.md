@@ -1,3 +1,21 @@
+SMOKEY'S CHALLENGES ARE SESSION SPOTS (PACK 1.2.0): A TURN NO LONGER ENDS WITH ITS FIRST LINE (2026-12-10, branch `smokeys-sessions`
+  from CE main 2aea8528, worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "it only runs for 3 seconds before like
+  blackscreening and going to the next round it only started doing this with switching em to spot battle", then "make em all session
+  spots"). Details: research/modding/CUSTOM_CHALLENGES.md "Session Spots".
+- Cause: as Spot Battles (1.1.0) they ran on Wrong Hole's record (ots_dwtn_02_ol: CumulativeScoring false, NumSequencesToEndTurn 1), so
+  the turn ended 2 s after its first line. TU3's Session Spots have the same NumSequencesToEndTurn 1 (Megapark ots_univ_10_ol, 11, 12,
+  indu_06; dwtn_05 10) with CumulativeScoring true: the turn runs its TimeLimit and its lines add up.
+- Now: the pack format's `session_spot` (challenge_packs.hpp type_of = 53, `Challenge::session`); challenge_packs_party.hpp custom_of puts
+  CumulativeScoring = true over the template (as a custom map's session_spot box). import_comp_menu.py writes session_spot for all 97
+  (pack 1.2.0, info.json text); the launcher's type list (backend/challenges.py TYPES) has it; docs/MODDING.md, README.
+- Checked: ctest -E world_query_candidate 257/257 (challenge_packs: session_spot = 53 + session, the pack's 97 Session Spots); launcher
+  tests/test_challenges.py 8/8. Hidden Party Play runs (cc_s3c_berm_turn, Berm Turn, 20 s, --party-flag press_a=0, a two-ollie pad
+  script): "runs on the retail game ots_dwtn_02_ol with TimeLimit 20, CumulativeScoring true", "scoring: Session Spot"; turn from tick
+  340, a 299-point line at 511 and an ollie at 865, end_turn at 1614 (the 20 s and the drop). The same pack as spot_battle: end_turn at
+  632, 2 s after the first line (the user's bug).
+- Online: the online-sync session lists the packs on the Online Challenge Map (its commit a7e91d71 needs this one).
+- State: MERGED into CE main. Not pushed; playtest rebuilt after the online part.
+
 SKATE 1 MAP RAN UP TO ~100 FPS BELOW SKATE 2: THE FAR CITY IS SKATE 1'S OWN PROXY WORLD NOW (2026-12-10, branch `skate1-perf` from CE
   main 44ae83de, worktree ..\.CLAUDE WORKSPACES\skate3-ce-skate1-perf; user: "The skate 1 map performance is like really bad ... the
   same spot in skate 2 ... skate 1 is like nearly 100 fps lower", and "this is not going into this playtest so keep branch seperate till

@@ -1,6 +1,6 @@
 {
  "format": 1,
- "about": "The comp menu's 1-Up sessions as Spot Battles (S3Native by Smokey and Wispp; sessions by the Skate 3 comp community), imported by tools/comp_sessions/import_comp_menu.py.",
+ "about": "The comp menu's 1-Up sessions as Session Spots (S3Native by Smokey and Wispp; sessions by the Skate 3 comp community), imported by tools/comp_sessions/import_comp_menu.py.",
  "groups": [
   {
    "title": "Skate 2 Custom Spots",
@@ -8,7 +8,7 @@
     {
      "id": "s2c_20_love",
      "title": "20 Love",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_Community_Center",
      "time_limit": 20.0,
      "start": {
@@ -32,7 +32,7 @@
     {
      "id": "s2c_auto_shop",
      "title": "Auto Shop",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -56,7 +56,7 @@
     {
      "id": "s2c_back_to_school",
      "title": "Back To School",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_School",
      "time_limit": 20.0,
      "start": {
@@ -80,7 +80,7 @@
     {
      "id": "s2c_bank_statement",
      "title": "Bank Statement",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 30.0,
      "start": {
@@ -104,7 +104,7 @@
     {
      "id": "s2c_boneless",
      "title": "Boneless",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 30.0,
      "start": {
@@ -128,7 +128,7 @@
     {
      "id": "s2c_break_thru",
      "title": "Break-Thru",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -152,7 +152,7 @@
     {
      "id": "s2c_bull_run",
      "title": "Bull Run",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -176,7 +176,7 @@
     {
      "id": "s2c_byn_alley",
      "title": "Byn Alley",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_Parkade",
      "time_limit": 20.0,
      "start": {
@@ -200,7 +200,7 @@
     {
      "id": "s2c_community",
      "title": "Community",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_Community_Center",
      "time_limit": 20.0,
      "start": {
@@ -224,7 +224,7 @@
     {
      "id": "s2c_don_t_turn_around",
      "title": "Don't Turn Around",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_Community_Center",
      "time_limit": 20.0,
      "start": {
@@ -248,7 +248,7 @@
     {
      "id": "s2c_drop_inn",
      "title": "Drop Inn",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -272,7 +272,7 @@
     {
      "id": "s2c_droughted",
      "title": "Droughted",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -296,7 +296,7 @@
     {
      "id": "s2c_edge_water",
      "title": "Edge Water",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -320,7 +320,7 @@
     {
      "id": "s2c_elementary",
      "title": "Elementary",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_School",
      "time_limit": 20.0,
      "start": {
@@ -344,7 +344,7 @@
     {
      "id": "s2c_fantasy",
      "title": "Fantasy",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_Rob_Fantasy_Plaza",
      "time_limit": 20.0,
      "start": {
@@ -368,7 +368,7 @@
     {
      "id": "s2c_fun_run",
      "title": "Fun Run",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_School",
      "time_limit": 20.0,
      "start": {
@@ -392,7 +392,7 @@
     {
      "id": "s2c_gray_tube",
      "title": "Gray Tube",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -416,7 +416,7 @@
     {
      "id": "s2c_gvr",
      "title": "GvR",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -440,7 +440,7 @@
     {
      "id": "s2c_hidden_snake",
      "title": "Hidden Snake",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 25.0,
      "start": {
@@ -464,7 +464,7 @@
     {
      "id": "s2c_lakeside",
      "title": "Lakeside",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -488,7 +488,7 @@
     {
      "id": "s2c_lighthouse",
      "title": "Lighthouse",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 30.0,
      "start": {
@@ -512,7 +512,7 @@
     {
      "id": "s2c_matrix_exit",
      "title": "Matrix Exit",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_Parkade",
      "time_limit": 20.0,
      "start": {
@@ -536,7 +536,7 @@
     {
      "id": "s2c_matrix_park",
      "title": "Matrix Park",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -560,7 +560,7 @@
     {
      "id": "s2c_monster_park",
      "title": "Monster Park",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -584,7 +584,7 @@
     {
      "id": "s2c_no_escape",
      "title": "No Escape",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_Rob_Fantasy_Plaza",
      "time_limit": 10.0,
      "start": {
@@ -608,7 +608,7 @@
     {
      "id": "s2c_parkade",
      "title": "Parkade",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_Parkade",
      "time_limit": 20.0,
      "start": {
@@ -632,7 +632,7 @@
     {
      "id": "s2c_san_van_library",
      "title": "San Van Library",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 30.0,
      "start": {
@@ -656,7 +656,7 @@
     {
      "id": "s2c_san_van_river",
      "title": "San Van River",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_Rob_Fantasy_Plaza",
      "time_limit": 40.0,
      "start": {
@@ -680,7 +680,7 @@
     {
      "id": "s2c_scoreboard",
      "title": "Scoreboard",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 15.0,
      "start": {
@@ -704,7 +704,7 @@
     {
      "id": "s2c_slappy_s_ramp",
      "title": "Slappy's Ramp",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -728,7 +728,7 @@
     {
      "id": "s2c_tunnel_strait",
      "title": "Tunnel Strait",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -752,7 +752,7 @@
     {
      "id": "s2c_the_strip",
      "title": "The Strip",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_Community_Center",
      "time_limit": 20.0,
      "start": {
@@ -776,7 +776,7 @@
     {
      "id": "s2c_walk_n_park",
      "title": "Walk 'N Park",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -800,7 +800,7 @@
     {
      "id": "s2c_we_re_working_on_it",
      "title": "We're Working On It",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -824,7 +824,7 @@
     {
      "id": "s2c_wunderland",
      "title": "Wunderland",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_Rob_Fantasy_Plaza",
      "time_limit": 15.0,
      "start": {
@@ -853,7 +853,7 @@
     {
      "id": "s3c_80085",
      "title": "80085",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_SkateSchool",
      "time_limit": 20.0,
      "start": {
@@ -877,7 +877,7 @@
     {
      "id": "s3c_ale_outskirts",
      "title": "Ale Outskirts",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_DownTown",
      "time_limit": 20.0,
      "start": {
@@ -901,7 +901,7 @@
     {
      "id": "s3c_airball",
      "title": "Airball",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_AGPark",
      "time_limit": 12.0,
      "start": {
@@ -925,7 +925,7 @@
     {
      "id": "s3c_arbor_hill",
      "title": "Arbor Hill",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_DownTown",
      "time_limit": 20.0,
      "start": {
@@ -949,7 +949,7 @@
     {
      "id": "s3c_around_the_palm",
      "title": "Around The Palm",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_DownTown",
      "time_limit": 20.0,
      "start": {
@@ -973,7 +973,7 @@
     {
      "id": "s3c_berm_turn",
      "title": "Berm Turn",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_University",
      "time_limit": 20.0,
      "start": {
@@ -997,7 +997,7 @@
     {
      "id": "s3c_big_ass_wall",
      "title": "Big Ass Wall",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_AGPark",
      "time_limit": 15.0,
      "start": {
@@ -1021,7 +1021,7 @@
     {
      "id": "s3c_car_park",
      "title": "Car Park",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_DownTown",
      "time_limit": 20.0,
      "start": {
@@ -1045,7 +1045,7 @@
     {
      "id": "s3c_carver_don_plaque",
      "title": "Carver Don Plaque",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_DownTown",
      "time_limit": 20.0,
      "start": {
@@ -1069,7 +1069,7 @@
     {
      "id": "s3c_coyner_s_corner",
      "title": "Coyner's Corner",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_DownTown",
      "time_limit": 20.0,
      "start": {
@@ -1093,7 +1093,7 @@
     {
      "id": "s3c_daly_slope",
      "title": "Daly Slope",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_University",
      "time_limit": 20.0,
      "start": {
@@ -1117,7 +1117,7 @@
     {
      "id": "s3c_drainage_ditch",
      "title": "Drainage Ditch",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_University",
      "time_limit": 20.0,
      "start": {
@@ -1141,7 +1141,7 @@
     {
      "id": "s3c_eighth_dimension",
      "title": "Eighth Dimension",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_DownTown",
      "time_limit": 20.0,
      "start": {
@@ -1165,7 +1165,7 @@
     {
      "id": "s3c_get_fucked",
      "title": "GET FUCKED!!!",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_SkateSchool",
      "time_limit": 5.0,
      "start": {
@@ -1189,7 +1189,7 @@
     {
      "id": "s3c_ghetto_spot",
      "title": "Ghetto Spot",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_Industrial",
      "time_limit": 20.0,
      "start": {
@@ -1213,7 +1213,7 @@
     {
      "id": "s3c_hallway",
      "title": "Hallway",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_Industrial",
      "time_limit": 20.0,
      "start": {
@@ -1237,7 +1237,7 @@
     {
      "id": "s3c_library_entrance",
      "title": "Library Entrance",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_University",
      "time_limit": 20.0,
      "start": {
@@ -1261,7 +1261,7 @@
     {
      "id": "s3c_mega_marathon",
      "title": "Mega Marathon",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_University",
      "time_limit": 600.0,
      "start": {
@@ -1285,7 +1285,7 @@
     {
      "id": "s3c_mini_mega_undo",
      "title": "Mini-Mega Undo",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_AGPark",
      "time_limit": 15.0,
      "start": {
@@ -1309,7 +1309,7 @@
     {
      "id": "s3c_old_factory_roofs",
      "title": "Old Factory Roofs",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_Industrial",
      "time_limit": 20.0,
      "start": {
@@ -1333,7 +1333,7 @@
     {
      "id": "s3c_out_town",
      "title": "Out Town",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_DownTown",
      "time_limit": 20.0,
      "start": {
@@ -1357,7 +1357,7 @@
     {
      "id": "s3c_path_of_marraffa",
      "title": "Path of Marraffa",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_AGPark",
      "time_limit": 25.0,
      "start": {
@@ -1381,7 +1381,7 @@
     {
      "id": "s3c_pavilion_sets",
      "title": "Pavilion Sets",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_University",
      "time_limit": 20.0,
      "start": {
@@ -1405,7 +1405,7 @@
     {
      "id": "s3c_red_tube",
      "title": "Red Tube",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_Industrial",
      "time_limit": 23.0,
      "start": {
@@ -1429,7 +1429,7 @@
     {
      "id": "s3c_regs",
      "title": "Regs",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_AGPark",
      "time_limit": 20.0,
      "start": {
@@ -1453,7 +1453,7 @@
     {
      "id": "s3c_regular_observe_this",
      "title": "Regular Observe This",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_University",
      "time_limit": 20.0,
      "start": {
@@ -1477,7 +1477,7 @@
     {
      "id": "s3c_rippon",
      "title": "Rippon",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_DownTown",
      "time_limit": 20.0,
      "start": {
@@ -1501,7 +1501,7 @@
     {
      "id": "s3c_scaffolding",
      "title": "Scaffolding",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_SanitariumDLC",
      "time_limit": 10.0,
      "start": {
@@ -1525,7 +1525,7 @@
     {
      "id": "s3c_ship_wreck",
      "title": "Ship Wreck",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_Industrial",
      "time_limit": 15.0,
      "start": {
@@ -1549,7 +1549,7 @@
     {
      "id": "s3c_solitude",
      "title": "Solitude",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_DownTown",
      "time_limit": 30.0,
      "start": {
@@ -1573,7 +1573,7 @@
     {
      "id": "s3c_split_ends",
      "title": "Split Ends",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_Industrial",
      "time_limit": 30.0,
      "start": {
@@ -1597,7 +1597,7 @@
     {
      "id": "s3c_the_drop",
      "title": "The Drop",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_University",
      "time_limit": 7.5,
      "start": {
@@ -1621,7 +1621,7 @@
     {
      "id": "s3c_the_shark",
      "title": "The Shark",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_University",
      "time_limit": 20.0,
      "start": {
@@ -1645,7 +1645,7 @@
     {
      "id": "s3c_the_slums",
      "title": "The Slums",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_DownTown",
      "time_limit": 20.0,
      "start": {
@@ -1669,7 +1669,7 @@
     {
      "id": "s3c_thrilled",
      "title": "Thrilled",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_Industrial",
      "time_limit": 20.0,
      "start": {
@@ -1693,7 +1693,7 @@
     {
      "id": "s3c_time_crunch",
      "title": "Time Crunch",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_University",
      "time_limit": 20.0,
      "start": {
@@ -1717,7 +1717,7 @@
     {
      "id": "s3c_true_3rd_round",
      "title": "True 3rd Round",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_University",
      "time_limit": 20.0,
      "start": {
@@ -1746,7 +1746,7 @@
     {
      "id": "s2cv_asymmetric",
      "title": "Asymmetric",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 30.0,
      "start": {
@@ -1770,7 +1770,7 @@
     {
      "id": "s2cv_battery_bowl",
      "title": "Battery Bowl",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_Community_Center",
      "time_limit": 30.0,
      "start": {
@@ -1794,7 +1794,7 @@
     {
      "id": "s2cv_big_spill",
      "title": "Big Spill",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 15.0,
      "start": {
@@ -1818,7 +1818,7 @@
     {
      "id": "s2cv_bone_zone",
      "title": "Bone Zone",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 33.0,
      "start": {
@@ -1842,7 +1842,7 @@
     {
      "id": "s2cv_crack_pipe",
      "title": "Crack Pipe",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_Community_Center",
      "time_limit": 30.0,
      "start": {
@@ -1866,7 +1866,7 @@
     {
      "id": "s2cv_everyone",
      "title": "evEryone",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 13.0,
      "start": {
@@ -1890,7 +1890,7 @@
     {
      "id": "s2cv_hideki_drop",
      "title": "Hideki Drop",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 15.0,
      "start": {
@@ -1914,7 +1914,7 @@
     {
      "id": "s2cv_lindley_tower",
      "title": "Lindley Tower",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 15.0,
      "start": {
@@ -1938,7 +1938,7 @@
     {
      "id": "s2cv_mega_ramp",
      "title": "Mega Ramp",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 17.0,
      "start": {
@@ -1962,7 +1962,7 @@
     {
      "id": "s2cv_middle_pipe",
      "title": "Middle Pipe",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 30.0,
      "start": {
@@ -1986,7 +1986,7 @@
     {
      "id": "s2cv_side_ramp",
      "title": "Side Ramp",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 17.0,
      "start": {
@@ -2010,7 +2010,7 @@
     {
      "id": "s2cv_skylight",
      "title": "Skylight",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 33.0,
      "start": {
@@ -2034,7 +2034,7 @@
     {
      "id": "s2cv_spill_pipe",
      "title": "Spill Pipe",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 33.0,
      "start": {
@@ -2058,7 +2058,7 @@
     {
      "id": "s2cv_sv_dam",
      "title": "SV Dam",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -2082,7 +2082,7 @@
     {
      "id": "s2cv_tech_ramp",
      "title": "Tech Ramp",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 17.0,
      "start": {
@@ -2106,7 +2106,7 @@
     {
      "id": "s2cv_the_fountain",
      "title": "The Fountain",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 30.0,
      "start": {
@@ -2130,7 +2130,7 @@
     {
      "id": "s2cv_way_2_fast",
      "title": "Way 2 Fast",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 20.0,
      "start": {
@@ -2154,7 +2154,7 @@
     {
      "id": "s2cv_whiffed",
      "title": "Whiffed",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "SanVanelona",
      "time_limit": 16.0,
      "start": {
@@ -2183,7 +2183,7 @@
     {
      "id": "s3cv_megapark",
      "title": "Megapark",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_University",
      "time_limit": 22.0,
      "start": {
@@ -2207,7 +2207,7 @@
     {
      "id": "s3cv_maloof_vert",
      "title": "Maloof Vert",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_MaloofMoneyCup",
      "time_limit": 35.0,
      "start": {
@@ -2231,7 +2231,7 @@
     {
      "id": "s3cv_old_pool",
      "title": "Old Pool",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_AGPark",
      "time_limit": 25.0,
      "start": {
@@ -2255,7 +2255,7 @@
     {
      "id": "s3cv_other_pool",
      "title": "Other Pool",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_University",
      "time_limit": 25.0,
      "start": {
@@ -2279,7 +2279,7 @@
     {
      "id": "s3cv_secret_bowl",
      "title": "Secret Bowl",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DLC_DW_MegaCompund",
      "time_limit": 15.0,
      "start": {
@@ -2303,7 +2303,7 @@
     {
      "id": "s3cv_the_mini_ditch",
      "title": "The Mini-Ditch",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_University",
      "time_limit": 20.0,
      "start": {
@@ -2327,7 +2327,7 @@
     {
      "id": "s3cv_the_tanker",
      "title": "The Tanker",
-     "type": "spot_battle",
+     "type": "session_spot",
      "world": "DIST_Industrial",
      "time_limit": 38.0,
      "start": {
