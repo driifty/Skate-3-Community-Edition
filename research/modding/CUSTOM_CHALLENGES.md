@@ -1,0 +1,68 @@
+# Custom Challenges and the Smokey's Challenges pack
+
+User, 2026-12-09: "so back in the day smokey made a mod where custom session mods were a thing in this menu ... find them and add them as
+a optional mod thats packed a sce file, build the logic for custom challenges into the game as i think well make it possible for a user
+to make a custom challenge ingame".
+
+## The source: the comp menu (S3Native)
+
+`Native build\comp menu fixed maybe\S3Native` (C#, by Smokey and Wispp; credits list The Mad Man, Tally Mark, tuukkas, LAVA, Wanted) is
+a trainer for retail Skate 3 on an emulator: it reads and writes the game's memory. Its "1-Up Replacer" and "Round Loader" pages run
+custom 1-Ups ("sessions") on Joey Brezinski's 1-Up in Party Play: when that 1-Up is picked and the game paused, it writes
+
+- the district name (0x340DB75D0, e.g. `DIST_NewSanVan`; the community's maps DIST_Center / School / Parkade / Factory / Maloof are
+  Skate 2's DLC worlds ported to Skate 3) and its proxy (0x340DB75BB);
+- the turn time (float at 0x33098B858: 12 to 45 s, 20 by default);
+- a start-locator record (0x3018DE570: two 64-bit hashes and the locator's name, e.g. `Z_DT_Mall`): on `DIST_University` this is what
+  chose the Skate 3 world (Downtown, Industrial, the DLC parks);
+- three spawns of 28 bytes each, found by the 1-Up's own locator positions and written 0x10 before them: the locator matrix's forward
+  row (x, y, z, 0) then its position. [0] is the attempt spot, [1] and [2] the waiting spots (always equal in the data).
+
+Positions are the worlds' own: the Round Loader's John Cardiel round 1 (162.084, 21.205, 263.997) is where CE's Party Play puts the
+retail round (162.09, 21.07, 264.01). The heading is atan2(forward.x, forward.z) of that row (-64.8 degrees there, the retail locator's
+deck heading -62.3: the row's pitch). Some copied rows are the locator's up row or zero (the trainer wrote what it had): those keep
+whatever heading the row gives, as the game did (zero = 0 degrees); a few are garbage (1.2e26), and take the start's heading.
+
+`tools/comp_sessions/import_comp_menu.py` reads Program.cs (the cases) and Values.cs (the menu's lists and order) and writes
+`assets/mods/smokeys-challenges/mod/challenges.json`: 118 1-Up Replacer sessions (Super Eight 1-Up is in the menu but has no case) and 61
+Round Loader rounds. Worlds: the district (Skate 2's map and DLC worlds by stream), else the locator's world (the global_locators folder
+that holds it, or the retail 1-Ups' worlds from `challenge_lab --challenges`).
+
+## In the game
+
+- `tools/deck_viewer/challenge_packs.hpp`: the format (docs/MODDING.md "Challenge packs"), the folders (--challenges-dir, else
+  `challenges` beside the exe and `local\challenges`), every pack read (each challenge's id becomes `cc_<id>`; an id an earlier pack
+  has is left out), a spot as level locator rows (right, up, forward, position).
+- `tools/deck_viewer/challenge_packs_party.hpp`: a challenge as a Party Play game (`party_play::Host::Custom`, the custom maps' path:
+  the first placed retail game of its type, with the challenge's start over every round's StartLocationRotation / StartLocation /
+  TurnBasedAttemptSpawnPoint locator, its waiting spot over WaitLocationRotation / TurnBasedWaitingLocation, its turn time over
+  TimeLimit), and as rows of the setup's lists (world, start, arrival heading, the group as its heading).
+- main.cpp: the Party Play lists get the packs' rows while the Custom Challenges mod is on (custom_challenges_on); a `cc_` party gets
+  the packs' games as the host's customs. The Party Play map (pause_menu_host.hpp fill_party_map) lists them in their event's
+  category under each group's heading (Kind::pack), the Game filter by their world.
+- modding: the built-in mod `custom-challenges` (config key custom_challenges, on); its page lists the installed packs
+  (ModHost::challenge_packs).
+- launcher: `challenges` mods (backend/challenges.py): checked (mod/challenges.json, format 1; entries the game leaves out are
+  warnings), copied into gamedata\challenges at each launch (a folder without the launcher's marker is left alone).
+- build: `Smokeys Challenges.sce` (target skate3_smokeys_challenges_pack) and `challenges\smokeys-challenges` beside the exe.
+
+A 1-Up record has no volumes (no ChallengeBoundary): the area is only the custom path's placeholder. The watch cameras
+(CameraLocations) stay the retail ones: the Party Play host does not use them.
+
+## For an in-game editor
+
+The format is meant to be written by the game too: an editor can save its challenges as a pack folder of its own in
+`gamedata\challenges` (info.json `"type": "challenges"`, mod/challenges.json) with the same JSON writer
+(replay/studio/json.hpp); the launcher never touches a folder it did not put there. A spot is the skater's position and heading where
+the player stands; the other kinds (Spot Battle, S.K.A.T.E., Hall of Meat) already run through the same path but their spot volume is
+a fixed 16 x 12 x 16 m box round the start for now (a size field would be the editor's to add).
+
+## Checks
+
+- `challenge_packs` (tools/deck_viewer/challenge_packs_tests.cpp): the format's rules, the folders, shared ids, the locator rows, and
+  the Smokey's Challenges pack (179 1-Ups with turn times, 72 in Skate 2's worlds, 61 rounds).
+- launcher `tests/test_challenges.py`.
+- `mods_builtin`: thirteen built-in mods, Custom Challenges among them.
+- Hidden Party Play runs (`--party-play cc_<id>:player,mike_carroll` on the session's map): Mini-Mega Redux in New San Van runs on the
+  retail 1-Up 1up_sksc_01 with TimeLimit 15, the skater placed at its spot (1165.27, 86.90, -372.43, heading -45), its title on the
+  leaderboard.

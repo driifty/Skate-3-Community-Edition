@@ -17,7 +17,7 @@ CUSTOM PICTURES BETWEEN PLAYERS; GIF AND AV1 ON EVERY CUSTOM PICTURE (2026-12-10
   sent, received, checked, drawn; B's screenshots show A's GIF arm tattoo moving, A's own board with the GIF under the deck and the
   MP4's first frame on the grip; a second run from the cache. ctest
   -E world_query_candidate 256/256. NOT RUN: a GIF / MP4 dropped and worn by hand, the public server, an older build alongside.
-- State: committed on `online-sync`, not merged, not pushed.
+- State: committed on `online-sync` and MERGED into CE main on the user's word ("Yup merge", 2026-12-10). Not pushed.
 
 SKATE 2 DLC FROM THE LAUNCHER'S PACKAGES (gamedata\skate2\DLC) (2026-12-10, branch `online-sync`, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "So the skate 2 dlcs challenges still don't show up in party play/online
@@ -30,7 +30,141 @@ SKATE 2 DLC FROM THE LAUNCHER'S PACKAGES (gamedata\skate2\DLC) (2026-12-10, bran
 - Checks: hidden runs with the user's layout (the ISO + copies of the user's 6 packages beside a scratch config.ini): "36 in 5 DLC
   worlds, 3 DLC vaults", "25 in its DLC worlds, 5 DLC worlds with free skates" (0 before); Community Center loads from its
   package (picture). ctest -E world_query_candidate.
-- State: committed on `online-sync`, not merged, not pushed.
+- State: committed on `online-sync` and MERGED into CE main on the user's word ("Yup merge", 2026-12-10). Not pushed.
+
+EDIT SKATER: THE OTHER GENDER'S OUTFIT IS KEPT BETWEEN RUNS (2026-12-10, branch `ce-bugs-dec09` at CE main 9c75fbba; user:
+  "switching genders now just sometimes resets the skater completely"). Details: research/CREATE_A_SKATER.md "Closet kept between runs".
+- Within a run the switch was right (hidden run: a cap came back after male -> female -> male). TU3 keeps the closet in the save; the
+  port kept it in memory only (and Swap Skater cleared it), so the first switch of a run gave a new default skater of that gender.
+- CasSession::save_closet (on save_record) writes the other gender's outfit beside record_path (closet-male.txt / closet-female.txt,
+  Record text format); ensure_loaded reads it back (CAS_CLOSET line); swap_in removes it. Player slot only.
+- Checks: ctest 257/257; scratch playtest layout M:\S3T\pts-game: run 1 male -> female + red cap -> male -> Finish (closet-female.txt
+  written), run 2 (new process) male -> female = the capped female.
+- State: MERGED into CE main on the user's word ("Ye merge into main also put TS in cpp", 2026-12-10); ported to skate 3 cpp the
+  same day. Not pushed.
+
+SCORING: STATIONARY TAKE-OFF READS THE DAMPED COM VELOCITY (2026-12-10, branch `ce-bugs-dec09` at CE main 380c1258; user:
+  "theres a bug with points calculations ... the issue is with low speed where normally a person would get full points, however in
+  ours there not", with a demo). Details: research/SCORING_1TO1.md "Stationary take-off".
+- Under 4 m/s across up at take-off an air scores x0.2 (AirCollector::Enter 82DA8078; hippy jumps 82DABE98). TU3 reads SystemReckoning's
+  damped COM velocity (CentreOfMassFilter 82DE56B0: 0.75 old + 0.25 raw); score_feed fed the raw one (~0.5 m/s lower at the pop).
+  Now graph_skater publishes out.damped_com_velocity (the existing filter port) and score_feed uses it; SKATE3_SCORE_RAW_COM=1 = old.
+- Checks: the demo replays bit-exact (scratch playtest layout M:\S3T\pts-game); 38 of its 264 take-offs no longer cut, 8 newly cut.
+  Real game (recomp + trace mod, AirCollector flag +2390 watched): 6 kickflips at a raw 3.64-3.74 / damped ~4.0-4.1 m/s = full points
+  (old port x0.2, new port full); at damped ~3.3-3.6 = x0.2 in both. score_feed_tests "stationary take-off".
+- State: MERGED into CE main on the user's word ("Yes fix in cpp too", 2026-12-10); ported to skate 3 cpp the same day. Not pushed.
+
+SHADER SAFETY: LIBRARIES ON NVIDIA ONLY, A CRASH GUARD (2026-12-10, branch `ce-bugs-dec09` at CE main 42332862; a tester: "new
+  version insta crashes and my graphics driver gives crash report now", exit 0xC0000005; user: "it did touch the renderer you changed
+  shader compilation"). Details: research/PERFORMANCE.md "Shader safety".
+- vk_renderer.cpp: VK_EXT_graphics_pipeline_library only on NVIDIA unless SKATE3_PIPELINE_LIBRARIES=1; a per-process guard file in
+  local/cache while the device is made / map pipelines compile; a later start that finds one from a dead process writes
+  local/cache/shader-safe-mode.txt (this GPU + driver): no libraries, half the threads at start-up, one for variants.
+- No log from the tester yet (GPU / driver unknown).
+- Checks: ctest 257/257; hidden DownTown start (safe mode off, libraries on, a close mid-compile left no guard); after a planted
+  dead-process guard: safe mode on, libraries off, 14 of 28 workers.
+- State: MERGED into CE main on the user's word ("Yes, merge + rebuild", then "no rebuild mb", 2026-12-10). Not pushed; playtest
+  not rebuilt.
+
+DEMOS: RENAME DEMO AFTER A SAVE (2026-12-09, branch `ce-bugs-dec09` at CE main 3d222ace; user: "after a demo is saved allow the user
+  popup the text input thing to type where it has the default text that a demo gets set too and allow the user to change it ...
+  Saving Run.... saved run (wait like half a second so they read saved run) then text input come up with a title saying "Rename Demo"").
+- main.cpp: a save the game named itself (F9 / F10 into the demos folder; not --demo-record's file) sets demo_rename_file when it
+  is on disk; 0.5 s later (steady clock, waiting out menus / other typed entries) PauseMenuHost::open_demo_name opens "Rename Demo:
+  <name>" over the running game (a TextEntryPopup like the online chat: keyboard only, Enter renames, Esc keeps). History::clean_name
+  (history.hpp) trims and refuses empty / \ / : * ? " < > | / device names; an existing name is refused; a notice says the outcome.
+- Checks: ctest demo_file_tests (clean_name); hidden Party Play 1-Up with F10 at frame 700: "your last run" saved, the box opened with
+  its name, typed name + enter_code renamed University-...-run.s3demo to "Kickflip Line One.s3demo", "Demo renamed" notice
+  (screens in the CE notes). NOT RUN: real F9 presses by hand, Esc by hand.
+- State: MERGED into CE main on the user's word ("merge into main the tell main to rebuild playtest", 2026-12-09). Not pushed.
+
+MOVABLE HUD: 16:9 HUD AREA (2026-12-09, branch `ce-bugs-dec09` at CE main 599d1522; user: "the widescreen fix breaks with the ui
+  placement where its supposed to be 16:9 which it is when it loads in firstly its fine however when going into a challenge n shi, can
+  we make it so the area for rendering UI elements can be forced to 16:9 in the hud location UI"). Details: research/modding/MOVABLE_HUD.md
+  "16:9 HUD Area".
+- Cause: HUD movies read the widescreen fix's Screen_EdgeOffset when built / shown; the first HUD is laid out for the configured
+  window (default 1600x900 = 16:9, offset 0), a window that then changes shape (maximised ~2560x1369: -28; ultrawide) gives HUD
+  shown later (a challenge's) the new offset, further out.
+- Movable HUD page row "16:9 HUD Area" (on by default, storage area_16_9): assets::set_apt_hud_16_9 -> apt_hud_edge_offset() takes
+  the menus' rule (0 wider than 16:9; TU3's offset below). hud_area(): FPS counter / controller cam keep to the 16:9 frame's
+  corners; Edit Layout snaps and keeps elements in it and dims the sides. PauseMenuHost::update_hud_edge rebuilds the HUD screens when
+  the switch changes the offset.
+- Checks: ctest rendering_scene + mods_builtin (page row, saved, 21:9 area / FPS counter / controller cam, HUD rebuilt at -181 and
+  0, 4:3, mod off); hidden 21:9 Party Play 1-Up on / off: on, the leaderboard and Set a Score line up in the 16:9 frame; off, the
+  leaderboard is 181 units out at the edge and Set a Score is not (the mismatch). NOT RUN: a real maximised / resized window by hand.
+- State: MERGED into CE main on the user's word ("Yes, merge it", 2026-12-09). Not pushed.
+
+LAUNCHER: SUPPORT US BUTTON (2026-12-09, branch `support-us` from CE main a91eb236, the CE main session; user: "on the launch page
+  in the bottom right add a orange button that says support us and has a link here https://ko-fi.com/skate3community").
+- ui/main.ui homeFooterLayout + supportButton under Recent activity (generated/mainui.py rebuilt with pyuic), main.qss orange
+  like Play, gui/main_window.py SUPPORT_URL opened with QDesktopServices. Test: tests/test_support_button.py.
+- Checks: launcher pytest 255/255 (CE main launcher venv), an off-screen picture of the launch page. Not run: launcher.exe build.
+
+LAUNCHER: THE .CEA PATCH RUNTIME REMOVED (2026-12-09, branch `remove-patch-runtime` from CE main 59c49cd5, the CE main session;
+  user: "do we even need scepatchruntime now", then "remove the SCEPatchRuntime ye and the related code for it").
+- Gone: launcher/native/patch_runtime (SCEPatchRuntime.dll source), build_native.bat, assets/runtime (SCEPatchRuntime.dll +
+  the XInput1_4.dll proxy that loaded it), backend/patch_format.py, the "patch" mod type (a patch package is now refused:
+  "no longer supported"), examples/example_patch_mod and examples/extended pp, tests/test_patch_runtime.py (its two
+  child-process tests moved to tests/test_child_process.py), the README "Native memory patches" section.
+- They only ever applied .cea memory patches to the old recomp exe; a Community Edition build never staged them. The recomp
+  exe is still accepted and started, with no mods. A recomp folder an older launcher prepared keeps its XInput1_4.dll +
+  Mods\SCE (the launcher no longer touches them). The TU3 trace mod uses the recomp's own XInput1_4.dll: unaffected.
+- RuntimePreparation lost patch_mods / patch_files / proxy_installed / not_applied; launch_snapshot capabilities lost
+  memory-patch-cea-v1. Also no more rebuilt SCEPatchRuntime.dll showing as modified in worktrees.
+- Also (user: "your missing the removed mods that we got rid off in the launcher they still show up"): the Mods page no longer
+  makes BUILT IN cards for the [mods] switches the game does not list: clean_replays (unlisted 2026-12-08), regular_board_catch
+  and skater_trail (taken out; an older config.ini has them until the game's next start). gui/main_window.py
+  UNLISTED_BUILTIN_MODS; tests/test_mods_ui.py CONFIG carries two of them.
+- HUD Options (user: "Group them"): HUD Colours, HUD Style and Movable HUD are one BUILT IN card, as in the game. The card has
+  an arrow, not a switch (mod_cards ROLE_GROUP); its details hold a switch per mod (main_window HUD_OPTIONS_ID /
+  HUD_OPTIONS_MODS, _show_hud_options; each switch writes its own [mods] key). Test: test_hud_options_is_one_card_with_a_switch_for_each.
+- Checks: launcher pytest 254/254 (CE main launcher venv), an off-screen picture of the HUD Options details; py_compile of the changed GUI / backend modules. Not run: a
+  launcher.exe build (build.bat onefile) or a launch by hand.
+
+FIRST PUSH AFTER A MARKER RETURN WHILE ROLLING WAS UP TO 0.3 M/S FASTER (2026-12-09, branch `push-creep` from CE main 72f9264a,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-push-creep; user: "look why the push was faster thats weird and concerning").
+  Details: research/SESSION_MARKER.md "Return while rolling".
+- Cause: teleport_player_state (main.cpp) entered Ground (set_state -> ground_enter: the speed model's target_speed =
+  entry_target_speed of the deck velocity) BEFORE drop / drop_at reset the board, so the target kept the speed from before the
+  teleport. TU3 resets the board first (TeleportReset 82C05F50, then SetPhysicsState 100), so its seed is 0. UpdateSpeedModel 82C04F68
+  clamps the target to speed + 0.3 (Friction_MaxSpeedChange) and drove the parked board toward it: a 4-tick jitter at rest and, in
+  PushStart, a roll at min(pre-return speed, 0.3 m/s). Fix: teleport_player_state sets target_speed = 0.
+- Checks (playtest preset build of this branch, scratch playtest layouts): Back Lot rolling return (6.6 / 7.7 m/s) in the real game
+  (recomp TU3Trace, marker poke) vs the port: before the fix the port jittered +-0.12 m/s and rolled 0.303 m/s through PushStart;
+  after it the port matches the real game tick for tick (0.000 at rest, push 4.897 vs 4.896). The user's demo
+  (Industrial-20261209-072139.s3demo, 27 returns): unfixed build of this source VERIFIED bit for bit (= build 619025); fixed build:
+  first push after the clip's return 4.895 (real 4.896, before 5.21), after two pushes 7.64 (real 7.63, before 7.79); it now differs
+  from the recording from tick 659 (its first return made while rolling, tick 597), as any physics change does.
+- No ctest target compiles tools/deck_viewer/main.cpp (ctest not run). NOT RUN: Normal / Hardcore, a bail's automatic respawn
+  (same path, same fix), online / mission / challenge teleports (same function).
+- State: committed on branch `push-creep` (user's OK 2026-12-09); the CE main session merges it into CE main.
+
+1-UP TIME LIMITS: A STALLED PLAYER, AN UNANSWERED HOLD (2026-12-09, branch `ce-bugs-dec09` at CE main b28c3e97; user: "when a
+  player joins a 1up it stalls the lobby on a black screen", then "Yes, add it" to a time limit). Details: research/ONLINE.md
+  "1-Up time limits".
+- online_challenge.hpp: a 1-Up round that runs no tick for 15 s while one pacing player's facts are missing drops that player at
+  that tick (as a leave; each game decides it, no note in the facts; notice "<name> stopped responding: the 1-Up goes on without
+  them"); a 1-Up held for a joiner that the server has not loaded again 600 round ticks later sets its run up (pc_one_up_unhold in
+  skate2_challenge.cpp kOneUpJoinSource); a 1-Up state that cannot be encoded no longer holds with nothing sent. No host kick (the
+  0.3.7 server would bar the player's address from the game).
+- Checks: ctest online_one_up_join (the unhold: setup_run -> countdown); two hidden games + a probe joiner that never sends facts:
+  both dropped it at tick 0 after 15 s and the 1-Up played on in step (before: 80 s held until the probe quit).
+- NOT RUN: the hold limit in a real round; a real joiner stopping mid-fade. The user's own stall was never reproduced (same-map
+  joiners with Round Lock 1 / 2 worked); Spot Battles have no such limit.
+- State: MERGED into CE main on the user's word ("Yes, merge it", 2026-12-09). Not pushed.
+
+RESOLUTION + RESOLUTION SCALE; WORLD SHADER SPLIT MEASURED (2026-12-09, branch `ce-bugs-dec09` after CE main c115f404;
+  user: "add the option in the video settings for allowing both resolution picking between normal reses, and also add a resoultion
+  scale thats between 50% to 200%", "could u Split the world uber-shader up and record the frame rate difference").
+- Video Settings > Resolution (Native + 720..2160-line sizes at the window's shape) and Resolution Scale (50..200 %): config.ini
+  resolution / resolution_scale, --resolution / --resolution-scale; RenderResolution::scale + ui_at_output (the HUD drawn at the
+  window's size after the scale). 1440p DownTown: 50 % ~730 fps, 100 % ~400, 200 % ~182. Also fixed: performance_mode = off was
+  written at every start to a config.ini without fov_percent. Tests: rendering_tests (scale), playtest_config_tests, mods_check (rows).
+- Split: measured, not built: the programs do not set the register count (128 in the frame variant even with no program); leaving
+  unused programs out saved 0.3-2.5 %. ~650 us of the 1050 us world pass is the shared code around the programs: cost its blocks
+  next. research/PERFORMANCE.md section 14; the measuring tooling removed (user: "get rid of the split stuff").
+- State: MERGED into CE main on the user's "Ye commit those changes" (2026-12-09), not pushed. ctest -E world_query_candidate
+  256/256; 50 / 75 / 200 % and 1280x720 checked in hidden runs.
 
 SKATE 2 DLC WORLDS AND CHALLENGES IN PARTY PLAY AND ONLINE (2026-12-09, branch `online-sync` from CE main 57724b8f, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "btw the skate 2 dlc maps and challenges dont show up in party play or online").
@@ -112,6 +246,21 @@ CE BUGS 2026-12-09: GENDER SWITCH KEEPS THE BOARD, REMOTE WHEELS ROLL + FLOOR SH
 - State: MERGED into CE main on the user's "Commit and merge" (2026-12-09), not pushed. Left uncommitted in the worktree (not this
   branch's): assets/tests/foreign_cosmetics_tests.cpp diagnostics (SKATE3_MESH_OBJ_DIR / SKATE3_TOP_STYLES) and a rebuilt
   launcher/assets/runtime/SCEPatchRuntime.dll (2026-12-02).
+
+WEATHER: CHEAPER RAIN, SNOW AND CLOUDY (2026-12-09, branch `after-rain-dry` with CE main 2347759e merged in, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-after-rain; user: "can you now try and optimise all these especially the rain cause it's super
+  expensive"). Details and the measuring method: research/modding/WEATHER.md "Cost".
+- University spawn 1440p MSAA 4, each weather on its own map variant: Rain 10 +1.27 -> +1.04 ms over Clear (2.37 ms), Snow 10
+  +0.89 -> +0.83, Cloudy 10 +0.37 -> +0.31. The same picture (the rain variant pixel-identical to the base set; 0.04 % single pixels in
+  the reflections against CE main: the march's rounding).
+- map.frag OFF_WEATHER_WET / OFF_WEATHER_SNOW variant bits (vk_renderer.cpp map_frame_off): the wet ground and the lying snow compile
+  out when they cannot run (the most of the gain). The reflections' history is a pair per frame slot, the multisampled depth resolved
+  straight into it (no depth copy). Exact skips: puddle field off level ground, the reflection set-up under the 0.03 cut, the cloud
+  fallback on a hit, far ripple cells, the march past 45 m; linear clip stepping.
+- `SKATE3_WEATHER_AB` cannot show a variant's gain (it flips the mask every window: the base set draws both). Use one run per weather
+  past its variant's compile (`MAP_VARIANT using off=X ... frame mask X`), uncapped. New SKATE3_WEATHER_PARTS bits 32..8192.
+- Checks: below (ctest, weather_system, hidden runs: validation 0). Not tried: other maps, Storm / After Rain variants' timings (same
+  bits), a weaker GPU.
 
 WEATHER: THE WHEELS, TRUCKS AND SHOES ARE BURIED IN DEEP SNOW'S LAYER (2026-12-09, branch `after-rain-dry` at CE main 8a986ca5,
   worktree ..\.CLAUDE WORKSPACES\skate3-ce-after-rain; user: "cause of the POM on the floor for snow in low cam the wheels dont get
@@ -206,6 +355,45 @@ MODS LIST UI OVERHAUL: CARDS WITH THE LAUNCHER'S ICONS, AN ICON GRID ON Y, THE M
   "reduce the opacity too to like 15%").
 - State: merged into CE main on the user's word ("looks perfect just merge ts in main", 2026-12-08), not pushed. CE main's Christmas mod
   gets its card (C tile, its config comment as the line). Test folder `.TESTING BUILDS\Skate 3 Community Edition - Mods List`.
+
+OBJECT DROPPER DOES NOT PAUSE TIME: THE SKATE.PARK EDITOR TICKS THE GAME TOO (2026-12-09, branch `dropper-time` from main f62972c2,
+  worktree ..\.CLAUDE WORKSPACES\skate3-ce-dropper-time (.deps / local are junctions to the main checkout's: rmdir them, never a
+  recursive delete); user: "make it so object dropper dont pause time"). Details: research/OBJECT_DROPPER.md "Update (2026-12-09".
+- Found: the open-world dropper (LB + B outside a park, FE 55) already ticked since 2026-12-04 (University: every frame 1..300 advanced,
+  entry and leave included). The skate.Park editor (LB + B in a park, FE 53) held the game: tick stuck from entry to leave, only props
+  stepped, world sound off, the per-tick audio and challenge work stopped. No time-of-day clock exists in the port.
+- Fix (main.cpp): `held` leaves out FE 53 as FE 55 (TU3 runs SimUpdate1 under both, RECOVERED). HOST: 53's skater is kept (TU3
+  destroys him), pinned (set_pinned: ForceBrake; pads already neutral) and not drawn; the leave respawns him as before. Props step
+  with the ticks; challenge objectives step on the tick (the editor's own step only while held); world DMO census skips in the editor.
+- Checked (build/game Release of the branch): ctest -E world_query_candidate 254/254; StartPark editor ticks (366 -> 626 in it),
+  catalogue / pick / raise / place twice (`PARK_EDITOR placed 1 item(s)` x2), leave respawns, skater stays in state 100 throughout;
+  University FE 55 unchanged (299 / 299 frames tick). NOT tried by hand.
+- Open (HOST): the kept skater still collides while unspawned (a piece placed on his spot, a prop dropped on him); his sounds play
+  from his spot.
+- State: merged into main 2026-12-09 with Skate Out of Bounds, pushed. Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Dropper Time`.
+
+SKATE OUT OF BOUNDS TOGGLE (MODS > OTHER) (2026-12-09, branch `skate-oob` from main f62972c2, main checkout; user: "a skate out of
+  bounds toggle for walking and skating on teleport and death grass ... in the other mod page", "under v1 bounce pop").
+- surfaces.hpp `SpecialSurfaceFrame::skate_out_of_bounds`: ProcessOutput's special-surface writer ignores surface 6 (out of bounds ->
+  State69 teleport) and 9 (grass -> State65 bail) on the board, on foot, in plants and the ragdoll's material-6 contact. Water (12) still bails.
+- main.cpp: Other row "Skate Out of Bounds" (grid slot under 1.0 Bounce Pop), config.ini `skate_out_of_bounds`, `--skate-out-of-bounds`,
+  launcher title. Off in an online game and a played round (online boundary untouched; > 300 air-frame teleport untouched).
+- Checked: ctest 255 / 255 (new surfaces_rust_tests case), hidden University run with the switch (SKATE_OUT_OF_BOUNDS line, no errors).
+  Not checked: riding onto grass / an out-of-bounds floor in a live game (needs the user).
+- State: merged into main and pushed 2026-12-09.
+
+BACK FOOT NO LONGER FLOATS ON BANKS (DRAWING ONLY) (2026-12-08, branch `foot-float` from GitHub main 9e728902, worktree
+  .claude/worktrees/foot-float; user: "the back foot on the board will float slightly when the board is at a slight angle", then "Yes, fix
+  it"). Details: research/FOOT_FLOAT.md.
+- Cause: the deck tips with a bank before the body does, the downhill leg is a little short, and TU3's foot solve (82BF1480) is all or
+  nothing, so the foot hovers. TU3's code read so far does the same (INFERRED: no recording), so this is a deliberate departure.
+- Fix: `planted_feet_for_drawing` (foot_ik.hpp) lowers the DRAWN body by what the leg lacks; main.cpp `drawn_feet` feeds only
+  `build_character_pose`. Riding states 100..102 only. Physics and demos unchanged; replays and the online pose show the drawn feet.
+- At the user's spot: back foot 47 mm over the deck -> on it; front foot unchanged.
+- Checked: full Release build (build/game, CL=-bigobj), ctest 251 / 251, the user's 20 min demo bit for bit, regular stance, default
+  skater / settings, poses between ticks. Not checked: live play in a window, online.
+- Added: FOOT_GAP / FOOT_DRAWN lines under --foot-ik-trace.
+- State: merged into main 2026-12-08; not in a packaged testing build yet.
 
 CHRISTMAS DECORATIONS: TREES, HANGING LIGHTS AND CHRISTMAS.SCE (2026-12-05, branch `christmas-mod` from CE main
   8b389d06, worktree ..\.CLAUDE WORKSPACES\skate3-ce-christmas; asked through the CE main session: "a Christmas mod ... two placement
@@ -384,6 +572,41 @@ FULL CHARACTERS: A WHOLE SKATER FROM A GLB, ITS OWN SKELETON, BODY MODS > CHARAC
   hand misses the held board (the board stays at the game's hand); Custom Meshes applies to looks received after it is switched.
 - State: committed on `full-characters` (user: "Commit and merge"); merged into CE main by the CE main session.
 
+CUSTOM CHALLENGES + SMOKEY'S CHALLENGES PACK (2026-12-09, branch `new-mods` after CE main 22e4687c, the CE New Mods session; user: "smokey made a
+  mod where custom session mods were a thing in this menu ... add them as a optional mod thats packed a sce file, build the logic for
+  custom challenges into the game as i think well make it possible for a user to make a custom challenge ingame ... make a test build").
+  Details: research/modding/CUSTOM_CHALLENGES.md, docs/MODDING.md "Custom Challenges" / "Challenge packs".
+- Source: `Native build\comp menu fixed maybe\S3Native` (Smokey + Wispp's comp menu, C# memory trainer). Its 1-Up Replacer / Round
+  Loader wrote a district, turn time, start locator and three spawns (forward row + position) over Joey Brezinski's 1-Up.
+  tools/comp_sessions/import_comp_menu.py turns them into assets/mods/smokeys-challenges/mod/challenges.json (179 1-Ups).
+- Game: challenge packs (type "challenges", tools/deck_viewer/challenge_packs.hpp + _party.hpp) run as Host::Custom games (the
+  custom maps' path) in Party Play; rows under each pack's group on the Party Play map (Kind::pack); --challenges-dir (playtest:
+  gamedata\challenges); built-in mod `custom-challenges` (config custom_challenges, on). Build: Smokeys Challenges.sce + challenges\ beside
+  the exe. Launcher: backend/challenges.py (check + sync), tests/test_challenges.py.
+- Checks: ctest challenge_packs, mods_builtin (13 mods); launcher 261 tests; hidden Party Play runs of Mini-Mega Redux (New San Van),
+  Car Park (Downtown garage), Community (Skate 2 Community Center DLC).
+- Not done: the in-game editor (the format is ready for it); online play of pack games; the picked row's travel was not driven
+  through the Party Play menu in a hidden run (the runs start on the session's map with --party-play).
+
+HUD STYLE MOD (2026-12-09, branch `new-mods` after CE main b28c3e97, the CE New Mods session; user: "insode hud mods add a section to
+  switch between skate 3/2/1 uis, keep the pause menu skate 3 just the HUD"). Details: research/modding/HUD_STYLE.md, docs/MODDING.md
+  "HUD Style".
+- Builtin mod `hud-style` (config key hud_style, on; Skate 3 = no change), one of HUD Options' rows: HUD = Skate 3 / Skate 2 / Skate 1
+  (storage `game`). assets/hud_style (request, availability). PauseMenuHost: HUD screens built in build_hud_screens() (moved out of
+  build()), rebuilt by update_hud_style() from foreign_fe_movie() = the player's Skate 2 / Skate 1 data/fe/screens.big (sources
+  "[Skate 2] data/fe/..."), each element falling back to Skate 3's; replaced screens kept in retired_hud_.
+- Skate 2: same hud2 movies and controllers; trick display + both leaderboards + dpo answer Skate 2's natives. Skate 1: the trick
+  display (hudComponents/trickdisplay; TrickDisplayScreen skate1 mode: Show / UpdateDisplay / UpdateStance / ActivateTrickScoring at
+  a sequence's end) and the timer (hudComponents/timerhud; HudTimerScreen skate1 mode). The APT reader now knows const kind 4
+  (register): Skate 1's compiler pushes registers through the table.
+- Checks: mods_builtin (HUD Style block: Skate 2 / Skate 1 when their data is there), hidden runs (notes ce-new-mods\hs_shot.ps1).
+- Not done / known: Skate 1's other HUD parts (centre messages, leaderboard: drawn by Skate 1's hudbase) stay Skate 3's;
+  Skate 1's film strip uses a clip-depth mask the renderer does not do; no Skate 1 bail animation (the published state has no bail).
+- Checks run: ctest -E world_query_candidate 256/256; mods_check with SKATE1_DATA (Skate 2 and Skate 1 blocks pass); hidden runs:
+  free skate tricks and Party Play 1-Up / S.K.A.T.E. with each HUD; video in the CE notes folder ce-new-mods\hud_style_video.mp4.
+- State: d01706f6 on `new-mods`, MERGED into CE main dabba6ce (ff after merging CE main 9c9c9759 in; the user's "Merge it",
+  2026-12-09; ctest 256/256; not pushed). Back to retail: HUD = Skate 3 (or the mod off).
+
 CUSTOM FONT MOD (2026-12-08, branch `new-mods` after b388574e, the CE New Mods session; user: "new mod allow the user to swap in any
   font and font size they want, the font should bable to load from any font type eh ttf otf or any other common standards"; answers:
   every text, a fonts folder + drop on the game window, a separate title font, separate HUD and menu sizes).
@@ -444,7 +667,11 @@ LAUNCHER AUTO-UPDATER FROM GITHUB RELEASES, SIGNED (2026-12-08, branch `launcher
   after the normal close. The tray's Exit (QApplication.quit) probably has the same exit crash: not looked into.
 - Not done: a real GitHub release with a .sig (the next published playtest is the first); Roll back through the GUI (unit-tested only).
 - Video of the update (local fake GitHub): session notes ce-launcher-update.mp4.
-- State: committed on `launcher-updater` (user: "Commit it"); not merged into CE main.
+- State: in CE main since 8a4725fb (user: "Commit it", "merge into main").
+- 2026-12-09 follow-up (user: "the link for skate 3.exe should also search for skate.3.exe in the root folder as github changes that",
+  and an "Update failed ... not signed" box: v.0.2.0 = build 619025 went up without build-dist\sce-release-619025.sig, which matches
+  its exes): the launcher renames GitHub's skate.3.exe to skate 3.exe at start, or puts it over an older skate 3.exe when newer and a
+  playtest exe (game_folder.py take_github_game_name); a release without a .sig is "unsigned" and not offered. Pytest 260 on main.
 
 BETTER PARTY PLAY: SCORING BOXES ON / OFF (2026-12-07/08, branch `party-scoring-boxes` from GitHub main 84f0c238, worktree
   .claude/worktrees/party-scoring-boxes; user: "i want the actual retail scoring boxes to be visable on all the spot battles and 1upx",
@@ -473,6 +700,16 @@ ONLINE: THE MARKER SETS ITSELF IN THE LOBBY (2026-12-08, branch `online-marker-f
   a career challenge, the official server, a real pad.
 - State: committed on `online-marker-fix` and pushed to GitHub main on the user's word (2026-12-08). Only the player's own build matters (no network change).
 
+ONLINE: LOBBY CODES, SESSION LIST (2026-12-08, branch `claude/epic-khayyam-1402ff` on GitHub main 84f0c238, worktree
+  .claude/worktrees/epic-khayyam-1402ff, merged into main 2026-12-08; user: "show me the session list and pw lobbys", then "Yes, finish those").
+  Details: research/ONLINE.md "Lobby codes and the session list".
+- Host Actions shows the host's lobby code; the Online Challenge Map's Sessions tab has Join By Code (keyboard or pad, over the map);
+  sessions name their players; the open map's Sessions tab fills again when the server's list comes in.
+- Dropped at the user's word: End Challenge for every type, Enter Challenge, the Spot Battle end without Infinite Rounds.
+- tests/rendering: skate3_mods_check needs /bigobj now.
+- Checked: build/game Release (one job), ctest -E world_query_candidate 250/250.
+- Before the code entry moved over the map: two hidden games on a local 0.3.7 server shared a private free skate by its code.
+- Not checked in a game: the code entry over the map, its D-pad digits, the Sessions tab filling again; the official server; a Skate 2 peer.
 
 ONLINE: SKATE SCHOOL AND SKATE 1'S SAN VAN AS FREE SKATE LOCATIONS (2026-12-07, branch `online-skate-school` from CE main 795401bc,
   worktree .claude/worktrees/online-skate-school; user: "there is no skate school location in online", "also add the skate 1

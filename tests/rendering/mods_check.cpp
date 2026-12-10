@@ -78,19 +78,24 @@ int main() {
         fs::create_directories(root);
         {
             const auto all = modding::builtin_mods();
-            check(all.size() == 11 && all[0].id == "christmas" && all[1].id == "clean-replays" && all[2].id == "custom-font" &&
-                      all[3].id == "custom-logos" && all[4].id == "graphics-overhaul" && all[5].id == "hud-colours" &&
-                      all[6].id == "media-controls" && all[7].id == "movable-hud" && all[8].id == "party-play-plus" &&
-                      all[9].id == "realistic-mod" && all[10].id == "weather",
-                  "the game has eleven built-in mods (Regular Board Catch and the Skater Trail taken out 2026-12-08)");
-            check(all[0].config_key == "christmas" && all[1].config_key == "clean_replays" && all[2].config_key == "custom_font" &&
-                      all[3].config_key == "custom_logos" && all[4].config_key == "graphics_overhaul" && all[5].config_key == "hud_colours" &&
-                      all[6].config_key == "media_controls" && all[7].config_key == "movable_hud" && all[8].config_key == "party_play_plus" &&
-                      all[9].config_key == "realistic_mod" && all[10].config_key == "weather",
-                  "each has its on / off key for the launcher's config.ini");
-            check(all[0].default_on && all[1].default_on && all[2].default_on && all[3].default_on && all[4].default_on && all[5].default_on &&
-                      !all[6].default_on && all[7].default_on && all[8].default_on && !all[9].default_on && all[10].default_on,
-                  "every mod starts on but Media Controls and the Realistic Mod");
+            // (id, config key, on by default) in the menu's order (by id)
+            struct Expected { const char* id; const char* key; bool on; };
+            constexpr Expected expected[] = {
+                {"christmas", "christmas", true}, {"clean-replays", "clean_replays", true}, {"custom-challenges", "custom_challenges", true},
+                {"custom-font", "custom_font", true}, {"custom-logos", "custom_logos", true}, {"graphics-overhaul", "graphics_overhaul", true},
+                {"hud-colours", "hud_colours", true}, {"hud-style", "hud_style", true}, {"media-controls", "media_controls", false},
+                {"movable-hud", "movable_hud", true}, {"party-play-plus", "party_play_plus", true}, {"realistic-mod", "realistic_mod", false},
+                {"weather", "weather", true}};
+            bool ids = all.size() == std::size(expected), keys = ids, defaults = ids;
+            for (std::size_t i = 0; ids && i < all.size(); ++i) {
+                ids = ids && all[i].id == expected[i].id;
+                keys = keys && all[i].config_key == expected[i].key;
+                defaults = defaults && all[i].default_on == expected[i].on;
+            }
+            check(ids, "the game has thirteen built-in mods (Regular Board Catch and the Skater Trail taken out 2026-12-08, HUD Style and Custom "
+                       "Challenges in 2026-12-09)");
+            check(keys, "each has its on / off key for the launcher's config.ini");
+            check(defaults, "every mod starts on but Media Controls and the Realistic Mod");
             check(modding::mod_id("Graphics_Overhaul") == std::optional<std::string>("graphics-overhaul") && !modding::mod_id("nope"),
                   "--mod takes a mod's id or its config key, any case");
         }
@@ -405,14 +410,14 @@ int main() {
             tick(90);
         };
 
-        // A mod's page, from the Mods list by its card's name (==== mods list ==== the host's cards; HUD Colours and Movable HUD are the
-        // rows of HUD Options' page).
+        // A mod's page, from the Mods list by its card's name (==== mods list ==== the host's cards; HUD Colours, HUD Style and Movable
+        // HUD are the rows of HUD Options' page).
         auto open_mod = [&](std::string_view name) {
             for (int k = 0; k < 4 && (options->is_open() || mods->is_open()); ++k) press(assets::FeInput::back);
             tick(60);
             host->open_screen("Mods");
             tick(120);
-            const bool grouped = name == "HUD Colours" || name == "Movable HUD";
+            const bool grouped = name == "HUD Colours" || name == "HUD Style" || name == "Movable HUD";
             const std::string_view card = grouped ? std::string_view("HUD Options") : name;
             const auto view = mods->mod_list();
             int index = -1;
@@ -422,7 +427,8 @@ int main() {
             if (mods->mod_list()->selected != index) throw std::runtime_error("the cursor did not reach " + std::string(card));
             press(assets::FeInput::select);
             tick(90);
-            if (grouped) { // HUD Options' page: HUD Colours, Movable HUD
+            if (grouped) { // HUD Options' page: HUD Colours, HUD Style, Movable HUD
+                if (name != "HUD Colours") press(assets::FeInput::down);
                 if (name == "Movable HUD") press(assets::FeInput::down);
                 press(assets::FeInput::select);
                 tick(90);
@@ -444,8 +450,9 @@ int main() {
         tick(120);
         check(mods->is_open() && !options->is_open(), "Options opens Mods directly via the pause menu");
         print_shown("in Mods");
-        check(has(u"HUD Options") && has(u"Graphics Overhaul") && has(u"Custom Logos") && !has(u"Clean Replays") && !has(u"HUD Colours"),
-              "Mods lists the mods by name (HUD Colours and Movable HUD as HUD Options; Clean Replays runs but is not listed)");
+        check(has(u"HUD Options") && has(u"Graphics Overhaul") && has(u"Custom Logos") && !has(u"Clean Replays") && !has(u"HUD Colours") &&
+                  !has(u"HUD Style"),
+              "Mods lists the mods by name (HUD Colours, HUD Style and Movable HUD as HUD Options; Clean Replays runs but is not listed)");
 
         press(assets::FeInput::back);
         tick(120);
@@ -1120,6 +1127,50 @@ int main() {
             press(assets::FeInput::down); // Layout
             for (int k = 0; k < 3; ++k) press(assets::FeInput::right); // round to Retail
             check(has(u"Retail") && assets::hud_layout() == assets::HudLayout{}, "and back to Retail for the rest");
+            // ==== 16:9 HUD Area ==== (user, 2026-12-09: "can we make it so the area for rendering UI elements can be forced to 16:9 in
+            // the hud location UI") on to start with: on a screen wider than 16:9 the HUD keeps the menus' edge offset (0), its area is
+            // the centred 16:9 frame and the game's own corner drawing keeps to it; off: the widescreen fix's offset and the whole
+            // screen. The switch is saved and the host builds the HUD screens again with the new offset.
+            {
+                const auto fps_at = [&] { // the FPS counter's left edge (18 units in) as the game draws it, through place_hud_vertices
+                    const float w = assets::hud_view_width();
+                    std::vector<render::UiVertex> v(1);
+                    v[0].position[0] = 2.f * 18.f / w - 1.f;
+                    assets::hud_layout_frame();
+                    assets::place_hud_vertices(HudElement::fps_counter, v, 0);
+                    return (v[0].position[0] + 1.f) * w * .5f;
+                };
+                const auto screen = assets::apt_screen();
+                check(has(u"16:9 HUD Area") && assets::apt_hud_16_9(), "Movable HUD's page has 16:9 HUD Area, on to start with");
+                assets::set_apt_screen({2560, 1080}); // 21:9: 1706.7 units wide, the widescreen fix's HUD offset -181
+                tick(2);
+                const auto area = assets::hud_area();
+                std::cout << "    21:9, 16:9 HUD Area on: area " << area[0] << " + " << area[1] << ", FPS counter at " << fps_at() << '\n';
+                check(assets::apt_hud_edge_offset() == 0.0 && std::abs(area[0] - 213.33f) < .05f && area[1] == 1280.f &&
+                          std::abs(fps_at() - (213.33f + 18.f)) < .05f &&
+                          std::abs(assets::hud_retail_box(HudElement::controller_cam)[0] - (213.33f + 1018.f)) < .05f,
+                      "on, 21:9: the HUD's edge offset is 0, its area the centred 16:9 frame, the FPS counter and controller cam in its corners");
+                for (int k = 0; k < 3; ++k) press(assets::FeInput::down); // Edit Layout, Snap to Edges, 16:9 HUD Area
+                press(assets::FeInput::right);
+                std::cout << "    off: HUD offset " << assets::apt_hud_edge_offset() << ", HUD built at " << host->hud_built_edge_for_test() << '\n';
+                check(has(u"Off") && !assets::apt_hud_16_9() && assets::apt_hud_edge_offset() == -181.0 && assets::hud_area()[0] == 0.f &&
+                          std::abs(fps_at() - 18.f) < .05f && hud_storage().find("area_16_9\tb:0") != std::string::npos &&
+                          host->hud_built_edge_for_test() == -181.0,
+                      "Right: off, saved; the widescreen fix's offset (-181) and the whole screen; the HUD screens built again with it");
+                press(assets::FeInput::right);
+                check(assets::apt_hud_16_9() && hud_storage().find("area_16_9\tb:1") != std::string::npos && host->hud_built_edge_for_test() == 0.0,
+                      "Right again: on, saved, the HUD built again at 0");
+                assets::set_apt_screen({960, 720});
+                check(assets::apt_hud_edge_offset() == 136.0 && assets::hud_area()[0] == 0.f, "below 16:9 it is TU3's own offset (136 at 4:3)");
+                assets::set_apt_screen(screen);
+                tick(2);
+                mm.set_enabled("movable-hud", false);
+                pump();
+                check(!assets::apt_hud_16_9(), "Movable HUD off: no 16:9 HUD Area");
+                mm.set_enabled("movable-hud", true);
+                pump();
+                check(assets::apt_hud_16_9(), "on again: the saved On");
+            }
         }
 
         // ==== Custom Font ==== (research/modding/CUSTOM_FONT.md) its page, a dropped font, the sizes, the title font, a file that is
@@ -1268,6 +1319,73 @@ int main() {
                 press(assets::FeInput::left);
                 tick();
                 check(!request().changes_anything() && !assets::custom_fonts(), "and back to the game's font for the rest");
+            }
+        }
+
+        // ==== HUD Style ==== (research/modding/HUD_STYLE.md) HUD Options > HUD Style: the HUD row (Skate 3 / Skate 2 / Skate 1) builds the
+        // HUD screens from that game's own movies (Skate 2's found as "skate 2 data\data" up the tree or SKATE2_DATA, Skate 1's from
+        // SKATE1_DATA: without them those checks are skipped); the menus stay Skate 3's.
+        {
+            const auto style_storage = [&] { return read(priv / "mod-data" / "hud-style" / "storage.txt"); };
+            const auto source = [&] { auto* hud = host->trick_display_screen(); return hud ? std::string(hud->source()) : std::string(); };
+            const auto draws = [&] { // the trick display with a trick up: something drawn
+                auto* hud = host->trick_display_screen();
+                if (!hud) return false;
+                assets::TrickDisplayInput in;
+                in.available = true; in.sequence_score = 37; in.line_score = 120; in.multiplier = 1.5f; in.line_time = 2.f; in.line_capacity = 6.f;
+                in.localized_trick_name = "Kickflip";
+                hud->publish(in, {.new_trick = true});
+                for (int i = 0; i < 40; ++i) hud->update(1. / 60.);
+                std::vector<render::UiVertex> v;
+                std::vector<render::UiBatch> b;
+                hud->render(v, b);
+                hud->publish({});
+                return !v.empty();
+            };
+            using G = assets::HudGame;
+            check(host->hud_game() == G::skate3 && source().ends_with("hud2/trickdisplay2.apt") && !source().starts_with("[Skate") && draws(),
+                  "HUD Style starts on Skate 3's HUD");
+            open_mod("HUD Style");
+            print_shown("in HUD Style");
+            check(has(u"HUD") && has(u"Skate 3") && has(u"The pause menu and the other menus stay Skate 3's"),
+                  "its page: HUD (Skate 3), the menus staying Skate 3's");
+            press(assets::FeInput::down); // HUD
+            press(assets::FeInput::right);
+            tick();
+            check(style_storage().find("game\ts:skate2") != std::string::npos && has(u"Skate 2"), "Right: Skate 2, saved");
+            if (assets::hud_game_available(G::skate2))
+                check(host->hud_game() == G::skate2 && source().starts_with("[Skate 2] ") && source().ends_with("hud2/trickdisplay2.apt") && draws() &&
+                          host->hud_central_screen() && host->hud_leaderboard_screen() && host->hud_countdown_screen(),
+                      "Skate 2's HUD: its trickdisplay2 runs and draws, the other HUD screens are there");
+            else check(host->hud_game() == G::skate3 && has(u"Needs your Skate 2 game files"), "without Skate 2's files: Skate 3's HUD, the page says so");
+            press(assets::FeInput::right);
+            tick();
+            check(style_storage().find("game\ts:skate1") != std::string::npos && has(u"Skate 1"), "Right: Skate 1, saved");
+            if (assets::hud_game_available(G::skate1))
+                check(host->hud_game() == G::skate1 && source().starts_with("[Skate 1] ") && source().ends_with("hudComponents/trickdisplay.apt") &&
+                          host->trick_display_screen()->skate1() && draws() && host->hud_timer_screen() && host->hud_timer_screen()->skate1(),
+                      "Skate 1's HUD: its trick display (hudComponents/trickdisplay) runs and draws, its timer is Skate 1's timerhud");
+            else std::cout << "    (no SKATE1_DATA: the Skate 1 checks are skipped)\n";
+            press(assets::FeInput::right);
+            tick();
+            check(style_storage().find("game\ts:skate3") != std::string::npos && host->hud_game() == G::skate3 && !source().starts_with("[Skate") && draws(),
+                  "Right again: back to Skate 3's own HUD");
+            if (assets::hud_game_available(G::skate2)) {
+                press(assets::FeInput::right); // Skate 2
+                tick();
+                mm.set_enabled("hud-style", false);
+                pump();
+                tick();
+                check(host->hud_game() == G::skate3 && !source().starts_with("[Skate"), "HUD Style off: Skate 3's HUD");
+                mm.set_enabled("hud-style", true);
+                pump();
+                tick();
+                check(host->hud_game() == G::skate2 && source().starts_with("[Skate 2] "), "on again: Skate 2's, as saved");
+                open_mod("HUD Style");
+                press(assets::FeInput::down);
+                press(assets::FeInput::left);
+                tick();
+                check(host->hud_game() == G::skate3 && style_storage().find("game\ts:skate3") != std::string::npos, "and back to Skate 3's for the rest");
             }
         }
 
@@ -1935,6 +2053,25 @@ int main() {
             press(assets::FeInput::right);
             check(saved.size() == 3 && saved[2] == std::pair<bool, bool>(true, false) && options->classic_pedestrians() && !options->classic_traffic(),
                   "the row under it switches the traffic");
+        }
+
+        // ==== resolution ==== Video Settings > Resolution / Resolution Scale (main.cpp gives the setters): after Performance Mode,
+        // right steps the list / the percent, left steps back
+        {
+            std::vector<int> picked, scaled;
+            options->set_resolution({"Native (2560 x 1440)", "1280 x 720", "1920 x 1080"}, 0, [&](int i) { picked.push_back(i); });
+            options->set_resolution_scale(100, 50, 200, 5, [&](int percent) { scaled.push_back(percent); });
+            open_entry(2);
+            print_shown("in Video Settings (resolution)");
+            check(has(u"Resolution Scale") && has(u"Native (2560 x 1440)") && has(u"100%"),
+                  "Video Settings lists Resolution (Native) and Resolution Scale (100%)");
+            for (int k = 0; k < 24 && picked.empty(); ++k) { press(assets::FeInput::right); if (picked.empty()) { press(assets::FeInput::left); press(assets::FeInput::down); } }
+            check(picked.size() == 1 && picked[0] == 1 && options->resolution_index() == 1, "right on Resolution picks 1280 x 720");
+            press(assets::FeInput::down);
+            press(assets::FeInput::right);
+            check(scaled.size() == 1 && scaled[0] == 105 && options->resolution_scale() == 105, "right on Resolution Scale steps it to 105%");
+            press(assets::FeInput::left);
+            check(scaled.size() == 2 && scaled[1] == 100, "left steps it back to 100%");
         }
 
         // ---- Enabled: switching a mod off on its page

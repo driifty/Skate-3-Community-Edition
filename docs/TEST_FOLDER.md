@@ -51,7 +51,7 @@ The game reads only this folder: nothing in it uses the repository, so it plays 
    (research/DEV_SETUP.md Tier 3: `private/`, `work/`); a clean clone has none, so they are read from the local checkout it
    was cloned from (a git remote that is a folder on this PC with a `private/` folder: here `skate 3 cpp`, remote `cpp`),
    or from `--source-root CHECKOUT`.
-3. **The launcher**: `launcher/build.bat onefile` (its patch-runtime DLL, the UI, its tests, PyInstaller with
+3. **The launcher**: `launcher/build.bat onefile` (the UI, its tests, PyInstaller with
    `launcher_onefile.spec`) into `launcher/dist/launcher.exe`, then copied to `OUT\launcher.exe`. (`build.bat` alone still
    makes the portable two-exe launcher folder, `launcher.spec`.)
 4. **The stamp**: `OUT\gamedata\sce-build.json`.
@@ -83,5 +83,5 @@ launcher\.venv\Scripts\python -m pip install -r launcher\requirements.txt
 
 `launcher/README.md` "Supported executables": a Community Edition build is verified against `gamedata\sce-build.json` (or
 an older folder's `sce-build.json` beside the exe); nothing is staged into its folder (the game's mods are built in and
-switched in `gamedata\config.ini`); the recomp build's `.cea` patch mods are reported as not applied. The launcher's
+switched in `gamedata\config.ini`); the recomp build is only started (its `.cea` patch mods were removed 2026-12-09). The launcher's
 paths: `launcher/backend/game_folder.py`, `paths.py` (its own state in `gamedata\launcher` when the folder has `gamedata\`).

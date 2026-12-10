@@ -1239,6 +1239,16 @@ function h_join_CDDBC4FEB37B7AB5(self, message, vars, ...)
     h_CDDBC4FEB37B7AB5(self, message, vars, ...)
 end
 
+-- CE time limit (HOST, user 2026-12-09): a 1-Up held for a joiner that the server did not load again; the game calls this at
+-- the same round tick on every console that held, and setup_run sets its run up as its stateenter would have.
+function pc_one_up_unhold(self, state, vars)
+    if state ~= "setup_run" then
+        return false
+    end
+    h_CDDBC4FEB37B7AB5(self, {}, vars)
+    return true
+end
+
 function h_join_05E32F9BB8DEF2DD(self, message, vars, ...)
     if Online.HasCarry() == true then
         ChangeState("setup_challenge")

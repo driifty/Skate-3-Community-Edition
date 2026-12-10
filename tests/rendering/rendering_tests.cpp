@@ -476,6 +476,18 @@ void test_render_resolution() {
     require(assets::apt_screen_edge_offset() == 0.0, "Menus keep the 16:9 layout on 21:9");
     assets::set_apt_screen({1920, 1080});
     require(assets::apt_screen_edge_offset() == 0.0, "Edge offset 0 at any 16:9 size");
+    // ==== 16:9 HUD Area ==== (Movable HUD) on: the HUD takes the menus' rule; off: the widescreen fix's. A 1600x900 window maximised on
+    // a 2560x1440 monitor (about 2560x1369 inside) moves the HUD 28 units out without it.
+    assets::set_apt_screen({2560, 1369});
+    require(assets::apt_hud_edge_offset() == -28.0, "A maximised window (2560x1369): the widescreen fix's HUD offset is -28");
+    assets::set_apt_hud_16_9(true);
+    require(assets::apt_hud_edge_offset() == 0.0, "16:9 HUD Area: 0 on the maximised window");
+    assets::set_apt_screen({1706, 720});
+    require(assets::apt_hud_edge_offset() == 0.0 && assets::apt_screen_edge_offset() == 0.0, "16:9 HUD Area: the 16:9 layout on 21:9");
+    assets::set_apt_screen({960, 720});
+    require(assets::apt_hud_edge_offset() == 136.0, "16:9 HUD Area: TU3's own offset below 16:9");
+    assets::set_apt_hud_16_9(false);
+    assets::set_apt_screen({1920, 1080});
     // TimerHUD text (GetTimeFromFloat 82663BC0 ceil, BuildTimeFormatString 8290EB38: the seconds field is 2 wide).
     require(assets::timer_hud_text(20.f) == "20" && assets::timer_hud_text(1.2f) == "02" && assets::timer_hud_text(9.f) == "09",
             "Timer seconds always print 2 digits");
@@ -492,6 +504,22 @@ void test_render_resolution() {
     }
     const RenderResolution fixed{Mode::fixed, {2560, 1440}};
     require(internal_extent(fixed, {1280, 720}).width == 2560, "Fixed mode renders at its own size");
+    { // ==== resolution ==== the scale on the native or the picked size, even sides, 64..16384
+        RenderResolution half = native;
+        half.scale = .5f;
+        require(internal_extent(half, {2560, 1440}).width == 1280 && internal_extent(half, {2560, 1440}).height == 720, "50 % of native 1440p is 720p");
+        RenderResolution twice = fixed;
+        twice.scale = 2.f;
+        require(internal_extent(twice, {1280, 720}).width == 5120 && internal_extent(twice, {1280, 720}).height == 2880, "200 % of a picked 1440p");
+        RenderResolution odd = native;
+        odd.scale = .55f;
+        const Extent e = internal_extent(odd, {1366, 768});
+        require(e.width % 2 == 0 && e.height % 2 == 0 && e.width == 752 && e.height == 422, "a scaled side is rounded to even");
+        RenderResolution tiny = native;
+        tiny.scale = .5f;
+        require(internal_extent(tiny, {100, 100}).width == 64, "a scaled side is at least 64");
+        require(internal_extent(half, {0, 900}).width == 0, "a zero-size output still pauses with a scale");
+    }
     require(internal_extent(native, {0, 900}).width == 0 && internal_extent(native, {1600, 0}).height == 0,
             "Zero-size output pauses rendering");
 

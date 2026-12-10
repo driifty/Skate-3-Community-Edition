@@ -137,6 +137,28 @@ add_custom_command(
   VERBATIM)
 add_custom_target(skate3_christmas_pack DEPENDS "${CMAKE_BINARY_DIR}/Christmas.sce")
 add_dependencies(skate3_deck_viewer skate3_christmas_pack)
+# ==== custom challenges ==== The Smokey's Challenges pack (research/modding/CUSTOM_CHALLENGES.md, docs/MODDING.md "Custom Challenges"): a plain
+# .sce mod (type "challenges") with the comp menu's 1-Up sessions (assets/mods/smokeys-challenges/mod/challenges.json, made by
+# tools/comp_sessions/import_comp_menu.py). Zipped to ${CMAKE_BINARY_DIR}/Smokeys Challenges.sce and copied beside the exe
+# (challenges\smokeys-challenges, which a run without --challenges-dir reads), as the Christmas pack.
+set(_smokeys_challenges_pack "${CMAKE_BINARY_DIR}/smokeys_challenges_pack")
+set(_smokeys_challenges_info "${CMAKE_SOURCE_DIR}/assets/mods/smokeys-challenges/info.json" "${CMAKE_SOURCE_DIR}/assets/mods/smokeys-challenges/thumb.png")
+set(_smokeys_challenges_data "${CMAKE_SOURCE_DIR}/assets/mods/smokeys-challenges/mod/challenges.json")
+file(MAKE_DIRECTORY "${_smokeys_challenges_pack}")
+add_custom_command(
+  OUTPUT "${CMAKE_BINARY_DIR}/Smokeys Challenges.sce"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${_smokeys_challenges_pack}/mod"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_smokeys_challenges_info} "${_smokeys_challenges_pack}"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_smokeys_challenges_data}" "${_smokeys_challenges_pack}/mod/challenges.json"
+  COMMAND "${CMAKE_COMMAND}" -E rm -f "${CMAKE_BINARY_DIR}/Smokeys Challenges.sce"
+  COMMAND "${CMAKE_COMMAND}" -E tar cf "${CMAKE_BINARY_DIR}/Smokeys Challenges.sce" --format=zip info.json thumb.png mod
+  COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_smokeys_challenges_pack}" "${_weather_exe_dir}/challenges/smokeys-challenges"
+  WORKING_DIRECTORY "${_smokeys_challenges_pack}"
+  DEPENDS ${_smokeys_challenges_info} "${_smokeys_challenges_data}"
+  COMMENT "The Smokey's Challenges pack -> Smokeys Challenges.sce"
+  VERBATIM)
+add_custom_target(skate3_smokeys_challenges_pack DEPENDS "${CMAKE_BINARY_DIR}/Smokeys Challenges.sce")
+add_dependencies(skate3_deck_viewer skate3_smokeys_challenges_pack)
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_debug_viewer skate3_core skate3_anim_host skate3_pad_input skate3_modding Xinput9_1_0 winmm comctl32 shell32)
 target_link_libraries(skate3_deck_viewer PRIVATE skate3_online_release) # ==== online ==== (online/, online_play.hpp)
 # ==== dev setup ==== the stock tree and profiles the game builds from the retail db.big / miscload.big (research/DEV_SETUP.md)
@@ -321,6 +343,13 @@ target_link_libraries(skate3_other_settings_tests PRIVATE skate3_assets)
 add_test(NAME other_settings COMMAND skate3_other_settings_tests)
 # ==== Party Play setup ==== the one settings page after the Challenge Map pick (assets party_play_setup.hpp): rows, cursor, limits,
 # Start, Better Party Play's saved keys, the picks kept for Change Settings.
+# ==== custom challenges ==== challenge_packs.hpp: the packs' challenges.json, their folders, and the Smokey's Challenges pack's 179 sessions
+add_executable(skate3_challenge_packs_tests challenge_packs_tests.cpp)
+target_compile_features(skate3_challenge_packs_tests PRIVATE cxx_std_20)
+target_link_libraries(skate3_challenge_packs_tests PRIVATE skate3_replay_studio skate3_assets)
+target_compile_definitions(skate3_challenge_packs_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+add_test(NAME challenge_packs COMMAND skate3_challenge_packs_tests "${CMAKE_SOURCE_DIR}/assets/mods/smokeys-challenges")
+set_tests_properties(challenge_packs PROPERTIES PASS_REGULAR_EXPRESSION "ALL PASSED")
 add_executable(skate3_party_play_setup_tests party_play_setup_tests.cpp)
 target_compile_features(skate3_party_play_setup_tests PRIVATE cxx_std_20)
 target_link_libraries(skate3_party_play_setup_tests PRIVATE skate3_assets)

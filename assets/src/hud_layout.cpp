@@ -43,6 +43,8 @@ constexpr Movie kMovies[] = {
     {"hud2/hudabd.apt", HudElement::skate_column},         {"hud2/homscoring.apt", HudElement::hom_score},
     {"hud2/hud_online_eventlog2.apt", HudElement::event_log}, {"hud2/hudonlinevoting.apt", HudElement::voting},
     {"main/chyron.apt", HudElement::music_display},
+    {"hudcomponents/trickdisplay.apt", HudElement::trick_display}, // ==== HUD Style ==== Skate 1's trick display and timer
+    {"hudcomponents/timerhud.apt", HudElement::timer},
 };
 
 struct State {
@@ -99,14 +101,21 @@ float hud_view_width() {
     return screen.width && screen.height ? 720.f * static_cast<float>(screen.width) / static_cast<float>(screen.height) : 1280.f;
 }
 
+std::array<float, 2> hud_area() {
+    const float w = hud_view_width();
+    if (!apt_hud_16_9() || w <= 1280.f) return {0.f, w};
+    return {(w - 1280.f) * .5f, 1280.f};
+}
+
 std::array<float, 4> hud_retail_box(HudElement e) {
     const auto& info = hud_element_info(e);
     auto box = info.box;
     const float w = hud_view_width();
     const float edge = static_cast<float>(apt_hud_edge_offset());
+    const auto area = hud_area();
     switch (info.side) {
-    case -2: break;                                                   // a fixed distance from the left edge
-    case 2: box[0] += w - 1280.f; break;                              // ... from the right edge
+    case -2: box[0] += area[0]; break;                                // a fixed distance from the left edge (of the HUD's area)
+    case 2: box[0] += area[0] + area[1] - 1280.f; break;              // ... from the right edge
     case -1: box[0] += (w - 1280.f) * .5f + edge; break;              // the stage, centred; the movie adds the edge offset
     case 1: box[0] += (w - 1280.f) * .5f - edge; break;              // ... or takes it away
     default: box[0] += (w - 1280.f) * .5f; break;
@@ -124,6 +133,13 @@ void place_hud_vertices(HudElement e, std::vector<render::UiVertex>& vertices, s
     if (first >= vertices.size()) return;
     auto& s = state();
     const float w = hud_view_width();
+    // ==== 16:9 HUD Area ==== the game's own drawing at a screen edge (the FPS counter, the controller cam) goes to the area's edge: that
+    // is its retail place now (the box noted below and the placement start from it)
+    if (const int side = hud_element_info(e).side; side == -2 || side == 2)
+        if (const auto area = hud_area(); area[0] > 0.f) {
+            const float dx = (side < 0 ? area[0] : -area[0]) * 2.f / w; // clip units
+            for (std::size_t i = first; i < vertices.size(); ++i) vertices[i].position[0] += dx;
+        }
     // the box it covers (what shows: alpha above 2 %); a whole-screen shape (a dimmer, a movie's empty backing) is not its box
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
     for (std::size_t i = first; i < vertices.size(); ++i) {

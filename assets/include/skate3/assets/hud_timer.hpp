@@ -39,8 +39,11 @@ public:
     AptValue global(std::string_view) override;
     AptValue get(const AptValue&, std::string_view) override;
     AptValue invoke(const AptValue&, std::string_view, std::span<const AptValue>) override;
+    bool skate1() const { return skate1_; } // ==== HUD Style ==== Skate 1's timerhud
 private:
     void state(int);
+    void skate1_show(bool);
+    bool skate1_ = false;
     std::shared_ptr<const AptMovieContext> movie_;
     std::unique_ptr<AptPlayer> player_;
     AptValue screen_;

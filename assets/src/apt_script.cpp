@@ -792,6 +792,10 @@ AptValue AptScript::execute(const AptMovieContext& movie, std::size_t start, std
         if (index >= constants.size()) return {};
         const auto& c = constants[index];
         if (c.kind == AptConstant::Kind::number) return AptValue::of(c.number);
+        if (c.kind == AptConstant::Kind::reg) { // ==== HUD Style ==== Skate 1's Push of a register
+            const auto r = static_cast<std::size_t>(c.number);
+            return r < f.registers.size() ? f.registers[r] : AptValue{};
+        }
         return AptValue::of(c.text);
     };
     auto dict = [&](std::size_t index) { return index < f.dictionary.size() ? f.dictionary[index] : std::string(); };

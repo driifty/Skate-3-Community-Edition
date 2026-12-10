@@ -70,7 +70,7 @@ def start_fake_game(services: Services, tmp_path: Path, monkeypatch, steps: list
     game = services.launcher
     clock = [1000.0]
     monkeypatch.setattr(game, "verify", lambda: VerificationResult(str(exe), True, kind="community", build_id="1"))
-    monkeypatch.setattr(game.runtime, "prepare", lambda *a: RuntimePreparation("default", (), 0, False))
+    monkeypatch.setattr(game.runtime, "prepare", lambda *a: RuntimePreparation("default"))
     monkeypatch.setattr(launcher_module.subprocess, "Popen", lambda *a, **k: FakeGame(clock, steps))
     game.clock = lambda: clock[0]
     exited = threading.Event()

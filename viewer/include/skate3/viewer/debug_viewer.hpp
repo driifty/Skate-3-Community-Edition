@@ -400,6 +400,9 @@ public:
     // Presentation bounds only (e.g. placing the CAS preview on its set floor).
     std::optional<float> character_pose_min_y(const std::vector<render::Mat4>&) const;
     std::optional<float> board_pose_min_y(const render::TransformSnapshot&) const;
+    // Diagnostic (deck viewer --foot-ik-trace): the drawn shoes against the drawn deck. Per shoe (left, right), the smallest height
+    // in metres of its ankle-weighted and toe-weighted vertices over the deck's top surface below them; 9 = not over the deck.
+    std::optional<std::array<std::array<float, 2>, 2>> sole_deck_gaps(const std::vector<render::Mat4>&, const render::TransformSnapshot&) const;
     std::optional<render::Mat4> board_root_bind() const;
     std::optional<std::uint32_t> followed() const;
     const render::FreeFlyCamera& camera() const;
@@ -524,6 +527,10 @@ public:
     // ==== vsync switch ==== the renderer's present mode from the next frame on (VulkanRenderer::set_vsync).
     void set_vsync(bool on);
     bool vsync() const;
+    // ==== resolution ==== (Video Settings > Resolution / Resolution Scale) the size the game draws at from the next frame on, kept for
+    // the next maps' renderers too; and the window's own size (0 x 0 before the first swapchain).
+    void set_render_resolution(const render::RenderResolution&);
+    std::array<std::uint32_t, 2> output_size() const;
     std::uint32_t msaa_samples() const;
     std::uint32_t max_msaa_samples() const;
     static bool renderer_has_msaa(const std::shared_ptr<void>& carried, std::uint32_t requested);

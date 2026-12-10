@@ -5017,6 +5017,62 @@ std::optional<float> DebugViewer::board_pose_min_y(const TransformSnapshot& snap
     for(const auto& vertex:vertices)if(!minimum||vertex.position[1]<*minimum)minimum=vertex.position[1];
     return minimum;
 }
+std::optional<std::array<std::array<float, 2>, 2>> DebugViewer::sole_deck_gaps(const std::vector<Mat4>& joints, const TransformSnapshot& snapshot) const {
+    const auto& board = impl_->rigid_board; const auto& character = impl_->character;
+    if (!board || !board->board_rig || !board->skin || !character || !character->skin || joints.size() != character->skin->joint_names.size()) return {};
+    const auto id = impl_->options.board_part_body_ids[6];
+    const auto part = std::find_if(snapshot.bodies.begin(), snapshot.bodies.end(), [&](const auto& b) { return b.stable_id == id; });
+    if (part == snapshot.bodies.end()) return {};
+    Mat4 deck = skater_view_projection(Mat4{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}, *part, snapshot.conventions.quaternion_order, 1.f);
+    const float c = std::cos(impl_->board_wobble_tilt), s = std::sin(impl_->board_wobble_tilt); // the draw's deck wobble
+    deck = multiply(deck, Mat4{c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1});
+    for (unsigned r = 0; r < 3; ++r) deck[12 + r] += deck[4 + r] * impl_->board_wobble_squish;
+    const auto main_joint = [](const assets::SkaterModel& m, std::size_t v) {
+        const auto& w = m.skin->weights[v];
+        return m.skin->joints[v][static_cast<std::size_t>(std::max_element(w.begin(), w.end()) - w.begin())]; };
+    // The deck's top surface in its body space (its skin pose is the body pose), 1 cm cells.
+    constexpr int kX = 25, kZ = 91;
+    static std::vector<float> top;
+    static const void* top_of = nullptr;
+    const bool same = std::exchange(top_of, static_cast<const void*>(board->vertices.data())) == board->vertices.data();
+    if (!same) top.assign(kX * kZ, -9.f);
+    for (std::size_t i = 0; !same && i + 2 < board->indices.size(); i += 3) {
+        const std::array<std::uint32_t, 3> t{board->indices[i], board->indices[i + 1], board->indices[i + 2]};
+        if (std::max({t[0], t[1], t[2]}) >= board->vertices.size()) continue; // the skater's triangles follow the board's
+        if (main_joint(*board, t[0]) != 6 || main_joint(*board, t[1]) != 6 || main_joint(*board, t[2]) != 6) continue;
+        const auto& a = board->vertices[t[0]].position; const auto& b = board->vertices[t[1]].position; const auto& d = board->vertices[t[2]].position;
+        const float area = (b[0] - a[0]) * (d[2] - a[2]) - (d[0] - a[0]) * (b[2] - a[2]);
+        if (std::fabs(area) < 1.e-9f) continue;
+        for (int x = 0; x < kX; ++x) for (int z = 0; z < kZ; ++z) {
+            const float px = (x - kX / 2) * .01f, pz = (z - kZ / 2) * .01f;
+            const float v = ((px - a[0]) * (d[2] - a[2]) - (d[0] - a[0]) * (pz - a[2])) / area;
+            const float w = ((b[0] - a[0]) * (pz - a[2]) - (px - a[0]) * (b[2] - a[2])) / area;
+            if (v < 0.f || w < 0.f || v + w > 1.f) continue;
+            auto& y = top[static_cast<std::size_t>(x * kZ + z)];
+            y = std::max(y, a[1] + v * (b[1] - a[1]) + w * (d[1] - a[1]));
+        }
+    }
+    std::array<std::array<float, 2>, 2> gaps{{{9.f, 9.f}, {9.f, 9.f}}};
+    const auto skinned = skin_character_vertices(*character, joints);
+    std::vector<int> slot(joints.size(), -1); // left ankle, left toe, right ankle, right toe
+    for (std::size_t j = 0; j < slot.size(); ++j) {
+        std::string n = character->skin->joint_names[j];
+        for (auto& ch : n) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        const std::array<std::string_view, 4> names{"leftfoot", "lefttoebase", "rightfoot", "righttoebase"};
+        for (int k = 0; k < 4; ++k) if (n == names[static_cast<std::size_t>(k)]) slot[j] = k;
+    }
+    for (std::size_t i = 0; i < skinned.size(); ++i) {
+        const int k = slot[main_joint(*character, i)];
+        if (k < 0) continue;
+        std::array<float, 3> p{};
+        for (unsigned axis = 0; axis < 3; ++axis) for (unsigned r = 0; r < 3; ++r) p[axis] += deck[axis * 4 + r] * (skinned[i].position[r] - deck[12 + r]);
+        const int x = static_cast<int>(std::lround(p[0] * 100.f)) + kX / 2, z = static_cast<int>(std::lround(p[2] * 100.f)) + kZ / 2;
+        if (x < 0 || x >= kX || z < 0 || z >= kZ || top[static_cast<std::size_t>(x * kZ + z)] < -8.f) continue;
+        auto& gap = gaps[static_cast<std::size_t>(k / 2)][static_cast<std::size_t>(k % 2)];
+        gap = std::min(gap, p[1] - top[static_cast<std::size_t>(x * kZ + z)]);
+    }
+    return gaps;
+}
 std::optional<Mat4> DebugViewer::board_root_bind() const {
     if(!impl_->rigid_board||!impl_->rigid_board->board_rig)return {};
     return impl_->rigid_board->board_rig->bind[6];
@@ -5108,6 +5164,13 @@ void DebugViewer::set_vsync(bool on) { // ==== vsync switch ====
     if (impl_->renderer) impl_->renderer->set_vsync(on);
 }
 bool DebugViewer::vsync() const { return impl_->renderer ? impl_->renderer->vsync() : impl_->options.vsync; }
+void DebugViewer::set_render_resolution(const render::RenderResolution& r) { // ==== resolution ====
+    impl_->options.resolution = r;
+    if (impl_->renderer) impl_->renderer->set_resolution(r);
+}
+std::array<std::uint32_t, 2> DebugViewer::output_size() const {
+    return impl_->renderer ? std::array<std::uint32_t, 2>{impl_->renderer->width(), impl_->renderer->height()} : std::array<std::uint32_t, 2>{};
+}
 std::uint32_t DebugViewer::msaa_samples() const { return impl_->renderer ? impl_->renderer->msaa_samples() : 1u; }
 std::uint32_t DebugViewer::max_msaa_samples() const { return impl_->renderer ? impl_->renderer->max_msaa_samples() : 1u; }
 bool DebugViewer::renderer_has_msaa(const std::shared_ptr<void>& carried, std::uint32_t requested) {

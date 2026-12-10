@@ -615,11 +615,11 @@ int main(int argc, char** argv) {
                 game.context = &ctx;
                 register_challenge_natives(rt, game, ctx);
                 int runs = 0;
-                bool parked = false;
+                bool parked = false, unheld = false;
                 rt.add_native("Online", "RoundLock", [](ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::number(0)}; });
                 rt.add_native("Online", "HasCarry", [](ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::boolean(false)}; });
                 rt.add_native("Online", "TakeCarry", [](ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {}; });
-                rt.add_native("Online", "OneUpHold", [&](ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::number(parked ? 1 : runs >= 4 ? 2 : 0)}; });
+                rt.add_native("Online", "OneUpHold", [&](ChallengeRuntime&, std::span<const V>) -> std::vector<V> { return {V::number(parked ? 1 : runs >= 4 && !unheld ? 2 : 0)}; });
                 rt.add_native("Online", "OneUpCarry", [&](ChallengeRuntime&, std::span<const V> args) -> std::vector<V> {
                     if (!args.empty()) captured = online_challenge::one_up_carry_from_script(args[0], 3);
                     parked = captured.has_value();
@@ -659,6 +659,24 @@ int main(int argc, char** argv) {
                           << (captured->leader ? std::to_string(captured->leader->first) + " on " + std::to_string(captured->leader->second) : std::string("none")) << '\n';
                 if (state != "setup_run" || changes_while_held != 0) fail("the 1-Up did not hold in setup_run");
                 if (captured->players.size() != 3) fail("the state has not a row for each of the three players");
+                // ==== CE 1-Up time limits ==== the server never loads it again: the game's hold limit calls pc_one_up_unhold, and
+                // setup_run sets the run up as its stateenter would have (the hold reads 0 from then on: the joiner waits).
+                if (state == "setup_run") {
+                    parked = false;
+                    unheld = true;
+                    const auto taken = rt.call_with_tables("pc_one_up_unhold", rt.state());
+                    std::string after = rt.state();
+                    for (int f = held_from + frames_held; f < held_from + frames_held + 900 && after == "setup_run"; ++f) {
+                        game.frame(rt, f);
+                        rt.tick();
+                        game.take_log();
+                        after = rt.state();
+                    }
+                    for (const auto& l : rt.take_log())
+                        if (l.starts_with("ERROR") || l.starts_with("MISSING")) { std::cout << "  [unhold] " << l << '\n'; ++bad; }
+                    std::cout << "ONE_UP_JOIN unheld: " << (taken && taken->truthy() ? "taken" : "not taken") << ", setup_run -> " << after << '\n';
+                    if (!taken || !taken->truthy() || after == "setup_run") fail("the 1-Up did not go on from its hold (pc_one_up_unhold)");
+                }
             }
             // ---- the wire, for the table with the player who joined
             const std::vector<std::uint64_t> before{10, 20, 30}, after{10, 20, 30, 40};

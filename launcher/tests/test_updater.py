@@ -138,6 +138,42 @@ def test_plan_update_cases():
     assert plan_update(releases, {LAUNCHER_NAME: sha(b"L1"), GAME_NAME: sha(b"G1")}, skipped_tag="v2", force=True).status == "update"
     assert plan_update(releases, {GAME_NAME: sha(b"G1")}).files == (GAME_NAME,)  # python main.py: the launcher is not managed
     assert plan_update([], {}).status == "none"
+    unsigned = parse_releases([old, api_release("v3", "333333", "2026-12-09T00:00:00Z", b"L3", b"G3", signed="none")[0]])
+    assert plan_update(unsigned, {LAUNCHER_NAME: sha(b"L1"), GAME_NAME: sha(b"G1")}).status == "unsigned"
+    assert plan_update(unsigned, {LAUNCHER_NAME: sha(b"dev"), GAME_NAME: sha(b"dev")}, force=True).status == "unsigned"
+    assert plan_update(unsigned, {LAUNCHER_NAME: sha(b"L3"), GAME_NAME: sha(b"G3")}).status == "current"
+
+
+def test_github_game_name_becomes_skate_3_exe(tmp_path: Path):
+    """GitHub serves skate 3.exe as skate.3.exe: the launcher makes it the folder's skate 3.exe (backend/game_folder.py)."""
+    import os
+    from backend.game_folder import take_github_game_name
+    from backend.paths import AppPaths
+
+    def downloaded(folder: Path, build: str, mtime: float) -> Path:
+        exe = make_packed_game(folder / "dl", build).rename(folder / "skate.3.exe")
+        os.utime(exe, (mtime, mtime))
+        return exe
+
+    fresh = tmp_path / "fresh"  # launcher.exe + skate.3.exe straight from the release page
+    fresh.mkdir(); (fresh / LAUNCHER_NAME).write_bytes(b"launcher")
+    new = downloaded(fresh, "222222", 2_000_000_000).read_bytes()
+    assert take_github_game_name(fresh) == "renamed" and (fresh / GAME_NAME).read_bytes() == new and not (fresh / "skate.3.exe").exists()
+    assert take_github_game_name(fresh) == ""
+
+    old_folder = tmp_path / "old"  # an older folder the two downloaded exes were copied into
+    old = make_packed_game(old_folder, "111111")
+    os.utime(old, (1_000_000_000, 1_000_000_000))
+    new = downloaded(old_folder, "222222", 2_000_000_000).read_bytes()
+    assert AppPaths.discover(old_folder).root == old_folder.resolve()  # the launcher's start does it
+    assert old.read_bytes() == new and not (old_folder / "skate.3.exe").exists() and verify_executable(old).build_id == "222222"
+
+    stale = downloaded(old_folder, "000000", 500_000_000)  # older than skate 3.exe: left alone
+    assert take_github_game_name(old_folder) == "" and stale.is_file() and old.read_bytes() == new
+    stale.unlink()
+    (old_folder / "skate.3.exe").write_bytes(b"not the game")  # newer, but not a playtest exe: left alone
+    os.utime(old_folder / "skate.3.exe", (3_000_000_000, 3_000_000_000))
+    assert take_github_game_name(old_folder) == "" and old.read_bytes() == new
 
 
 def test_check_uses_etag_cache_and_launch_throttle(services):
@@ -215,8 +251,10 @@ def test_signature_in_notes_and_refusals(services):
 
     unsigned, unsigned_files = api_release("v.0.2.0", "222222", "2026-12-08T00:00:00Z", b"new launcher", new_game, signed="none")
     updater = updater_for(services, FakeHttp([releases[0], unsigned], {**files, **unsigned_files}, etag='"e2"'), launcher)
+    result = updater.check(force=True)
+    assert result.status == "unsigned" and result.latest.tag == "v.0.2.0"  # not offered: it could not be installed
     with pytest.raises(UpdateError) as error:
-        updater.download(updater.check())
+        updater.download(result)
     assert error.value.kind == "unsigned"
 
     other_key = Updater(services.paths.root, services.paths.data, services.settings, launcher, FakeHttp(releases, files, etag='"e3"'),

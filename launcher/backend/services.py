@@ -44,4 +44,4 @@ class Services:
     def launch_snapshot(self, profile_id: str | None = None) -> dict[str, object]:
         profile = self.profiles.get(profile_id or self.settings.get("active_profile"))
         installed = self.mods.list()
-        return {"schema_version": 1, "profile": profile.id, "mods": [installed[mid].to_dict() for mid in profile.enabled_mods if mid in installed], "runtime_capabilities": ["memory-patch-cea-v1", "cosmetics-texture-v1"]}
+        return {"schema_version": 1, "profile": profile.id, "mods": [installed[mid].to_dict() for mid in profile.enabled_mods if mid in installed], "runtime_capabilities": ["cosmetics-texture-v1"]}

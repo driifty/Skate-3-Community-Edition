@@ -4,12 +4,16 @@ from __future__ import annotations
 import hashlib
 import json
 import struct
+import zipfile
 from pathlib import Path
 
+import pytest
+
+from backend.errors import ValidationError
 from backend.services import Services
 from backend.verification import (BUILD_STAMP_NAME, BUNDLED_GAME_NAME, KIND_COMMUNITY, PACK_TRAILER_MAGIC, read_build_stamp,
                                   read_pack_build, verify_executable, write_build_stamp)
-from test_patch_runtime import make_patch_sce
+from conftest import PNG
 
 
 def make_game(folder: Path, payload: bytes = b"community-build") -> Path:
@@ -90,12 +94,22 @@ def test_a_damaged_pack_does_not_verify(tmp_path: Path) -> None:
 
 
 def test_community_build_stages_nothing(services: Services, tmp_path: Path) -> None:
-    services.mods.install(make_patch_sce(tmp_path / "patch.sce"))
-    services.mods.set_enabled("patch_mod", "default", True)
     game = make_game(tmp_path / "game")
     result = services.runtime.prepare(game, "default", KIND_COMMUNITY)
-    assert result.patch_files == 0 and not result.proxy_installed and result.not_applied == ("patch_mod",)
+    assert result.cosmetic_mods == () and result.plugin_mods == ()
     assert not (game.parent / "XInput1_4.dll").exists() and not (game.parent / "Mods").exists()
+
+
+def test_patch_mods_are_refused(services: Services, tmp_path: Path) -> None:
+    # .cea memory patches were for the old recomp exe; their runtime was removed 2026-12-09
+    package = tmp_path / "patch.sce"
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("info.json", json.dumps({"id": "patch_mod", "name": "Patch Mod", "version": "1.0.0", "type": "patch",
+                                                  "dependencies": [], "conflicts": []}))
+        archive.writestr("thumb.png", PNG)
+        archive.writestr("mod/patches/gameplay.cea", "[ENABLE]\n[DISABLE]\n")
+    with pytest.raises(ValidationError, match="no longer supported"):
+        services.mods.install(package)
 
 
 def test_launcher_adopts_the_game_beside_it(tmp_path: Path) -> None:

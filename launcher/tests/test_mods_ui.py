@@ -57,6 +57,10 @@ CONFIG = """max_fps = 300
 graphics_overhaul = on
 # Media Controls: the game's music controls play your own music.
 media_controls = off
+# Clean Replays: unlisted in the game, so no card (UNLISTED_BUILTIN_MODS).
+clean_replays = on
+# Skater Trail: taken out of the game; an older config.ini still has it until the game's next start.
+skater_trail = off
 """
 
 
@@ -152,3 +156,33 @@ def test_grid_cards_share_out_the_row_and_list_rows_fill_it(qtbot, services, tmp
     rects = [view.visualRect(view.model().index(i, 0)) for i in range(3)]
     assert rects[0].left() == rects[1].left() and rects[0].bottom() < rects[1].top() + 1
     assert rects[0].width() > view.viewport().width() * 0.9
+
+
+def test_hud_options_is_one_card_with_a_switch_for_each(qtbot, services, tmp_path, monkeypatch) -> None:
+    # the game lists HUD Colours, HUD Style and Movable HUD as one card, HUD Options (user, 2026-12-09: "Group them")
+    from gui.main_window import HUD_OPTIONS_ID
+    from gui.mod_cards import ROLE_SUBTITLE
+    from gui.widgets import ToggleSwitch
+    monkeypatch.setitem(globals(), "CONFIG", CONFIG + "# HUD Colours: recolour the HUD.\nhud_colours = on\n"
+                        "# HUD Style: Skate 3's, 2's or 1's HUD.\nhud_style = on\n# Movable HUD: move the HUD.\nmovable_hud = off\n")
+    window = _game_window(qtbot, services, tmp_path, monkeypatch)
+    view = window.ui.modList
+    assert _ids(window) == ["builtin:graphics_overhaul", "builtin:media_controls", HUD_OPTIONS_ID, "quick_toggle"]
+    card = view.item(2)
+    assert card.text() == "HUD Options" and card.data(ROLE_SUBTITLE).endswith("2 of 3 on")
+    assert not card.flags() & Qt.ItemIsUserCheckable  # no switch of its own
+    qtbot.mouseClick(view.viewport(), Qt.LeftButton, pos=view.visualRect(view.model().index(2, 0)).center())
+    assert window.selected_mod == HUD_OPTIONS_ID and window.ui.detailTitle.text() == "HUD Options"
+    assert not window.hud_options_box.isHidden() and window.ui.toggleModButton.isHidden() and window.ui.removeModButton.isHidden()
+    switches = {s.objectName(): s for s in window.hud_options_box.findChildren(ToggleSwitch) if not s.isHidden()}
+    assert sorted(switches) == ["hudOptionsSwitch_hud_colours", "hudOptionsSwitch_hud_style", "hudOptionsSwitch_movable_hud"]
+    assert switches["hudOptionsSwitch_hud_colours"].isChecked() and not switches["hudOptionsSwitch_movable_hud"].isChecked()
+    switches["hudOptionsSwitch_movable_hud"].click()
+    config = tmp_path / "game" / "gamedata" / "config.ini"
+    qtbot.waitUntil(lambda: "movable_hud = on" in config.read_text(encoding="utf-8"), timeout=2000)
+    qtbot.waitUntil(lambda: view.item(2).data(ROLE_SUBTITLE).endswith("3 of 3 on"), timeout=2000)
+    assert window.selected_mod == HUD_OPTIONS_ID  # still open, its switches built again
+    window.ui.modSearch.setText("movable"); assert _ids(window) == [HUD_OPTIONS_ID]
+    window.ui.modSearch.setText("")
+    qtbot.mouseClick(view.viewport(), Qt.LeftButton, pos=view.visualRect(view.model().index(0, 0)).center())
+    assert window.hud_options_box.isHidden() and not window.ui.toggleModButton.isHidden()

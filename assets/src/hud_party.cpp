@@ -62,6 +62,10 @@ AptValue HudDpoScreen::global(std::string_view name) {
     return RetailScreen::global(name);
 }
 std::optional<AptValue> HudDpoScreen::native(std::string_view object, std::string_view method, std::span<const AptValue>) {
+    // ==== HUD Style ==== Skate 2's dpo: the leaderboard's player count (its high / low place) and the challenge's mini icon by name
+    // (Skate 3 hands the icon over in DPO_GetParams; "nochallenge" = none)
+    if (object == "Game" && method == "GetActiveChallengeIconName") return AptValue::of(std::string("nochallenge"));
+    if (object == "HUDComponents" && method == "Leaderboard_GetNumPlayers") return AptValue::of(leaderboard_players ? leaderboard_players() : 0);
     if (object != "HUDComponents") return std::nullopt;
     if (method == "DPO_GetParams")
         return array({AptValue::of(data_.text_a), AptValue::of(data_.text_b), AptValue::of(data_.title), AptValue::of(data_.icon), AptValue::of(data_.highlight)});

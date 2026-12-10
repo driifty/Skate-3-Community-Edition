@@ -251,7 +251,10 @@ mod as it's pretty big performance tank" (Graphics Overhaul). Section 8 has the 
   (2 workers, below-normal priority) once the mask has held 90 frames, the base set drawing meanwhile. Up to 8 sets kept while
   the map pipeline layout lives (when they are full, the set used longest ago goes, the GPU waiting once);
   `local/cache/map-variants.txt` lists the masks used, and the next run compiles the three most recent first, from the pipeline
-  cache (45-90 ms a set). The Water section's parts are mask bits too (OFF_OCEAN .. OFF_CREST, research/WATER.md 7c). A cold compile of a set takes ~16-29 s of two threads (the driver reads the whole
+  cache (45-90 ms a set). The Water section's parts are mask bits too (OFF_OCEAN .. OFF_CREST, research/WATER.md 7c), and the
+  weather's two heavy blocks (OFF_WEATHER_WET, OFF_WEATHER_SNOW, 2026-12-09: Rain 10 +1.27 -> +1.04 ms over Clear, research/modding/
+  WEATHER.md "Cost"). An A/B that flips the mask every RENDER_STATS window (`SKATE3_WEATHER_AB`, `SKATE3_CULL_AB`) never settles it:
+  both its windows draw with the base set. A cold compile of a set takes ~16-29 s of two threads (the driver reads the whole
   1.2 M-word shader whatever the constant), as the base set's cold compile does. `SKATE3_MAP_VARIANTS=0`: the base set only.
 - Picture: paused (`--start-paused`) 1440p screenshots, variants off against on (scratchpad pixcheck.ps1, Blender imgdiff): University
   (overhaul defaults; street lamps on; overhaul off), DownTown (defaults; Dynamic Lighting + lamps + heavy fog), snow sesh (a map
@@ -593,3 +596,70 @@ map_world.frag 0.97 M words: 7), differing only in blend, cull, depth and target
   library compiles slower than the whole world pipeline did (47-60 s vs ~34 s): it is compiled without the vertex shader and outputs.
   Validation (`--validation`, shader checks off): no library or dynamic-state messages; the one message, a depth texture's barrier
   layout (VUID-VkImageMemoryBarrier2-oldLayout-01210), comes from older code.
+
+### Shader safety: libraries on NVIDIA only, a crash guard (2026-12-10)
+
+A tester on a build with the shader libraries and the every-thread compile: "new version insta crashes and my graphics driver gives
+crash report now" (launcher: exit code 3221225477 = 0xC0000005); user: "it did touch the renderer you changed shader compilation".
+No log yet (GPU / driver unknown; a driver crash report window is what AMD's driver shows). Both changes were only ever run on the
+user's RTX 4070 Ti SUPER.
+
+- **Shader libraries on NVIDIA only** (vendor 0x10DE). Any other card compiles whole pipelines, as before 2026-12-09.
+  `SKATE3_PIPELINE_LIBRARIES=1` asks for them on any card with fast linking, `=0` never. Log: `PIPELINE_LIBRARIES off (tried on
+  NVIDIA only ...)`.
+- **Crash guard** (vk_renderer.cpp `shader_guard_enter` / `_leave`, `read_shader_safe_mode`). `local/cache/shader-compile-running-<pid>.txt`
+  exists while the Vulkan device is created and while any map pipeline compile runs (process-wide count; written with what was
+  running). A closing game (the renderer's destructor with `game_closing()`) removes it, so a close in the middle of the first-start
+  compile is no crash. At the next start's device pick, a guard file whose process is gone means that game ended inside the driver's
+  work: `local/cache/shader-safe-mode.txt` is written with the GPU + driver (vendor-device-driverVersion) and what was running.
+- **Safe mode** (while that file names this GPU + driver; another driver drops it and tries the fast way): no shader libraries, the
+  start-up compile on half the hardware threads, a variant on one thread (the build before 2026-12-09). Log: `SHADER_SAFE_MODE on`.
+  Deleting the file tries the fast way again.
+- So a tester whose driver faults in the new compile crashes once more at most, then starts on the old path.
+
+## 14. Resolution and Resolution Scale; the world shader split, measured (2026-12-09)
+
+### Resolution / Resolution Scale
+
+User: "add the option in the video settings for allowing both resolution picking between normal reses, and also add a resoultion
+scale thats between 50% to 200%".
+
+- Game Settings > Video Settings, after Performance Mode: **Resolution** (Native, then the 720 / 900 / 1080 / 1440 / 2160-line sizes at
+  the window's own shape; a saved size not among them is added at the end) and **Resolution Scale** (50..200 % in 5s). Both apply
+  from the next frame, stay for the launch and are written to config.ini (`resolution = native | WxH`, `resolution_scale = 100`);
+  `--resolution` / `--resolution-scale` for runs. A demo render keeps its own size.
+- render_resolution.hpp: `RenderResolution::scale` multiplies the size the mode gives (the window's or the picked one), to even sides,
+  64..16384; `ui_at_output` draws the UI (HUD, menus) over the presented picture at the window's size (vk_renderer.cpp: the UI pass
+  moves after the upscale / reduce, record_ui_pass with the presented rectangle), so text stays sharp at 50 %. A frame read back from
+  the internal image (photos, internal screenshots) keeps its UI in it as before. The presentation was already there: bicubic
+  enlarge, linear reduce. main.cpp also sets it on the renderer carried from the loading screen (DebugViewer::set_render_resolution).
+- Measured (DownTown spawn, 2560x1440 window, uncapped): 50 % ~730 fps, 100 % ~400, 200 % ~182 (the first two on the base pipeline
+  set, the shader had just changed; approximate). Screens: dec09 res_compare.png (50 % vs 200 %: scene soft / sharp, HUD equally sharp).
+- Fixed with it: main.cpp wrote `performance_mode = off` into a config.ini without `fov_percent` at every start (the "once, so the
+  launcher lists it" line had slid under the fov_percent check); it is back under `performance_mode`.
+
+### Splitting the world uber-shader by program: measured, not worth it
+
+User: "could u Split the world uber-shader up and record the frame rate difference". Before re-plumbing the world draws into
+per-program pipelines (the world is drawn in large ranges merged across materials, 47 translated programs behind a per-pixel switch:
+an agent's map of it is in the session notes), the gain was measured: every case of `s3_native_world_program` guarded by a
+specialisation constant (bit k = PROGRAMS[k] of tools/generate_world_shader.py), SKATE3_PROGRAMS_OFF compiling chosen programs out of
+every map pipeline, SKATE3_SHADER_STATS for the registers, GPU_PASSES 5-6 for the world opaque pass (DownTown spawn, 1440p).
+
+| world pipeline | registers | binary | world opaque | fps |
+|---|---|---|---|---|
+| base set, all programs | 168 | 1.43 MB | 1461 us | 408 |
+| base set, the programs DownTown never names left out | 168 | 0.86 MB | 1424 us (-2.5 %) | 412 |
+| frame variant 0x80138, all programs | 128 | 1.21 MB | 1050 us | 488 |
+| frame variant, the unused programs out | 128 | 0.65 MB | 1047 us (-0.3 %) | 491 |
+| frame variant, only defaultenvironment + baseenvironment (others magenta) | 128 | | 909 us | 575 |
+| frame variant, no program at all (every pixel magenta) | 128 | 0.33 MB | 656 us | 649 |
+
+- The register count does not come from the programs: with none of them compiled in, the frame's variant still needs 128 (the
+  base set 128 of its 168). A pipeline per program (or per family) keeps 128 registers; the most it can save is what leaving the
+  unused programs out saved, 0.3-2.5 %, at the cost of more pipelines (more compiles), more binds and a draw order to keep
+  (coplanar decals). Not built, and the measuring tooling was removed (user: "get rid of the split stuff it's not needed").
+- Where the world pass goes instead: ~650 us of the 1050 is the shared code every world pixel runs around its program (the frame
+  variant's blocks that are on, the shadow / light / fog / tone tail, the stand-in inputs), ~250 us the two city programs, ~140 us
+  the rest. The next step is to cost the shared blocks one by one (a switch to force OFF_* bits per frame, then GPU_PASSES 5-6)
+  and slim or variant the expensive ones.

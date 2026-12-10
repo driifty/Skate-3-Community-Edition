@@ -15,11 +15,12 @@ from .widgets import paint_switch
 
 ROLE_ID = Qt.UserRole            # the mod's id; "builtin:<key>" for the game's own (config.ini [mods])
 ROLE_SUBTITLE = Qt.UserRole + 1  # the line under the name
-ROLE_BADGE = Qt.UserRole + 2     # BUILT IN / PATCH / COSMETICS ...
+ROLE_BADGE = Qt.UserRole + 2     # BUILT IN / COSMETICS ...
 ROLE_SUMMARY = Qt.UserRole + 3   # the description's first line (the list view)
 ROLE_PICTURE = Qt.UserRole + 4   # QPixmap: the mod's thumb.png or its tile
+ROLE_GROUP = Qt.UserRole + 5     # True: a card that stands for several mods (HUD Options): an arrow, no switch; a click opens it
 
-BADGES = {"cosmetics_texture": "COSMETICS", "patch": "PATCH", "wasm": "SCRIPT"}
+BADGES = {"cosmetics_texture": "COSMETICS", "wasm": "SCRIPT"}
 CARD_MIN_WIDTH = 230             # the grid fits as many cards of at least this width as the row holds
 TEXT_HEIGHT = 62                 # the grid card's part under the picture
 LIST_HEIGHT = 86
@@ -208,7 +209,12 @@ class ModCardDelegate(QStyledItemDelegate):
             p.setPen(colour)
             p.drawText(QRectF(left, y, width, fm.height()), Qt.AlignLeft | Qt.AlignVCenter, fm.elidedText(text, Qt.ElideRight, width))
 
-        paint_switch(p, switch, on, True, hot)
+        if index.data(ROLE_GROUP):  # a group card: an arrow where the switch goes (its mods' switches are in its details)
+            p.setPen(QPen(_ACCENT if hot or selected else _DIM, 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            c = switch.center()
+            p.drawPolyline(QPointF(c.x() - 3, c.y() - 7), QPointF(c.x() + 4, c.y()), QPointF(c.x() - 3, c.y() + 7))
+        else:
+            paint_switch(p, switch, on, True, hot)
 
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(_ACCENT, 1.6) if selected else QPen(_EDGE, 1))
@@ -217,6 +223,8 @@ class ModCardDelegate(QStyledItemDelegate):
 
     # ------------------------------------------------------------------------------------------------ the switch
     def editorEvent(self, event: QEvent, model, option: QStyleOptionViewItem, index) -> bool:  # noqa: N802 (Qt)
+        if index.data(ROLE_GROUP):
+            return False  # no switch: a click anywhere opens the card
         kind = event.type()
         if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick):
             if not self.switch_rect(self._card(option)).adjusted(-6, -6, 6, 6).contains(QPointF(event.pos())):

@@ -10,8 +10,8 @@ from pathlib import Path
 
 from .game_folder import game_file, gamedata_of
 
-# The recomp build (Skate3Recomp-Windows skate3.exe): the one exact build the launcher first supported. Its patch mods (.cea)
-# are written against this exe's offsets.
+# The recomp build (Skate3Recomp-Windows skate3.exe): the one exact build the launcher first supported. It is still started,
+# with no mods (its .cea patch mods and their runtime were removed 2026-12-09).
 RECOMP_GAME_SHA256 = "7AC30ABCFDA538112BB051BDDEC5F4E69DF3F8E1FA06E5034EB9A6D94F1BBFDB"
 SUPPORTED_GAME_SHA256 = RECOMP_GAME_SHA256  # the old name
 

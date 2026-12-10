@@ -3,6 +3,7 @@
 #include "skate3/assets/hud_timer.hpp"
 #include "skate3/assets/apt_script.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -18,6 +19,13 @@ std::string timer_hud_text(float seconds) {
 }
 HudTimerScreen::HudTimerScreen(std::shared_ptr<const AptMovieContext> movie) : movie_(std::move(movie)) {
     if (!movie_) throw std::runtime_error("Original hudtimer movie missing");
+    // ==== HUD Style ==== (hud_style.hpp) Skate 1's timer is hudComponents/timerhud (a component of its hudbase): Show(visible, distance)
+    // and its UpdateTimerHUD polls Mission.GetTimerHUDText ([text, whole seconds]; 5 .. 0 flash red) every few frames
+    if (movie_->asset) {
+        std::string source = movie_->asset->source;
+        for (auto& c : source) c = c == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        skate1_ = source.starts_with("[skate 1]") && source.ends_with("hudcomponents/timerhud.apt");
+    }
     player_ = std::make_unique<AptPlayer>(movie_, this);
     player_->flush_actions();
     if (screen_.is_undefined()) screen_ = player_->variable(player_->root(), "screen");
@@ -29,7 +37,22 @@ void HudTimerScreen::state(int n) {
     player_->call_method(screen_, "SetState", args);
     player_->flush_actions();
 }
+// ==== HUD Style ==== Skate 1: Show(true, false) / Show(false) (TimerHUD's hudbase hooks); the text is polled
+void HudTimerScreen::skate1_show(bool on) {
+    if (on == shown_) return;
+    shown_ = on;
+    player_->root().set_visible(on);
+    const AptValue args[] = {AptValue::of(on), AptValue::of(false)};
+    player_->call_method(screen_, "Show", args);
+    player_->flush_actions();
+}
 void HudTimerScreen::set_time(std::optional<float> seconds) {
+    if (skate1_) {
+        time_ = seconds;
+        if (seconds) text_.reset();
+        skate1_show(seconds.has_value());
+        return;
+    }
     if (!seconds) {
         if (shown_) { state(2); shown_ = false; player_->root().set_visible(false); }
         time_.reset();
@@ -52,6 +75,12 @@ void HudTimerScreen::set_time(std::optional<float> seconds) {
     if (second_changed) state(3);
 }
 void HudTimerScreen::set_text(std::optional<std::string> text, bool red) {
+    if (skate1_) {
+        text_ = std::move(text);
+        red_ = red;
+        skate1_show(text_.has_value());
+        return;
+    }
     if (!text) {
         if (shown_) { state(2); shown_ = false; player_->root().set_visible(false); }
         text_.reset();
@@ -112,7 +141,7 @@ std::string HudTimerScreen::describe() const {
 }
 void HudTimerScreen::render(std::vector<render::UiVertex>& v, std::vector<render::UiBatch>& b) const { if (shown_ && !blank_) player_->render(v, b); }
 AptValue HudTimerScreen::global(std::string_view name) {
-    for (const char* object : {"ScreenManager", "HUDComponents"}) if (name == object) return AptValue::path("_global." + std::string(name));
+    for (const char* object : {"ScreenManager", "HUDComponents", "Mission", "Audio"}) if (name == object) return AptValue::path("_global." + std::string(name));
     if (name == "Screen_EdgeOffset") return AptValue::of(apt_hud_edge_offset());
     return {};
 }
@@ -131,6 +160,15 @@ AptValue HudTimerScreen::invoke(const AptValue& object, std::string_view method,
         const float t = time_.value_or(0.f);
         return AptValue::of(AptScript::make_array({AptValue::of(timer_hud_text(t)), AptValue::of(t < 10.f ? 0 : 1)}));
     }
+    // ==== HUD Style ==== Skate 1's timerhud: [text, whole seconds] (its 5 .. 0 flash red); a challenge type it only stores; the
+    // flash sounds are not played (the per-second tick is not ported for Skate 3's either)
+    if (object.text == "_global.Mission" && method == "GetTimerHUDText") {
+        if (text_) return AptValue::of(AptScript::make_array({AptValue::of(*text_), AptValue::of(red_ ? 0 : 99)}));
+        const float t = time_.value_or(0.f);
+        return AptValue::of(AptScript::make_array({AptValue::of(timer_hud_text(t)), AptValue::of(static_cast<int>(std::ceil(std::max(0.f, t))))}));
+    }
+    if (object.text == "_global.Mission" && method == "GetChallengeType") return AptValue::of(0);
+    if (object.text == "_global.Audio") return {};
     missing_.insert(object.text + "." + std::string(method));
     return {};
 }

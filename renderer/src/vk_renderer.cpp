@@ -370,6 +370,7 @@ struct ShadowUniform {
     // f_Deck_Matrix rows (map.frag s3_deck_occlusion), 3 a board; x of the count: how many
     float host_other_decks[DeckOcclusionParams::kMaxOtherDecks * 3][4];
     std::uint32_t host_other_deck_count[4];
+    std::uint32_t host_weather_parts[4]; // SKATE3_WEATHER_PARTS (diagnostic): map.frag's parts left out
 };
 static_assert(sizeof(ShadowUniform) <= shadow_uniform_stride);
 // ==== weather ==== weather_fall.vert / weather_bolt.vert's block (renderer/shaders/weather.glsl, std140)
@@ -1032,12 +1033,17 @@ struct VulkanRenderer::Impl {
     bool weather_occl_draw = false;
     std::array<float, 16> weather_occl_matrix{};
     render::HostWeatherFrame weather_now;
-    VkImage weather_prev_colour = VK_NULL_HANDLE, weather_prev_depth = VK_NULL_HANDLE;
-    VkDeviceMemory weather_prev_colour_memory = VK_NULL_HANDLE, weather_prev_depth_memory = VK_NULL_HANDLE;
-    VkImageView weather_prev_colour_view = VK_NULL_HANDLE, weather_prev_depth_view = VK_NULL_HANDLE;
+    // The wet ground's reflections read the previous frame's picture and depth (map bindings 21 / 22): a pair per frame slot. The frame
+    // in slot f writes pair f (its picture copied in; its depth resolved straight into it when multisampled and nothing else wants the
+    // resolved depth, else copied) and reads pair 1 - f (map set f's bindings), with the view-projection and validity that pair was
+    // written with (==== weather ==== cost: no depth copy in the playtest's multisampled frames; a skipped frame cannot mismatch them).
+    std::array<VkImage, frames_in_flight> weather_prev_colour{}, weather_prev_depth{};
+    std::array<VkDeviceMemory, frames_in_flight> weather_prev_colour_memory{}, weather_prev_depth_memory{};
+    std::array<VkImageView, frames_in_flight> weather_prev_colour_view{}, weather_prev_depth_view{};
     Extent weather_prev_size{};
-    bool weather_history_valid = false;
-    std::array<float, 16> weather_prev_vp{};
+    std::array<bool, frames_in_flight> weather_history_valid{};
+    std::array<std::array<float, 16>, frames_in_flight> weather_prev_vp{};
+    bool weather_depth_direct = false; // this frame's scene pass resolves its depth into pair `frame` (record_weather_history)
     VkDescriptorSetLayout weather_set_layout = VK_NULL_HANDLE;
     VkPipelineLayout weather_layout = VK_NULL_HANDLE;
     VkDescriptorPool weather_pool = VK_NULL_HANDLE;
@@ -1449,6 +1455,82 @@ struct VulkanRenderer::Impl {
     // two are dynamic in it, and bind_map_pipeline sets them from the pipeline's record here. A library lives as long as the last
     // pipeline linked from it (destroy_map_pipeline).
     bool pipeline_libraries = false; // the extension (with fast linking) enabled; SKATE3_PIPELINE_LIBRARIES=0: whole compiles
+    // ==== shader safety ==== (2026-12-10, a tester on the build with the shader libraries and the every-thread compile: "new version
+    // insta crashes and my graphics driver gives crash report now", exit 0xC0000005; user: "it did touch the renderer you changed
+    // shader compilation") Neither was tried on any card but an NVIDIA one, and a driver that faults in them takes the game down at the
+    // start-up compile. So:
+    //  - the shader libraries are used on NVIDIA only (SKATE3_PIPELINE_LIBRARIES=1 asks for them on any card that offers fast linking,
+    //    =0 never);
+    //  - local/cache/shader-compile-running-<process id>.txt exists while the device is made and while any map pipeline compile runs
+    //    (shader_guard_enter / _leave, process-wide; a closing game drops it). Found at a later start with its process gone, that game
+    //    ended inside the driver's work: local/cache/shader-safe-mode.txt is written for this GPU + driver, and while it holds (a new
+    //    driver tries again) the game compiles as the build before them did: no shader libraries, half the hardware threads at
+    //    start-up, one for a variant. (One file a process: two games at once, or a second renderer in one, are no crash.)
+    bool shader_safe_mode = false;
+    static inline std::mutex shader_guard_lock;
+    static inline int shader_guard_count = 0;
+    static std::filesystem::path shader_cache_folder() { return std::filesystem::path("local/cache"); }
+    static std::filesystem::path shader_guard_file() {
+        return shader_cache_folder() / ("shader-compile-running-" + std::to_string(GetCurrentProcessId()) + ".txt");
+    }
+    static std::filesystem::path shader_safe_file() { return shader_cache_folder() / "shader-safe-mode.txt"; }
+    static void shader_guard_enter(const std::string& what) {
+        std::lock_guard lock(shader_guard_lock);
+        if (shader_guard_count++ != 0 || game_closing()) return;
+        std::error_code ec;
+        skate3::io::create_directories(shader_cache_folder(), ec);
+        skate3::io::ofstream file(shader_guard_file());
+        file << what << '\n';
+    }
+    static void shader_guard_leave() {
+        std::lock_guard lock(shader_guard_lock);
+        if (shader_guard_count > 0 && --shader_guard_count == 0) { std::error_code ec; skate3::io::remove(shader_guard_file(), ec); }
+    }
+    static void shader_guard_drop() { // the game is closing: a compile it leaves running is no crash
+        std::lock_guard lock(shader_guard_lock);
+        std::error_code ec;
+        skate3::io::remove(shader_guard_file(), ec);
+    }
+    // At the device pick, before anything of this start touches the driver: a guard left by a game that is gone (a fault inside the
+    // driver's work) turns safe mode on for this GPU + driver; a safe-mode file for another driver is dropped (the new driver tries
+    // the fast way).
+    void read_shader_safe_mode(const VkPhysicalDeviceProperties& props) {
+        const std::string key = std::to_string(props.vendorID) + "-" + std::to_string(props.deviceID) + "-" + std::to_string(props.driverVersion);
+        const auto running = [](unsigned long pid) {
+            if (pid == GetCurrentProcessId()) return true;
+            HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+            if (!process) return GetLastError() == ERROR_ACCESS_DENIED; // (there, but not ours to open)
+            const bool alive = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+            CloseHandle(process);
+            return alive;
+        };
+        std::error_code ec;
+        std::string what;
+        static constexpr std::string_view kPrefix = "shader-compile-running-";
+        for (const auto& entry : skate3::io::directory_iterator(shader_cache_folder(), ec)) {
+            const std::string name = entry.path().filename().string();
+            if (!name.starts_with(kPrefix) || !name.ends_with(".txt")) continue;
+            if (running(std::strtoul(name.c_str() + kPrefix.size(), nullptr, 10))) continue;
+            const auto guard = shader_cache_folder() / name;
+            { skate3::io::ifstream file(guard); std::getline(file, what); }
+            if (what.empty()) what = "the driver's work";
+            skate3::io::remove(guard, ec);
+        }
+        if (!what.empty()) {
+            skate3::io::ofstream safe(shader_safe_file());
+            safe << key << '\n' << "the game ended during: " << what << '\n';
+            std::cout << "SHADER_SAFE_MODE a game ended during \"" << what << "\": safe compiles from now on with this driver ("
+                      << shader_safe_file().generic_string() << ")\n";
+        }
+        if (skate3::io::exists(shader_safe_file(), ec)) {
+            std::string saved;
+            { skate3::io::ifstream safe(shader_safe_file()); std::getline(safe, saved); }
+            if (saved == key) shader_safe_mode = true;
+            else { skate3::io::remove(shader_safe_file(), ec); std::cout << "SHADER_SAFE_MODE dropped: another GPU or driver than the one it was for\n"; }
+        }
+        std::cout << "SHADER_SAFE_MODE " << (shader_safe_mode ? "on: no shader libraries, half the threads at start-up, one for a variant (delete "
+                                                               + shader_safe_file().generic_string() + " to try the fast way)" : std::string("off")) << '\n';
+    }
     using PipelineLibrary = std::shared_ptr<VkPipeline_T>;
     struct MapFragmentLibrary { const std::uint32_t* words = nullptr; std::shared_future<PipelineLibrary> library; };
     static inline thread_local const std::array<MapFragmentLibrary, 2>* map_fragment_libraries = nullptr; // compile_map_pipelines' workers
@@ -1907,11 +1989,16 @@ struct VulkanRenderer::Impl {
         // ==== shader libraries ==== (research/PERFORMANCE.md "Shader libraries") with fast linking only: a driver that compiles at
         // link time would compile every pipeline whole again
         VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT library_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
+        VkPhysicalDeviceProperties picked{};
+        vkGetPhysicalDeviceProperties(physical, &picked);
+        read_shader_safe_mode(picked); // ==== shader safety ====
         {
             char* env = nullptr;
             std::size_t env_size = 0;
-            const bool off = _dupenv_s(&env, &env_size, "SKATE3_PIPELINE_LIBRARIES") == 0 && env && *env == '0';
+            const bool asked = _dupenv_s(&env, &env_size, "SKATE3_PIPELINE_LIBRARIES") == 0 && env && *env == '1';
+            const bool off = env && *env == '0';
             std::free(env);
+            constexpr std::uint32_t kNvidia = 0x10DE;
             std::uint32_t extension_count = 0;
             vkEnumerateDeviceExtensionProperties(physical, nullptr, &extension_count, nullptr);
             std::vector<VkExtensionProperties> available(extension_count);
@@ -1921,6 +2008,8 @@ struct VulkanRenderer::Impl {
             };
             const char* why = nullptr;
             if (off) why = "off (SKATE3_PIPELINE_LIBRARIES=0)";
+            else if (!asked && shader_safe_mode) why = "off (shader safe mode)";
+            else if (!asked && picked.vendorID != kNvidia) why = "off (tried on NVIDIA only; SKATE3_PIPELINE_LIBRARIES=1 to use them)";
             else if (!has(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) || !has(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME)) why = "unsupported";
             else {
                 VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
@@ -1950,7 +2039,10 @@ struct VulkanRenderer::Impl {
         info.pQueueCreateInfos = &q;
         info.enabledExtensionCount = static_cast<std::uint32_t>(device_extensions.size());
         info.ppEnabledExtensionNames = device_extensions.data();
-        check(vkCreateDevice(physical, &info, nullptr, &device), "vkCreateDevice");
+        shader_guard_enter(std::string("creating the device") + (pipeline_libraries ? " (shader libraries on)" : "")); // ==== shader safety ====
+        const VkResult device_made = vkCreateDevice(physical, &info, nullptr, &device);
+        shader_guard_leave(); // (a failure that returns is no fault in the driver)
+        check(device_made, "vkCreateDevice");
         vkGetDeviceQueue(device, queue_family, 0, &queue);
         if (checkpoints) {
             cmd_set_checkpoint = reinterpret_cast<PFN_vkCmdSetCheckpointNV>(vkGetDeviceProcAddr(device, "vkCmdSetCheckpointNV"));
@@ -2200,7 +2292,9 @@ struct VulkanRenderer::Impl {
         return true;
     }
     // A UI pass into `view` (COLOR_ATTACHMENT_OPTIMAL): cleared first when `clear` is given, the uploaded frame `b` (count 0: none)
-    void record_ui_pass(VkCommandBuffer cb, VkImageView view, VkExtent2D size, VkFormat format, const UiFrame& ui, const Buffer& b, const float* clear) {
+    // `area`: the viewport inside `size` the UI's clip space maps to (the presented picture's rectangle); null: all of it.
+    void record_ui_pass(VkCommandBuffer cb, VkImageView view, VkExtent2D size, VkFormat format, const UiFrame& ui, const Buffer& b, const float* clear,
+                        const Rect* area = nullptr) {
         VkRenderingAttachmentInfo target{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         target.imageView = view;
         target.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -2215,8 +2309,10 @@ struct VulkanRenderer::Impl {
         vkCmdBeginRendering(cb, &rendering);
         const VkPipeline pipeline = b.count ? ui_pipeline_for(format) : VK_NULL_HANDLE;
         if (pipeline) {
-            const VkViewport vp{0.f, 0.f, static_cast<float>(size.width), static_cast<float>(size.height), 0.f, 1.f};
-            const VkRect2D scissor{{0, 0}, size};
+            const VkViewport vp = area ? VkViewport{static_cast<float>(area->x), static_cast<float>(area->y), static_cast<float>(area->width),
+                                                    static_cast<float>(area->height), 0.f, 1.f}
+                                       : VkViewport{0.f, 0.f, static_cast<float>(size.width), static_cast<float>(size.height), 0.f, 1.f};
+            const VkRect2D scissor = area ? VkRect2D{{area->x, area->y}, {area->width, area->height}} : VkRect2D{{0, 0}, size};
             const VkDeviceSize zero = 0;
             vkCmdSetViewport(cb, 0, 1, &vp);
             vkCmdSetScissor(cb, 0, 1, &scissor);
@@ -3155,21 +3251,31 @@ struct VulkanRenderer::Impl {
         write_map_shadow_descriptors();
         std::cout << "WEATHER shoe print " << t.width << "x" << t.height << " from the Weather pack\n";
     }
+    void destroy_weather_history() {
+        for (std::size_t f = 0; f < frames_in_flight; ++f) {
+            destroy_image(weather_prev_colour[f], weather_prev_colour_memory[f], weather_prev_colour_view[f]);
+            destroy_image(weather_prev_depth[f], weather_prev_depth_memory[f], weather_prev_depth_view[f]);
+            weather_history_valid[f] = false;
+        }
+    }
+    // Both pairs (at rest: the picture SHADER_READ_ONLY, the depth DEPTH_STENCIL_READ_ONLY; the depth is also a resolve target)
     void create_weather_history(Extent size) {
-        destroy_image(weather_prev_colour, weather_prev_colour_memory, weather_prev_colour_view);
-        destroy_image(weather_prev_depth, weather_prev_depth_memory, weather_prev_depth_view);
-        make_image(size, render_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
-                   weather_prev_colour, weather_prev_colour_memory, weather_prev_colour_view);
-        make_image(size, depth_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT,
-                   weather_prev_depth, weather_prev_depth_memory, weather_prev_depth_view);
+        destroy_weather_history();
+        for (std::size_t f = 0; f < frames_in_flight; ++f) {
+            make_image(size, render_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                       weather_prev_colour[f], weather_prev_colour_memory[f], weather_prev_colour_view[f]);
+            make_image(size, depth_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                       VK_IMAGE_ASPECT_DEPTH_BIT, weather_prev_depth[f], weather_prev_depth_memory[f], weather_prev_depth_view[f]);
+        }
         one_time_submit([&](VkCommandBuffer cb) {
-            image_barrier(cb, weather_prev_colour, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            image_barrier(cb, weather_prev_depth, VK_IMAGE_ASPECT_DEPTH_BIT, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+            for (std::size_t f = 0; f < frames_in_flight; ++f) {
+                image_barrier(cb, weather_prev_colour[f], VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
+                              VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                image_barrier(cb, weather_prev_depth[f], VK_IMAGE_ASPECT_DEPTH_BIT, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, VK_IMAGE_LAYOUT_UNDEFINED,
+                              VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+            }
         });
         weather_prev_size = size;
-        weather_history_valid = false;
     }
     void destroy_weather_resources() {
         for (VkPipeline* pipeline : {&weather_fall_pipeline, &weather_bolt_pipeline, &weather_splash_pipeline})
@@ -3193,10 +3299,8 @@ struct VulkanRenderer::Impl {
         for (auto& b : weather_bolt_vertices) destroy(b);
         if (weather_occl_depth_view) { vkDestroyImageView(device, weather_occl_depth_view, nullptr); weather_occl_depth_view = VK_NULL_HANDLE; }
         destroy_image(weather_occl_image, weather_occl_memory, weather_occl_ds_view);
-        destroy_image(weather_prev_colour, weather_prev_colour_memory, weather_prev_colour_view);
-        destroy_image(weather_prev_depth, weather_prev_depth_memory, weather_prev_depth_view);
+        destroy_weather_history();
         weather_occl = {};
-        weather_history_valid = false;
         weather_pipelines_tried = false;
     }
     // This frame's weather (render/host_sky.hpp host_weather: none for a picture or in Performance Mode), the occlusion map's square
@@ -3328,52 +3432,66 @@ struct VulkanRenderer::Impl {
                       << " draws, " << triangles << " triangles\n";
         }
     }
-    // After the scene pass: its picture and depth (stored, or resolved into park_depth_image when multisampled) into the previous-frame
-    // images the next frame's wet ground reflects (host_weather_ssr). Both come back to the layouts the passes after expect.
+    // After the scene pass: this frame's pair (weather_prev_*[frame]), which the next frame's wet ground reflects (host_weather_ssr):
+    // the picture copied in; the depth already resolved into it (weather_depth_direct: the scene pass's resolve target) or copied from
+    // the stored / resolved scene depth. Every image comes back to the layout the passes after expect (the pair to its resting layouts).
     void record_weather_history(VkCommandBuffer cb, VkExtent2D internal, const FrameParams& p) {
-        const VkImage depth_source = msaa_image ? park_depth_image : depth_image;
-        if (!depth_source) { weather_history_valid = false; return; }
-        if (weather_prev_size.width != internal.width || weather_prev_size.height != internal.height) {
-            weather_history_valid = false; // recreated between frames (ensure_render_targets): skip this one
-            return;
-        }
+        const bool direct = weather_depth_direct;
+        weather_depth_direct = false;
+        const VkImage depth_source = direct ? VK_NULL_HANDLE : msaa_image ? park_depth_image : depth_image;
+        weather_history_valid[frame] = false;
+        if (!direct && !depth_source) return;
+        if (weather_prev_size.width != internal.width || weather_prev_size.height != internal.height)
+            return; // recreated between frames (ensure_render_targets): skip this one (direct needs the size too: never set then)
         constexpr VkPipelineStageFlags2 copy = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
         constexpr VkPipelineStageFlags2 tests = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
         constexpr VkPipelineStageFlags2 after = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         constexpr VkAccessFlags2 any = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        const VkImage colour_to = weather_prev_colour[frame], depth_to = weather_prev_depth[frame];
         image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, copy, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        image_barrier(cb, depth_source, VK_IMAGE_ASPECT_DEPTH_BIT, tests | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                      VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                      copy, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        image_barrier(cb, weather_prev_colour, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+        image_barrier(cb, colour_to, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        image_barrier(cb, weather_prev_depth, VK_IMAGE_ASPECT_DEPTH_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        if (!direct) {
+            image_barrier(cb, depth_source, VK_IMAGE_ASPECT_DEPTH_BIT, tests | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                          copy, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            image_barrier(cb, depth_to, VK_IMAGE_ASPECT_DEPTH_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                          VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        }
         VkImageCopy region{};
         region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         region.dstSubresource = region.srcSubresource;
         region.extent = {internal.width, internal.height, 1};
-        vkCmdCopyImage(cb, colour_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, weather_prev_colour, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-        region.srcSubresource.aspectMask = region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-        vkCmdCopyImage(cb, depth_source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, weather_prev_depth, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        vkCmdCopyImage(cb, colour_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, colour_to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        if (!direct) {
+            region.srcSubresource.aspectMask = region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+            vkCmdCopyImage(cb, depth_source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, depth_to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        }
         image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT, copy, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                       after, any, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-        image_barrier(cb, depth_source, VK_IMAGE_ASPECT_DEPTH_BIT, copy, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                      after, any, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
-        image_barrier(cb, weather_prev_colour, VK_IMAGE_ASPECT_COLOR_BIT, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        image_barrier(cb, colour_to, VK_IMAGE_ASPECT_COLOR_BIT, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        image_barrier(cb, weather_prev_depth, VK_IMAGE_ASPECT_DEPTH_BIT, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
-        std::memcpy(weather_prev_vp.data(), p.view_projection.data(), sizeof(float) * 16);
-        weather_history_valid = true;
+        if (direct) { // the scene pass's depth resolve wrote it (COLOR_ATTACHMENT_OUTPUT, as resolves are)
+            image_barrier(cb, depth_to, VK_IMAGE_ASPECT_DEPTH_BIT, tests | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+        } else {
+            image_barrier(cb, depth_source, VK_IMAGE_ASPECT_DEPTH_BIT, copy, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                          after, any, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+            image_barrier(cb, depth_to, VK_IMAGE_ASPECT_DEPTH_BIT, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+        }
+        std::memcpy(weather_prev_vp[frame].data(), p.view_projection.data(), sizeof(float) * 16);
+        weather_history_valid[frame] = true;
     }
     // ==== weather ==== this frame's weather into the frame block (map.frag host_weather_*) and the drops' block, and the bolt's quads.
     // The overcast: the sun dimmed and the sky's light greyed (map.frag relights the baked world by them, or host_dynamic_light with
     // Dynamic Lighting on); a custom sky keeps its light level (a night sky stays night), its clouds that level's grey with a warm glow
     // of the town under them at night. HOST display choices, not retail data.
     // SKATE3_WEATHER_PARTS (diagnostic, the cost of each part): 1 no reflections (SSR), 2 no drops, 8 no history copy, 16 no burial in
-    // the snow's layer (map.frag host_snow_buries)
+    // the snow's layer (map.frag host_snow_buries), 32 no sky-cover lookups, 64 no wet ground, 128 no overcast relight (map.frag
+    // host_weather_parts: the same shader, the part skipped)
     static std::uint32_t weather_parts_off() {
         static const std::uint32_t off = [] { char* v = nullptr; std::size_t n = 0; std::uint32_t o = 0; if (_dupenv_s(&v, &n, "SKATE3_WEATHER_PARTS") == 0 && v) o = static_cast<std::uint32_t>(std::strtoul(v, nullptr, 10)); std::free(v); return o; }();
         return off;
@@ -3451,7 +3569,7 @@ struct VulkanRenderer::Impl {
         u.host_weather[3] = w.flash;
         u.host_weather_ground[0] = w.snow;
         u.host_weather_ground[1] = w.wet;
-        u.host_weather_ground[2] = weather_history_valid && !(weather_parts_off() & 1u) ? 1.f : 0.f;
+        u.host_weather_ground[2] = weather_history_valid[(frame + 1) % frames_in_flight] && !(weather_parts_off() & 1u) ? 1.f : 0.f; // the other slot's pair (the last frame's)
         u.host_weather_ground[3] = i;
         for (std::size_t c = 0; c < 3; ++c) u.host_weather_sky[c] = cloud[c];
         u.host_weather_sky[3] = weight > 0.f ? std::clamp(w.cover, 0.f, 1.f) * o / weight : 0.f;
@@ -3465,6 +3583,7 @@ struct VulkanRenderer::Impl {
         u.host_weather_extra[1] = std::clamp(w.broken, 0.f, 1.f);
         u.host_weather_extra[2] = shine * (1.f - night) * (0.6f + 0.4f * i); // a sunny day's deeper blue sky
         u.host_weather_extra[3] = std::clamp(w.puddles, 0.f, 1.f); // After Rain's puddles on ground that has dried
+        u.host_weather_parts[0] = weather_parts_off();
         for (std::size_t c = 0; c < 3; ++c) u.host_weather_flash[c] = w.flash_dir[c];
         if (weather_occl.valid) {
             u.host_weather_occl[0] = weather_occl.x - weather_occlusion_half;
@@ -3484,7 +3603,7 @@ struct VulkanRenderer::Impl {
             static const float debug = [] { char* v = nullptr; std::size_t n = 0; float d = 0.f; if (_dupenv_s(&v, &n, "SKATE3_WEATHER_DEBUG") == 0 && v) d = static_cast<float>(std::atoi(v)); std::free(v); return d; }();
             u.host_weather_haze[3] = debug;
         }
-        std::memcpy(u.host_prev_view_projection, weather_prev_vp.data(), sizeof u.host_prev_view_projection);
+        std::memcpy(u.host_prev_view_projection, weather_prev_vp[(frame + 1) % frames_in_flight].data(), sizeof u.host_prev_view_projection);
         // (the overcast relights the baked world in map.frag's weather block; with Dynamic Lighting on, host_dynamic_light does it)
         if (!weather_ubo_mapped) return;
         WeatherUniform d{};
@@ -4384,8 +4503,6 @@ struct VulkanRenderer::Impl {
         const VkDescriptorImageInfo water{VK_NULL_HANDLE, water_reflection_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         const VkDescriptorImageInfo shore{VK_NULL_HANDLE, ocean_shore_textures.back().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         const VkDescriptorImageInfo weather_occlusion{VK_NULL_HANDLE, weather_occl_depth_view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-        const VkDescriptorImageInfo weather_colour{VK_NULL_HANDLE, weather_prev_colour_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        const VkDescriptorImageInfo weather_depth{VK_NULL_HANDLE, weather_prev_depth_view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
         const VkDescriptorImageInfo weather_tracks_info{VK_NULL_HANDLE, weather_track_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         const VkDescriptorImageInfo weather_print_info{VK_NULL_HANDLE, weather_print_textures.empty() ? VK_NULL_HANDLE : weather_print_textures.back().view,
                                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -4393,8 +4510,13 @@ struct VulkanRenderer::Impl {
         const VkWriteDescriptorSet frame_write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, map_frame_set, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
                                                nullptr, &frame_block, nullptr};
         vkUpdateDescriptorSets(device, 1, &frame_write, 0, nullptr);
-        for (const VkDescriptorSet set : map_sets) { // every frame's set (callers have waited for the device)
+        for (std::size_t slot = 0; slot < map_sets.size(); ++slot) { // every frame's set (callers have waited for the device)
+        const VkDescriptorSet set = map_sets[slot];
         if (!set) continue;
+        // ==== weather ==== the wet ground's reflections: the other slot's pair (the previous frame's picture and depth)
+        const std::size_t other = (slot + 1) % frames_in_flight;
+        const VkDescriptorImageInfo weather_colour{VK_NULL_HANDLE, weather_prev_colour_view[other], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkDescriptorImageInfo weather_depth{VK_NULL_HANDLE, weather_prev_depth_view[other], VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
         const auto image = [&](std::uint32_t binding, VkDescriptorType type, const VkDescriptorImageInfo* info) {
             return VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, binding, 0, 1, type, info, nullptr, nullptr};
         };
@@ -8127,7 +8249,8 @@ struct VulkanRenderer::Impl {
     std::uint32_t map_frame_off(const ShadowUniform& u, bool glass_response) const {
         enum : std::uint32_t {detail = 1, refinements = 2, skin = 4, lamps = 8, sky = 16, glow = 32, paint_glow = 64, atmosphere = 128,
                               dynamic = 256, water_planes = 512, live_reflect = 1024, ocean = 2048, ocean_foam = 4096, caustics = 8192,
-                              glitter = 16384, whitecaps = 32768, fine_waves = 65536, crest = 131072, programs = 262144, weather = 524288};
+                              glitter = 16384, whitecaps = 32768, fine_waves = 65536, crest = 131072, programs = 262144, weather = 524288,
+                              weather_wet = 1048576, weather_snow = 2097152};
         std::uint32_t off = 0;
         if (u.host_glow_params[3] <= 0.5f) off |= detail;                     // host_detail: host_glow_params.w > 0.5
         if (u.host_atmos[3] <= 0.f && !glass_response) off |= refinements;   // host_scene_refinements(): host_atmos.w > 0; glass: pc.extra.w
@@ -8155,6 +8278,8 @@ struct VulkanRenderer::Impl {
         if (!(water & 64u)) off |= crest;
         if (u.host_water[3] & 1u) off |= programs; // ==== performance mode ==== no translated world program runs (host_water.w)
         if (u.host_weather[1] <= 0.f && u.host_weather_ground[0] <= 0.f && u.host_weather_ground[1] <= 0.f && u.host_weather_extra[3] <= 0.f) off |= weather; // ==== weather ==== host_weather.y
+        if (u.host_weather_ground[1] <= 0.f && u.host_weather_extra[3] <= 0.f) off |= weather_wet; // no wet ground, no puddles (map.frag OFF_WEATHER_WET)
+        if (u.host_weather_ground[0] <= 0.f) off |= weather_snow;                                   // no snow lying (OFF_WEATHER_SNOW)
         return off;
     }
     // Before draw_scene records: this frame's variant when it is compiled, else the base set (and the variant's compile starts). A
@@ -8258,8 +8383,8 @@ struct VulkanRenderer::Impl {
     // hardware"): every hardware thread, as far as the free memory holds them (~1 GB of driver memory each while the cache misses,
     // 4 GB kept free, so a PC short of memory does not page); compile_map_pipelines runs at most one a pipeline. The threads run below
     // the game's priority. SKATE3_MAP_VARIANT_WORKERS=N overrides.
-    static std::size_t map_variant_workers() {
-        std::size_t workers = std::max<std::size_t>(1, std::thread::hardware_concurrency());
+    std::size_t map_variant_workers() const {
+        std::size_t workers = shader_safe_mode ? 1 : std::max<std::size_t>(1, std::thread::hardware_concurrency()); // ==== shader safety ==== one, as before
         MEMORYSTATUSEX memory{};
         memory.dwLength = sizeof(memory);
         if (GlobalMemoryStatusEx(&memory)) {
@@ -8359,6 +8484,11 @@ struct VulkanRenderer::Impl {
     }
     std::array<VkPipeline,mp_count> compile_map_pipelines(VkPipelineLayout pipeline_layout, std::uint32_t variant_off = 0, std::size_t workers_wanted = 0,
                                                          bool cache_only = false) {
+        // ==== shader safety ==== while this compile runs its guard is down (shader_guard_enter): a fault inside the driver's compile
+        // is found at the next start. (Taking pipelines from the cache only compiles nothing.)
+        struct GuardScope { std::remove_pointer_t<decltype(this)>* self; bool on; ~GuardScope() { if (on) self->shader_guard_leave(); } };
+        if (!cache_only) shader_guard_enter(variant_off ? "compiling a map shader variant" : "compiling the map shaders");
+        const GuardScope guard_scope{this, !cache_only};
         const auto& mb = map_vertex_binding;
         const auto& ma = map_vertex_attributes;
         // Culling follows TU3's per-effect rasterizer state (research/CULLING.md). The opaque pipeline takes the cull mode per draw
@@ -8481,6 +8611,7 @@ struct VulkanRenderer::Impl {
             // Every hardware thread (user 2026-12-09: "make shader compilation use as much as the CPU threads as available on the
             // hardware"; was half of them), at most one a pipeline, as far as the free memory holds them (below).
             std::size_t workers=workers_wanted?workers_wanted:std::max<std::size_t>(1,std::thread::hardware_concurrency());
+            if(!workers_wanted&&shader_safe_mode)workers=std::max<std::size_t>(1,std::thread::hardware_concurrency()/2); // ==== shader safety ==== the build before: half of them
             // ==== memory ==== (research/PERFORMANCE.md "Memory") with the pipeline cache missing (the first start after map.frag
             // changed) each of these workers is a driver compile of the whole map shader, ~0.6-0.9 GB: 14 at once took the game to
             // 11.0 GB private (RTX 4070 Ti SUPER, 64 s; 5 workers 8.0 GB / 120 s, 3 workers 6.6 GB / 152 s). As many as the free
@@ -9806,13 +9937,27 @@ struct VulkanRenderer::Impl {
         // single-sampled, resolved into park_depth_image when multisampled.
         const bool park_post = park_post_on(p);
         const bool ambient_occlusion = ao_on(p, park_post); // HOST: the Skater XL maps' AO reads the depth after the pass
-        // ==== weather ==== the wet ground reflects the previous frame's picture: this pass's picture and depth are copied after it
-        const bool weather_ssr = !offscreen && weather_now.watery() && weather_prev_colour && p.map_view == MapView::lit && !(weather_parts_off() & 8u) &&
-                                 (!msaa_image || park_depth_image);
+        // ==== weather ==== the wet ground reflects the previous frame's picture: this pass's picture and depth go into this slot's pair
+        // after it (record_weather_history). Multisampled with nothing else wanting the resolved depth (the playtest's case): the
+        // pass resolves its depth straight into the pair (no copy).
+        const bool weather_sized = weather_prev_size.width == internal.width && weather_prev_size.height == internal.height;
+        const bool weather_direct = msaa_image && !park_post && !ambient_occlusion && weather_sized && weather_prev_depth[frame];
+        const bool weather_ssr = !offscreen && weather_now.watery() && weather_prev_colour[frame] && p.map_view == MapView::lit && !(weather_parts_off() & 8u) &&
+                                 (!msaa_image || park_depth_image || weather_direct);
+        weather_depth_direct = weather_ssr && weather_direct;
         if (!park_post) park_prev_valid = false; // the blur matrices restart from a still camera when set 286 resumes
         if (park_post || ambient_occlusion || weather_ssr) {
             if (!msaa_image) depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            else if (park_depth_image) {
+            else if (weather_depth_direct) {
+                // (the pair's depth was last read by the previous frame's fragments; its old contents are not kept)
+                image_barrier(cb, weather_prev_depth[frame], VK_IMAGE_ASPECT_DEPTH_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                              VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                              VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                              VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+                depth.resolveMode = park_depth_resolve; // (MIN, as before: SAMPLE_ZERO shows thin things, the string lights, in the reflections)
+                depth.resolveImageView = weather_prev_depth_view[frame];
+                depth.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            } else if (park_depth_image) {
                 image_barrier(cb, park_depth_image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT,
                               VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                               VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
@@ -10344,7 +10489,7 @@ struct VulkanRenderer::Impl {
         }
         vkCmdEndRendering(cb); // scene (resolved into colour_image when multisampled)
         if (weather_ssr) record_weather_history(cb, internal, p); // ==== weather ====
-        else if (!offscreen) weather_history_valid = false;
+        else if (!offscreen) weather_history_valid[frame] = false; // (this slot's pair not written: the next frame reflects nothing)
         if (paint_bloom) record_paint_emission(cb,p,internal);
         checkpoint(16);
         if (ambient_occlusion) record_ambient_occlusion(cb, p, internal);
@@ -10656,7 +10801,12 @@ struct VulkanRenderer::Impl {
                 blur_pass(cb, blur_sets[1], colour_view, internal, 0.f, fe_blur.radius[1] * tap, fe_blur.tint, false, &fe_blur);
             }
         }
-        if (!p.ui.vertices.empty()) {
+        // ==== resolution ==== (RenderResolution::ui_at_output) the scene at another size than the window's: the UI goes over the
+        // presented picture at the window's size below, sharp at any scale. A frame read back from the internal image (a photo, a
+        // screenshot) keeps its UI in it, as before.
+        const bool ui_at_output = options.resolution.ui_at_output && !offscreen && !p.window.on && !image_views.empty() && !(capture && !capture_window) &&
+                                  (internal.width != extent.width || internal.height != extent.height);
+        if (!p.ui.vertices.empty() && !ui_at_output) {
             // UI pass: single-sampled over the resolved (and possibly blurred) scene, no depth.
             image_barrier(cb, colour_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                           VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -10798,6 +10948,15 @@ struct VulkanRenderer::Impl {
         VkPipelineStageFlags2 last_stage = present_stage;
         VkAccessFlags2 last_access = present_access;
         VkImageLayout last_layout = present_layout;
+        if (ui_at_output && !p.ui.vertices.empty()) { // ==== resolution ==== the UI over the scaled picture, at the window's size
+            image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, present_stage, present_access, present_layout,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            record_ui_pass(cb, image_views[index], extent, colour_format, p.ui, ui_vertices[frame], nullptr, &fit);
+            last_stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            last_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            last_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        }
         if (window_on && !image_views.empty() && upload_ui_frame(window_ui_vertices[frame], p.window.ui)) { // ==== TAS tools ==== the window's UI
             image_barrier(cb, images[index], VK_IMAGE_ASPECT_COLOR_BIT, present_stage, present_access, present_layout,
                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -11106,6 +11265,7 @@ VulkanRenderer::VulkanRenderer(NativeWindow window, std::uint32_t width, std::ui
 // for the process's end instead of waiting for the driver (27..46 s for a feature variant, ~70 s for a cold start-up compile: the
 // "frozen" close): the compile's threads use it until the host ends the process (end_process_if_compiles_left).
 VulkanRenderer::~VulkanRenderer() {
+    if (impl_ && game_closing()) impl_->shader_guard_drop(); // ==== shader safety ==== a close is no fault in the driver
     if (impl_ && game_closing() && impl_->compiling()) {
         std::cout << "SHUTDOWN renderer kept for the process's end: a map pipeline compile is still running\n";
         note_compiles_left_running();

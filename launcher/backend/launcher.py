@@ -111,11 +111,7 @@ class GameLauncher:
             executable = Path(result.path)
             selected_profile = profile_id or str(self.settings.get("active_profile"))
             prepared = self.runtime.prepare(executable, selected_profile, result.kind)
-            log.info("Prepared native runtime: profile=%s game=%s build=%s mods=%s files=%s", prepared.profile, result.kind, result.build_id, prepared.patch_mods, prepared.patch_files)
-            if prepared.not_applied:
-                log.warning("Patch mods not applied to a Community Edition build: %s", ", ".join(prepared.not_applied))
-                self.activity.add("patch_mods_skipped", "Patch mods are for the recomp build: not applied to Community Edition",
-                                  {"mods": list(prepared.not_applied)})
+            log.info("Prepared launch: profile=%s game=%s build=%s", prepared.profile, result.kind, result.build_id)
             if prepared.cosmetic_mods or prepared.cosmetics_copied:
                 log.info("Custom cosmetics in the game's cosmetics folder: %s (copied now: %s)", ", ".join(prepared.cosmetic_mods) or "none",
                          ", ".join(prepared.cosmetics_copied) or "none")
@@ -144,6 +140,12 @@ class GameLauncher:
             if prepared.christmas_mods or prepared.christmas_copied:
                 log.info("Christmas packs in the game's christmas folder: %s (copied now: %s)", ", ".join(prepared.christmas_mods) or "none",
                          ", ".join(prepared.christmas_copied) or "none")
+            if prepared.challenges_mods or prepared.challenges_copied:
+                log.info("Challenge packs in the game's challenges folder: %s (copied now: %s)", ", ".join(prepared.challenges_mods) or "none",
+                         ", ".join(prepared.challenges_copied) or "none")
+            if prepared.challenges_blocked:
+                log.warning("Challenge packs not copied (a folder of the same name is already in the game's challenges folder): %s",
+                            ", ".join(prepared.challenges_blocked))
             if prepared.christmas_blocked:
                 log.warning("Christmas mods not copied (a folder of the same name is already in the game's christmas folder): %s",
                             ", ".join(prepared.christmas_blocked))
@@ -175,7 +177,7 @@ class GameLauncher:
                     )
             except OSError as exc:
                 raise LauncherError(f"Could not launch Skate 3: {exc}") from exc
-            self.activity.add("game_launched", "Launched Skate 3", {"profile": selected_profile, "patch_files": prepared.patch_files})
+            self.activity.add("game_launched", "Launched Skate 3", {"profile": selected_profile})
             if self.play_time:
                 self._record(self.play_time.begin)
             threading.Thread(target=self._wait, args=(self._process, on_exit, selected_profile), daemon=True, name="game-monitor").start()

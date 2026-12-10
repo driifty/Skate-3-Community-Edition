@@ -19,7 +19,7 @@ client, so its players meet in the same lobbies as that game's players.
 | The game's session, pose conversion, playout | `tools/deck_viewer/online_play.hpp` |
 | Hooks | `tools/deck_viewer/main.cpp` (`==== online ====`), `tools/deck_viewer/playtest_config.hpp` |
 
-`online/` is a C++ port of the client half of `skate2-net` (protocol 17, release 0.3.6 since 2026-11-24; protocol 16 with 0.3.5 from 2026-11-16, 0.3.4 before): `crypto.rs`, `codec.rs`,
+`online/` is a C++ port of the client half of `skate2-net` (protocol 19, release 0.3.7 since 2026-12-06; protocol 17 with 0.3.6 from 2026-11-24; protocol 16 with 0.3.5 from 2026-11-16, 0.3.4 before): `crypto.rs`, `codec.rs`,
 `range.rs`, `frames.rs`, `protocol.rs`, `transport.rs`, `client.rs`. The server half is not ported and nothing here
 hosts games. The coding has to match bit for bit: the server decodes every run of frames and codes it again for each
 receiver.
@@ -1872,6 +1872,24 @@ since 2026-12-07: "Joining a 1-Up in play" below), and the host may end any chal
 RUN: two hidden clients on a local 0.3.7 server built from the tag with the release key: signed in, the items extension granted,
 the host told its lobby code, the second client's listing decoded and joined (HANDOFF.md).
 
+### Lobby codes and the session list (2026-12-08, branch claude/epic-khayyam-1402ff)
+
+- The server gives every game a six-digit code (100000 to 999999), told to its host only. `JoinByCode` joins private games too; five
+  tries, then one per 5 s per address.
+- HOST: Host Actions' second line "Lobby Code: NNNNNN" (only there: a line on screen would give a private game away on a stream).
+- HOST: Sessions tab > Join By Code opens the search's `TextEntryPopup` over the map (`PauseMenuHost::open_lobby_code`). Keyboard, or
+  pad: up / down change the last digit, right adds one, left erases, A joins once there are six, B goes back.
+- A session's description names its players and says when a Spot Battle or 1-Up takes joiners in.
+- The Sessions tab used to be filled only as the map opened, so a list that came in later showed at the next opening. Now the open map
+  swaps in its new Sessions tab (`Session::sessions_heard`), the cursor kept on its row; not under details, a search or a typed entry.
+- Test aids: the map row id `online:code:<digits>` (SKATE3_TEST_TELEPORT), `skate3_online_probe --code <n>`.
+- RUN on a local 0.3.7 server (a397ddc, throwaway key): the probe joins by code, a wrong code answers NO_MATCH, the listing has the
+  names; two games share a private free skate by its code.
+- NOT RUN in a game: the entry over the map, its pad digits, the tab filling again; the official server; a Rust game as a peer.
+- Read in the Rust port, not ported (user: the rest is on purpose or already there): its host's End Challenge for every type and Enter
+  Challenge. INFERRED from both sources: a Rust host ending a Spot Battle without Infinite Rounds leaves this game playing on
+  (`online_challenge::Host` takes ChallengeEnded with Infinite Rounds only).
+
 ## Custom items between players (2026-12-05, branch item-streaming)
 
 User (2026-12-04): "can we modify the server so that it allows the custom cosmetics to load between clients including streaming
@@ -2170,6 +2188,52 @@ the deck occlusion (map.frag s3_deck_occlusion, TU3's postfx_deck_AO) took the p
 other boards' f_Deck_Matrix rows (`host_other_decks`, `host_other_deck_count`; DeckOcclusionParams::others; DebugViewer::set_other_decks,
 used for the frame they are set in and the next); main.cpp hands over the drawn puppets' boards; each shades the floor as the player's
 does (multiplied). Only with the deck occlusion itself on (the same setting). Checked online: the floor darkens under the remote deck.
+
+## 1-Up time limits: a stalled player, an unanswered hold (2026-12-09, CE branch `ce-bugs-dec09`)
+
+User: "when a player joins a 1up it stalls the lobby on a black screen", "the 1up needs to be started and frozen on a round and
+infinite rounds on", then "Yes, add it" to a time limit (no run log of the stall: it was not reproduced, see below). HOST: TU3
+has no online 1-Up join, and the Rust port's 0.3.7 has no limit for a 1-Up either (its `ClientMessage::Stalled` is sent and
+counted for S.K.A.T.E. alone: online_challenge.rs `stall_reports = game_type == Some(SKATE)`, server.rs `stalled` returns for
+any other type). A host kick (`request::KICK_PLAYER`) is no way out: the 0.3.7 server then takes no one from that player's
+address into the game again.
+
+**Why it can stay black.** A round runs a tick only once every pacing player's facts for it are in (`next_tick`). Where a
+player's facts stop after the restart's teleports have faded the screen out ("All teleports not yet complete"), every game
+of the round waits at that tick, faded out, for as long as that player's game is connected (the server drops a connection
+that sends nothing at all after 2 s, but a game whose connection still says Busy or sends free-skate frames stays). A
+probe that loads the 1-Up and never sends facts (`skate3_online_probe --join 1 --frames --load`) held both games at tick 0 for
+80 s, until it quit (2026-12-09 run `lock2`; at tick 0 the world still shows, nothing has faded yet).
+
+**Here.**
+- Stall limit (`online_challenge::Host`, `kStallLimitTicks` = 15 s of simulation ticks): a 1-Up (type 32) round that has run no
+  tick for that long while one pacing player's facts for its next tick are missing (`awaited()`, as `next_tick` looks; never
+  at a sync point) takes that player as gone: the seat is marked left, so the next tick disconnects it (`playerdisconnected`,
+  as for a player who left the game) and the 1-Up goes on. Not written into this game's facts' notes: every game of the
+  round waits at the same tick for the same missing facts, so each one drops the player at that tick on its own. The game
+  shows "<name> stopped responding: the 1-Up goes on without them". The player stays in the game (no kick); its later
+  facts are ignored (disconnected), and the server's own round barriers time out for it (results 60 s).
+- Hold limit (`kHoldLimitTicks` = 600 round ticks): a 1-Up held for a joiner (`Online.OneUpHold` 1) that the server has not
+  loaded again by then sets its run up (`pc_one_up_unhold` in `kOneUpJoinSource` runs setup_run's original stateenter);
+  the hold reads 0 from then on and the joiner waits for the 1-Up's end. Round ticks, not seconds: the games that held at
+  the same tick go on at the same tick.
+- A 1-Up whose state cannot be encoded for the server (a player its table has not) no longer holds: it held before with
+  nothing sent, so nothing could load it again (`one_up_carry` returns false and the run is set up).
+
+**RUN.**
+- Headless (ctest `online_one_up_join`): after the 1-Up held in setup_run for 600 updates, `pc_one_up_unhold` sets the run up:
+  `ONE_UP_JOIN unheld: taken, setup_run -> countdown`.
+- Two hidden games on the local 0.3.7 `skate2-server` (`1up_univ_02`, Round Lock 2) and `skate3_online_probe --join 1 --frames
+  --load` joining 30 s into the 1-Up (it loads the 1-Up and never sends facts; scratch run `limit1`): the hold, the restart with 3
+  players ("goes on from start 2, 3 players in it, 1 joined"), then on both games "the round waited 15 s at tick 0 for player 3's
+  facts: it goes on without them" and "player 3 disconnected at tick 0"; the 1-Up played on to the end of the run, both games
+  at the same ticks (setup_run at 2593, 4294, 5995, 7696, 9397 on each). The notice showed over the restart's fade, then "It's
+  TurnB's turn." (screenshots). Before this change the same probe held both games at tick 0 for 80 s, until it quit.
+- Not run: the hold limit in a real round (the server answered every hold at once); a real joiner that stops mid-fade.
+
+**Open.** The stall itself was not reproduced with real games (same-map joiners with Round Lock 1 and 2 worked, three hidden
+games, 2026-12-09); a joiner travelling from another map was not run. Spot Battles (the other join in play) have no such
+limit yet.
 
 ## Custom maps on the Online Challenge Map; the Game filter (2026-12-09, branch online-sync)
 

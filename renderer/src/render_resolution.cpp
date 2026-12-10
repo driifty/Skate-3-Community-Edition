@@ -1,10 +1,11 @@
 #include "skate3/render/render_resolution.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace skate3::render {
 
-Extent internal_extent(const RenderResolution& r, Extent output) {
-    if (output.width == 0 || output.height == 0) return {};
+namespace {
+Extent unscaled_extent(const RenderResolution& r, Extent output) {
     switch (r.mode) {
     case RenderResolution::Mode::match_output:
         if (r.aspect == RenderResolution::Aspect::pillarbox) { const Rect f = fit_preserving_aspect(parity_extent, output); return {f.width, f.height}; }
@@ -12,6 +13,20 @@ Extent internal_extent(const RenderResolution& r, Extent output) {
     case RenderResolution::Mode::fixed: return r.fixed_extent;
     }
     return output;
+}
+// ==== resolution ==== a side times the scale, to an even size (the video encoder's and the half-size targets' rule), 64..16384
+std::uint32_t scaled_side(std::uint32_t side, float scale) {
+    const double v = std::round(static_cast<double>(side) * static_cast<double>(scale) * 0.5) * 2.0;
+    return static_cast<std::uint32_t>(std::clamp(v, 64.0, 16384.0));
+}
+} // namespace
+
+Extent internal_extent(const RenderResolution& r, Extent output) {
+    if (output.width == 0 || output.height == 0) return {};
+    const Extent base = unscaled_extent(r, output);
+    if (!(r.scale > 0.f) || r.scale == 1.f || !base.width || !base.height) return base;
+    const float scale = std::clamp(r.scale, 0.25f, 4.f);
+    return {scaled_side(base.width, scale), scaled_side(base.height, scale)};
 }
 
 Rect fit_preserving_aspect(Extent source, Extent output) {

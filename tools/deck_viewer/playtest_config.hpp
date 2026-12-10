@@ -134,6 +134,27 @@ inline constexpr int fov_percent_min = 70, fov_percent_max = 130, fov_percent_st
 inline constexpr const char* fov_percent_description =
     "Field of view (percent of the game's camera, 70 to 130): 100 = the real game's view, higher = wider. Also in Game Settings > Video Settings.";
 
+// ==== resolution ==== HOST (Game Settings > Video Settings > Resolution / Resolution Scale): the size the game draws at, "native"
+// (the window's) or WIDTHxHEIGHT, and a scale on it in percent; the picture is scaled to the window and the HUD drawn at the window's
+// size. Stepped by 5 in the menu.
+inline constexpr int resolution_scale_min = 50, resolution_scale_max = 200, resolution_scale_step = 5, default_resolution_scale = 100;
+inline constexpr const char* resolution_description =
+    "Resolution the game draws at: native (the window's size) or WIDTHxHEIGHT, e.g. 1920x1080; the picture is scaled to the window. Also in Game Settings > Video Settings.";
+inline constexpr const char* resolution_scale_description =
+    "Resolution scale (percent, 50 to 200): the drawn size times this; under 100 runs faster and softer, over 100 sharper and slower. The HUD stays at the window's size. Also in Game Settings > Video Settings.";
+// "WIDTHxHEIGHT" (or "W X H"), each side 64..16384: the size; anything else (e.g. "native"): none.
+inline std::optional<std::pair<int, int>> parse_resolution(std::string_view text) {
+    std::string s;
+    for (const char c : text) if (c != ' ') s += static_cast<char>(c == 'X' ? 'x' : c);
+    const auto x = s.find('x');
+    if (x == std::string::npos || x == 0 || x + 1 >= s.size()) return std::nullopt;
+    int w = 0, h = 0;
+    for (std::size_t i = 0; i < x; ++i) { if (s[i] < '0' || s[i] > '9' || w > 100000) return std::nullopt; w = w * 10 + (s[i] - '0'); }
+    for (std::size_t i = x + 1; i < s.size(); ++i) { if (s[i] < '0' || s[i] > '9' || h > 100000) return std::nullopt; h = h * 10 + (s[i] - '0'); }
+    if (w < 64 || h < 64 || w > 16384 || h > 16384) return std::nullopt;
+    return std::pair{w, h};
+}
+
 // ==== anti-aliasing ==== the scene's MSAA samples a pixel when config.ini has no `msaa` key (1 = off), and how a value is written.
 inline constexpr int default_msaa = 4;
 inline std::string format_msaa(int samples) { return samples <= 1 ? "off" : std::to_string(samples); }
@@ -148,6 +169,8 @@ struct Config {
     std::optional<bool> colour_grade; // ==== colour grade toggle ==== the map's colour cube (Video Settings > Colour Grade)
     std::optional<bool> performance_mode;      // ==== performance mode ==== unset = off
     std::optional<int> fov_percent;            // ==== field of view ==== unset = 100, clamped to fov_percent_min..max
+    std::optional<std::string> resolution;     // ==== resolution ==== "native" or "WxH"; unset = native
+    std::optional<int> resolution_scale;       // ==== resolution ==== percent, unset = 100, clamped to resolution_scale_min..max
     std::optional<bool> online_speed;
     std::optional<bool> world_dmos;            // unset = on (world_dmos::enabled's default)
     std::optional<float> online_speed_percent; // [dev]
@@ -173,6 +196,7 @@ struct Config {
     std::optional<std::string> online_server;      // "host:port"; empty = the build's default server
     std::optional<std::string> online_challenge;   // a challenge to play online (1up_univ_02 ...); empty = online free skate
     std::optional<bool> skate_barrier_break;       // ==== barrier break ==== Skate 2's S.K.A.T.E. rule: getting off the board does not fail the attempt
+    std::optional<bool> skate_out_of_bounds;       // ==== skate out of bounds ==== out-of-bounds (teleport) and grass (bail) surfaces do nothing
     std::optional<std::string> skate2_data;        // ==== online ==== the user's Skate 2 data folder (holds data/db/db.big); empty = look beside the game's folders
     std::optional<std::string> skate1_data;        // ==== skate 1 world ==== the user's Skate 1 disc image, or a folder holding content/world/stream/BAM.xst; empty = no Skate 1
     std::optional<std::string> cosmetics_sources;  // ==== foreign cosmetics ==== the Edit Skater filter (Y): "skate3,skate2,skate1,custom", the ones that are on; unset = all
@@ -191,9 +215,9 @@ struct Config {
 };
 
 // ==== mods ==== the [mods] keys: one per mod built into the game (skate3::modding::builtin_mods' config_key).
-inline constexpr std::array<std::string_view, 11> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
+inline constexpr std::array<std::string_view, 13> mod_keys{"graphics_overhaul", "hud_colours", "custom_logos", "clean_replays",
                                                            "party_play_plus", "media_controls", "realistic_mod", "weather", "christmas",
-                                                           "movable_hud", "custom_font"};
+                                                           "movable_hud", "custom_font", "hud_style", "custom_challenges"};
 
 // ==== speed wobble ==== the [dev] tuning ranges (HOST; 1 / 0 / 1 = TU3).
 inline constexpr float speed_wobble_strength_max = 5.f, speed_wobble_start_min = -20.f, speed_wobble_start_max = 50.f, speed_camera_shake_max = 5.f;
@@ -261,6 +285,14 @@ inline const char* default_text =
     "# Field of view (percent of the game's camera, 70 to 130): 100 = the real game's view, higher = wider. Also in Game\n"
     "# Settings > Video Settings.\n"
     "fov_percent = 100\n"
+    "\n"
+    "# Resolution the game draws at: native (the window's size) or WIDTHxHEIGHT, e.g. 1920x1080; the picture is scaled to the\n"
+    "# window. Also in Game Settings > Video Settings.\n"
+    "resolution = native\n"
+    "\n"
+    "# Resolution scale (percent, 50 to 200): the drawn size times this; under 100 runs faster and softer, over 100 sharper and\n"
+    "# slower. The HUD stays at the window's size. Also in Game Settings > Video Settings.\n"
+    "resolution_scale = 100\n"
     "\n"
     "# Replay Editor (normal / advanced): normal opens the game's own editor (its menu has the Advanced Editor: keyframes,\n"
     "# mouse and keyboard, FX packs, projects); advanced opens the Advanced Editor first.\n"
@@ -337,6 +369,12 @@ inline const char* default_text =
     "# Custom Font: any font for the game's text (a .ttf, .otf or .woff dropped on the game or put in gamedata\\fonts), a title\n"
     "# font, and the HUD and menu text sizes (Game Settings > Mods > Custom Font; the game's own Futura until you pick one).\n"
     "custom_font = on\n"
+    "# HUD Style: Skate 3's, Skate 2's or Skate 1's HUD while you skate (Game Settings > Mods > HUD Options > HUD Style; Skate 3's\n"
+    "# until you pick another). Skate 2 / Skate 1 need their game files (skate2_data / skate1_data). The menus stay Skate 3's.\n"
+    "hud_style = on\n"
+    "# Custom Challenges: the challenge packs' games in Party Play (Smokeys Challenges.sce: the comp menu's 1-Up sessions); install a\n"
+    "# challenges .sce in the launcher. Off: Party Play lists only the game's own challenges.\n"
+    "custom_challenges = on\n"
     "\n"
     "# Custom maps: every .blend file in the maps folder is a map. The game reads them with Blender (blender.org). Leave\n"
     "# this empty to let the game find Blender, or give the path to blender.exe.\n"
@@ -372,6 +410,10 @@ inline const char* default_text =
     "# then set your trick anywhere outside the area. On brings that back for your own skater (and for everyone in Party\n"
     "# Play). Games played with Skate 2 PC port players run Skate 2's own rules and always allow it.\n"
     "skate_barrier_break = off\n"
+    "\n"
+    "# Skate out of bounds (on / off): the out-of-bounds ground that teleports you back and the grass that makes you bail\n"
+    "# do nothing, so you can skate and walk on them. Water still makes you bail. Never in an online game.\n"
+    "skate_out_of_bounds = off\n"
     "\n"
     "# Controllers. Xbox pads work as always. PlayStation pads (DualShock 4, DualSense, DualShock 3 with the DsHidMini\n"
     "# driver) work too, with RPCS3's default layout. To use your RPCS3 controller settings, copy what is inside RPCS3's\n"
@@ -580,6 +622,9 @@ inline Config load(const std::filesystem::path& path) {
         } else if (key == "skate_barrier_break") { // ==== barrier break ====
             config.skate_barrier_break = parse_bool(value);
             if (!config.skate_barrier_break) std::cout << "CONFIG line " << number << ": skate_barrier_break needs on or off, got \"" << value << "\"\n";
+        } else if (key == "skate_out_of_bounds") { // ==== skate out of bounds ====
+            config.skate_out_of_bounds = parse_bool(value);
+            if (!config.skate_out_of_bounds) std::cout << "CONFIG line " << number << ": skate_out_of_bounds needs on or off, got \"" << value << "\"\n";
         } else if (key == "living_world") { // ==== iso playtest ====
             config.living_world = parse_bool(value);
             if (!config.living_world) std::cout << "CONFIG line " << number << ": living_world needs on or off, got \"" << value << "\"\n";
@@ -601,6 +646,23 @@ inline Config load(const std::filesystem::path& path) {
                 if (*config.fov_percent != percent) std::cout << "CONFIG line " << number << ": fov_percent " << percent << " is outside 70..130, using " << *config.fov_percent << '\n';
             } catch (const std::exception&) {
                 std::cout << "CONFIG line " << number << ": fov_percent needs a whole percent from 70 to 130 (100 = the game's view), got \"" << value << "\"\n";
+            }
+        } else if (key == "resolution") { // ==== resolution ====
+            if (const auto size = parse_resolution(value)) config.resolution = std::to_string(size->first) + "x" + std::to_string(size->second);
+            else if (value == "native") config.resolution = "native";
+            else std::cout << "CONFIG line " << number << ": resolution needs native or WIDTHxHEIGHT (64 to 16384 each), got \"" << value << "\"\n";
+        } else if (key == "resolution_scale") { // ==== resolution ====
+            try {
+                std::size_t used = 0;
+                std::string digits = value;
+                if (!digits.empty() && digits.back() == '%') digits.pop_back();
+                const int percent = std::stoi(digits, &used);
+                if (used != digits.size()) throw std::invalid_argument(value);
+                config.resolution_scale = std::clamp(percent, resolution_scale_min, resolution_scale_max);
+                if (*config.resolution_scale != percent)
+                    std::cout << "CONFIG line " << number << ": resolution_scale " << percent << " is outside 50..200, using " << *config.resolution_scale << '\n';
+            } catch (const std::exception&) {
+                std::cout << "CONFIG line " << number << ": resolution_scale needs a whole percent from 50 to 200, got \"" << value << "\"\n";
             }
         } else if (key == "exposure_ev") { // ==== exposure ====
             try {
