@@ -6,7 +6,8 @@ EDIT SKATER: THE OTHER GENDER'S OUTFIT IS KEPT BETWEEN RUNS (2026-12-10, branch 
   Record text format); ensure_loaded reads it back (CAS_CLOSET line); swap_in removes it. Player slot only.
 - Checks: ctest 257/257; scratch playtest layout M:\S3T\pts-game: run 1 male -> female + red cap -> male -> Finish (closet-female.txt
   written), run 2 (new process) male -> female = the capped female.
-- State: on the branch, not merged.
+- State: MERGED into CE main on the user's word ("Ye merge into main also put TS in cpp", 2026-12-10); ported to skate 3 cpp the
+  same day. Not pushed.
 
 SCORING: STATIONARY TAKE-OFF READS THE DAMPED COM VELOCITY (2026-12-10, branch `ce-bugs-dec09` at CE main 380c1258; user:
   "theres a bug with points calculations ... the issue is with low speed where normally a person would get full points, however in
