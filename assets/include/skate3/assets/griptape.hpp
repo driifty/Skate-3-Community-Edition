@@ -51,7 +51,8 @@ struct GripTexels {
 };
 GripTexels deck_grip_texels(const CasPartGeometry& deck, std::uint32_t width, std::uint32_t height); // foreign_cosmetics.cpp (the deck's faces)
 
-// The deck's map with the look on its grip: the colour in place of the tape's own (its grain kept), the picture over it. `deck_tint`: the
+// The deck's map with the look on its grip: the colour in place of the tape's own, the picture over it, both taking the tape's own
+// shading (its grain, wear and scuffs: lighter than the tape's middle goes towards white, darker scales down). `deck_tint`: the
 // deck's whole-item colour, which goes on everything but a grip with a colour of its own (the tint word is then left off the bank).
 // `picture`: grip_picture (empty: none). A map under 1024 a side is
 // enlarged to it, `texels` being of the enlarged size (grip_map_side). The alpha (the program's gloss) is kept.
