@@ -25087,6 +25087,11 @@ static int deck_viewer_main(int argc,char** argv){
         const auto config=playtest_config::load(arguments[i+1]);
         if(config.skate2_data&&!config.skate2_data->empty())_putenv_s("SKATE2_DATA",config.skate2_data->c_str());
         if(config.skate1_data&&!config.skate1_data->empty())_putenv_s("SKATE1_DATA",config.skate1_data->c_str());
+        // ==== skate 2 dlc ==== the launcher keeps the player's Skate 2 packages in <gamedata>\skate2\DLC (beside this config.ini):
+        // assets::skate2_dlc_packs mounts and reads them from there (a Skate 2 disc image has no DLC beside its data folder)
+        std::error_code s2_dlc_ec;
+        if(const auto s2_dlc=std::filesystem::path(arguments[i+1]).parent_path()/"skate2"/"DLC";skate3::io::is_directory(s2_dlc,s2_dlc_ec))
+            _wputenv_s(L"SKATE2_DLC",s2_dlc.wstring().c_str());
     }catch(const std::exception&){}
     // ==== Export Assets ==== (assets/asset_export.hpp; the launcher's Export Assets tab in developer mode) --export-asset ITEM glb|obj
     // OUT [--export-report FILE]: ITEM's model written to OUT, then exit (no window, no world). ITEM: an alias, a model name or Edit

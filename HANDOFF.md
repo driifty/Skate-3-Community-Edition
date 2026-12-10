@@ -1,3 +1,16 @@
+SKATE 2 DLC FROM THE LAUNCHER'S PACKAGES (gamedata\skate2\DLC) (2026-12-10, branch `online-sync`, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "So the skate 2 dlcs challenges still don't show up in party play/online
+  bro"). Details: research/SKATE2_WORLD.md section 7.
+- Cause (the user's My version last_run.log: "0 in 0 DLC worlds, 0 DLC vaults"): skate2_data is the Skate 2 disc image (its data
+  is read inside it, no dlc folder beside it) and the launcher keeps the player's packs in gamedata\skate2\DLC as Xbox 360 STFS
+  packages named by hash (no .big files): skate2_dlc_packs read only an extracted <data>/../dlc.
+- Fix: main.cpp sets SKATE2_DLC = <--config's folder>\skate2\DLC; assets skate2_dlc_packs looks there first, mounts each package
+  (game_volume mount_container, as Skate 3's DLC) and lists the .big files inside, then the extracted folders as before.
+- Checks: hidden runs with the user's layout (the ISO + copies of the user's 6 packages beside a scratch config.ini): "36 in 5 DLC
+  worlds, 3 DLC vaults", "25 in its DLC worlds, 5 DLC worlds with free skates" (0 before); Community Center loads from its
+  package (picture). ctest -E world_query_candidate.
+- State: committed on `online-sync`, not merged, not pushed.
+
 SKATE 2 DLC WORLDS AND CHALLENGES IN PARTY PLAY AND ONLINE (2026-12-09, branch `online-sync` from CE main 57724b8f, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "btw the skate 2 dlc maps and challenges dont show up in party play or online").
   Details: research/SKATE2_WORLD.md section 7.
