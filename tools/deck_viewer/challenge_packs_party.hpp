@@ -25,6 +25,10 @@ inline ::party_play::Host::Custom custom_of(const Challenge& c) {
     g.area = g.start;
     g.half = c.area_half;
     if (c.time_limit) g.fields.emplace_back("TimeLimit", ::party_play::V::number(*c.time_limit));
+    // a Session Spot: the Spot Battle record with CumulativeScoring (as a custom map's session_spot box, custom_party_play.hpp): the
+    // turn runs its whole TimeLimit and its lines add up. A Spot Battle turn ends with its first line (user, 2026-12-10: Smokey's
+    // sessions as Spot Battles "only runs for 3 seconds before like blackscreening and going to the next round")
+    if (c.session) g.fields.emplace_back("CumulativeScoring", ::party_play::V::boolean(true));
     return g;
 }
 inline std::vector<::party_play::Host::Custom> customs_of(const std::vector<Pack>& packs) {

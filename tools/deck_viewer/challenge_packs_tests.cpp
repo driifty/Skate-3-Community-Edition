@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // ==== custom challenges ==== challenge_packs.hpp: a pack's challenges.json (what is read, what is left out and why), the folders a game
-// reads packs from, ids two packs share, a spot as a locator, and the Smokey's Challenges pack the build makes (its 97 Spot Battles).
+// reads packs from, ids two packs share, a spot as a locator, and the Smokey's Challenges pack the build makes (its 97 Session Spots).
 // Usage: skate3_challenge_packs_tests [assets/mods/smokeys-challenges]   (exit 0 when every check holds; prints "ALL PASSED")
 #include "challenge_packs.hpp"
 
@@ -60,8 +60,13 @@ int main(int argc, char** argv) {
         const auto& nw = *by["cc_no_wait"];
         check(nw.type == 32 && !nw.time_limit && near(nw.wait.position[2], 3.f) && nw.wait.position == nw.start.position,
               "no type = a 1-Up; no turn time = the retail one; no waiting spot = the start");
-        check(by["cc_spot"]->type == 53 && by["cc_spot"]->time_limit && *by["cc_spot"]->time_limit == 99.0 * 60.0 + 59.0,
-              "spot_battle is a Spot Battle (53); a turn time is held to 99:59");
+        check(by["cc_spot"]->type == 53 && !by["cc_spot"]->session && by["cc_spot"]->time_limit && *by["cc_spot"]->time_limit == 99.0 * 60.0 + 59.0,
+              "spot_battle is a Spot Battle (53, not a session); a turn time is held to 99:59");
+        std::vector<std::string> none;
+        const auto session = cp::parse(R"({"format": 1, "groups": [{"challenges": [{"id": "s", "type": "session_spot", "world": "DIST_DownTown",
+            "time_limit": 30, "start": {"position": [0, 0, 0]}}]}]})", "P", none);
+        check(session.size() == 1 && none.empty() && session[0].type == 53 && session[0].session && cp::type_of("session_spot") == 53,
+              "session_spot is a Session Spot: type 53 with its session flag (CumulativeScoring in Party Play)");
         check(by["cc_spot"]->area_half == cp::kAnywhere && by["cc_boxed"]->area_half == std::array<float, 3>{4.f, 3.f, 5.f} &&
                   by["cc_car_park"]->area_half == std::array<float, 3>{8.f, 6.f, 8.f},
               "area: \"anywhere\" is wider than any world, [x, y, z] its half sizes, none the 16 x 12 x 16 m box");
@@ -116,8 +121,8 @@ int main(int argc, char** argv) {
             }
         check(pack && problem.empty() && pack->name == "Smokey's Challenges" && pack->challenges.size() == 97 && pack->problems.empty() &&
                   std::all_of(pack->challenges.begin(), pack->challenges.end(),
-                              [](const cp::Challenge& c) { return c.type == 53 && c.time_limit && c.area_half == cp::kAnywhere; }),
-              "Smokey's Challenges: 97 Spot Battles, each with its turn time, scored anywhere, nothing left out");
+                              [](const cp::Challenge& c) { return c.type == 53 && c.session && c.time_limit && c.area_half == cp::kAnywhere; }),
+              "Smokey's Challenges: 97 Session Spots, each with its turn time, scored anywhere, nothing left out");
         check(s2 == 53 && gone == 0, "53 of them in Skate 2's worlds (San Vanelona and its DLC packs); no Round Loader round, no Skate It map, no "
                                      "Skate 2 Official spot, no \"1-Up\" title");
     }

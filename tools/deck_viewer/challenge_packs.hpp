@@ -49,7 +49,8 @@ struct Challenge {
     std::string id;           // the game's id (kPrefix + the file's id)
     std::string title, world; // title as shown; world: a world record name / WorldStream / map stem (DIST_University, SanVanelona ...)
     std::string group;        // "<pack name>: <group title>": the header the Party Play map lists it under
-    int type = 32;            // TU3 eChallengeTypes: 1-Up 32, Spot Battle 53, S.K.A.T.E. 4, Hall of Meat 33
+    int type = 32;            // TU3 eChallengeTypes: 1-Up 32, Spot Battle and Session Spot 53, S.K.A.T.E. 4, Hall of Meat 33
+    bool session = false;     // "session_spot": a Session Spot (type 53 with CumulativeScoring: every line of the turn adds up)
     std::optional<double> time_limit; // seconds a turn (nullopt: the retail record's TimeLimit)
     Spot start, wait;
     std::array<float, 3> area_half{8.f, 6.f, 8.f}; // the spot round the start ("area"; kAnywhere: anywhere)
@@ -76,7 +77,7 @@ inline std::vector<std::filesystem::path> roots(const std::vector<std::filesyste
 // A challenge's "type" as the game's challenge type; -1 for one Party Play does not run.
 inline int type_of(std::string_view type) {
     if (type == "1up" || type == "one_up") return 32;
-    if (type == "spot_battle" || type == "own_the_spot") return 53;
+    if (type == "spot_battle" || type == "own_the_spot" || type == "session_spot") return 53;
     if (type == "skate") return 4;
     if (type == "hall_of_meat") return 33;
     return -1;
@@ -147,6 +148,7 @@ inline std::vector<Challenge> parse(const std::string& text, const std::string& 
             ch.id = std::string(kPrefix) + id;
             ch.type = type_of(c.string("type", "1up"));
             if (ch.type < 0) { why("type " + c.string("type") + " is not a Party Play game"); continue; }
+            ch.session = c.string("type") == "session_spot";
             ch.world = c.string("world");
             if (ch.world.empty()) { why("no world"); continue; }
             const auto start = detail::spot(c.get("start"));

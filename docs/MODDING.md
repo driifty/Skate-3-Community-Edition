@@ -795,14 +795,15 @@ nothing.
 ## Custom Challenges
 
 Game Settings > Mods > Custom Challenges (`custom-challenges`, on by default; without a challenge pack it changes nothing). Each installed
-challenge pack's games are in SinglePlayer > Party Play, in their event's list (the Spot Battles in Spot Battle) under the pack's group
+challenge pack's games are in SinglePlayer > Party Play, in their event's list (the Spot Battles and Session Spots in Spot Battle) under the pack's group
 headings ("Smokey's Challenges: Skate 3 Custom Spots" ...), and the Game row's filter sorts them by world (Skate 2's worlds or Skate 3's). Picking one
 travels to its world at its spot; the game is the game's own of its kind (its rules, scoring and HUD) with the pack's spot for every
 round, the pack's waiting spot for the players not skating, and the pack's turn time. The mod's page lists the installed packs.
 
 **Smokey's Challenges** (`Smokeys Challenges.sce`) is the comp menu's sessions (S3Native by Smokey and Wispp; the sessions are the Skate 3 comp
 community's): its 1-Up Replacer's 97 sessions (Skate 2 Custom, Skate 3 Custom, Skate 2 Custom Vert and Skate 3 Custom Vert), each a
-Spot Battle at its spot with its turn time, scored wherever a line is landed (they were 1-Ups, which have no spot). Left out: its Skate 2
+Session Spot at its spot with its turn time: every line of the turn adds up, scored wherever it is landed (they were 1-Ups, which have no
+spot). Left out: its Skate 2
 Official sessions (Skate 2's own spots are in Party Play), its Skate It sessions (Skate It's maps are not in the game) and its Round
 Loader's rounds of the retail 1-Ups. The Skate 2 sessions need your Skate 2 game files and its DLC worlds (the launcher's settings); the Danny Way, Sanitarium and Art
 Gallery spots need those Skate 3 packs.
@@ -820,14 +821,15 @@ read). A checkout's game reads `challenges` beside the exe (the build puts Smoke
 ```json
 {"format": 1, "groups": [
   {"title": "Skate 3 Custom Spots", "challenges": [
-    {"id": "s3c_car_park", "title": "Car Park", "type": "spot_battle", "world": "DIST_DownTown", "time_limit": 20,
+    {"id": "s3c_car_park", "title": "Car Park", "type": "session_spot", "world": "DIST_DownTown", "time_limit": 20,
      "start": {"position": [276.369, 49.831, 50.964], "heading": 91.65},
      "wait":  {"position": [267.312, 49.351, 57.492], "heading": 91.65},
      "area": "anywhere"}]}]}
 ```
 
 - `id`: lower-case letters, digits, `_` or `-` (at most 64), unique across the installed packs (the first pack keeps it).
-- `type`: `1up` (the default), `spot_battle`, `skate` or `hall_of_meat`.
+- `type`: `1up` (the default), `spot_battle`, `session_spot`, `skate` or `hall_of_meat`. A Spot Battle's turn is one line; a Session
+  Spot's turn runs its whole time and adds its lines up (the game's Session Spots, as Megapark).
 - `world`: the world's stream, as the game's own Party Play rows name it (`DIST_University`, `DIST_DownTown`, `DIST_Industrial`,
   `DIST_SkateSchool`, `DIST_BlackBoxPark`, `DIST_AGPark` (the Art Gallery), `DLC_DW_MegaCompund` (sic), `DIST_SanitariumDLC`,
   `DIST_MaloofMoneyCupDLC`, Skate 2's `SanVanelona` and DLC worlds `DLC_Community_Center`, `DLC_School`, `DLC_Parkade`,

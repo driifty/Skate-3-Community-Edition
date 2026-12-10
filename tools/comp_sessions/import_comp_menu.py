@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Smokey's comp menu sessions -> a Custom Challenges pack of Spot Battles (research/modding/CUSTOM_CHALLENGES.md).
+"""Smokey's comp menu sessions -> a Custom Challenges pack of Session Spots (research/modding/CUSTOM_CHALLENGES.md).
 
 The comp menu (S3Native, by Smokey and Wispp) ran custom 1-Ups on retail Skate 3 by writing over Joey Brezinski's 1-Up in Party Play:
 a district (0x340DB75D0), a turn time (0x33098B858), a start-locator record (0x3018DE570: two hashes and the locator's name) and three
 spawns (28 bytes each: the locator's forward row (x, y, z, 0) then its position) at the 1-Up's attempt spot and its two waiting spots
 (the third always equals the second). This reads its source (Program.cs: the 1-Up Replacer's and Round Loader's cases; Values.cs:
-the menu's lists and their order) and writes the sessions as a challenges.json the game reads: each a Spot Battle with its world, turn
+the menu's lists and their order) and writes the sessions as a challenges.json the game reads: each a Session Spot with its world, turn
 time, start and waiting spot (position, heading = atan2 of the forward row's x and z, degrees) and "area": "anywhere" (a 1-Up has no
 spot: a line scores wherever it is landed, as it did in the menu's 1-Up).
 
@@ -14,6 +14,8 @@ User, 2026-12-10: "all the round loading ones can go like hawaii round 1/2/3/4/5
 spot battles ... and all the ones that are like rio ... that are skate it maps we dont have in ours": the Round Loader's rounds and the
 Skate It pages are left out, the titles lose their "1-Up" (the ids too). Then: "all skate 2 official spots including vert can go they
 are in our build now": the Skate 2 Official and Skate 2 Official Vert pages are left out too (Skate 2's own spots are in Party Play).
+Then (pack 1.2.0): "make em all session spots": a Spot Battle turn ends with its first line (about 3 s in, then the next round); a
+Session Spot (type 53 with CumulativeScoring) runs the whole turn time and adds the turn's lines up.
 
     python tools/comp_sessions/import_comp_menu.py <S3Native folder> assets/mods/smokeys-challenges/mod/challenges.json
 """
@@ -106,7 +108,7 @@ def challenge(id_: str, title: str, case: dict) -> dict:
         raise ValueError(f"{title}: no world for {case['district']} / {case['locator']}")
     start, wait = case["spawns"][0], case["spawns"][1] or case["spawns"][0]
     start_heading = heading(start, 0.0)
-    return {"id": id_, "title": title, "type": "spot_battle", "world": world, "time_limit": case["time"],
+    return {"id": id_, "title": title, "type": "session_spot", "world": world, "time_limit": case["time"],
             "start": {"position": [round(v, 3) for v in start[4:7]], "heading": start_heading},
             "wait": {"position": [round(v, 3) for v in wait[4:7]], "heading": heading(wait, start_heading)},
             "area": "anywhere"}
@@ -136,7 +138,7 @@ def main() -> int:
         if items:
             groups.append({"title": title, "challenges": items})
     doc = {"format": 1,
-           "about": "The comp menu's 1-Up sessions as Spot Battles (S3Native by Smokey and Wispp; sessions by the Skate 3 comp "
+           "about": "The comp menu's 1-Up sessions as Session Spots (S3Native by Smokey and Wispp; sessions by the Skate 3 comp "
                     "community), imported by tools/comp_sessions/import_comp_menu.py.",
            "groups": groups}
     out.parent.mkdir(parents=True, exist_ok=True)
