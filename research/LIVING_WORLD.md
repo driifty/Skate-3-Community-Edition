@@ -1847,12 +1847,14 @@ games' own data (read in place, nothing converted), and their own `content/livin
   on the road by 575,60,-25 (paint, no blue).
 
 ### Toggles (HOST)
-- Game Settings > Video Settings > "Skate 1 & 2 Pedestrians" / "Skate 1 & 2 Traffic" (On / Off), after Performance Mode, saved as
-  config.ini `classic_pedestrians` / `classic_traffic` (unset = on). Off zeroes that slider on a Skate 1 / Skate 2 map (the census
-  cull then removes them at once); Skate 3's maps are not affected. The living world itself still has to be on (config.ini
-  `living_world`, Mods > Other > Living World). Not Difficulty Settings: its Play Mode row swallows up / down (retail), so rows under
-  it cannot be reached.
-- `tests/rendering/mods_check.cpp` checks the rows and their left / right.
+- Game Settings > Mods > Other > Peds / Cars (2026-12-10, user: "add this to other section in mods called peds/cars clicked pulls up a
+  submenu to toggle them on and off"; before, Video Settings rows): a page of Living World (`living_world`, next map), "Skate 1 & 2
+  Pedestrians" / "Skate 1 & 2 Traffic" (On / Off, config.ini `classic_pedestrians` / `classic_traffic`, unset = on). Off zeroes that
+  slider on a Skate 1 / Skate 2 map (the census cull then removes them at once); Skate 3's maps are not affected.
+- A Skate 1 / Skate 2 map runs its own population with the living world OFF too (2026-12-10: the user's config had living_world = off
+  and the classic peds "just wasnt there"): main.cpp `lw_classic_only` starts the living world there with no AI skaters
+  (policy.ambient_ai 0); with it on, as before. Logged "LIVING_WORLD classic map with the living world off".
+- `tests/rendering/mods_check.cpp` checks Other > Peds / Cars opens its page and a toggle switches; Video Settings has no such rows.
 
 ### Checks (2026-12-07, hidden runs of the worktree build, 640x360-1280x720)
 - San Vanelona: 17 peds at tick 300 at the map's spawn (no road 80-100 m from it, so no cars there: vehicles spawn on a road in that

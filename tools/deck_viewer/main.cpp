@@ -4738,6 +4738,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // called pros and a mission's leader still stay out of one).
         if(demo_run&&!ticked_world&&(lw_enabled||!lw_skate_with.empty()))std::cout<<"DEMO: pedestrians, traffic and other skaters stay off while a demo records or plays (they are not replayed yet)\n";
         if(scene_picker||no_living_world||(demo_run&&!ticked_world))lw_enabled=false;
+        // ==== peds / cars ==== (user, 2026-12-10: the Skate 1 / 2 peds "just wasnt there": config.ini living_world = off held every
+        // population back) a Skate 2 / Skate 1 map runs its own peds and traffic by their own switches (Mods > Other > Peds / Cars),
+        // the living world on or off; with it off, only them: no AI skaters (the policy below). Their switches apply at once.
+        const bool lw_classic_only=!lw_enabled&&!scene_picker&&!no_living_world&&!(demo_run&&!ticked_world)&&
+                                   (assets::is_skate2_world(options.map.stem().string())||options.map.stem().string()==assets::kSkate1WorldStem);
+        if(lw_classic_only){lw_enabled=true;std::cout<<"LIVING_WORLD classic map with the living world off: its own pedestrians and traffic only (no AI skaters)\n";}
         // A played demo is somebody's recorded run with their skater: nothing of it (stats, spots, settings changed while it
         // plays) goes into the player's save, for the rest of this process.
         if(demo_play_path)assets::ProfileSave::set_frozen(true);
@@ -4859,6 +4865,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             if(const auto f=lw_file(".s3navmesh");!f.empty())lw_nav=lw::NavMesh::load(f); // pedestrians walk the game's navmesh
             lw::Policy policy;policy.pedestrian_cap=lw_policy_peds;policy.ambient_ai=lw_policy_ai;
             if(lw_called_only){policy.pedestrian_cap=0;policy.vehicle_cap=0;policy.ambient_ai=0;} // Call Skater without --living-world
+            if(lw_classic_only)policy.ambient_ai=0; // ==== peds / cars ==== the living world off: the classic map's peds / traffic, no AI skaters
             // ==== Call Skater ==== the called skaters' models: a teammate's built from his CAC record (call_skater_model), a pro built from
             // the game's marquee.big as the Free Play picker builds him (marquee_character; the converted bundle only without marquee.big)
             std::vector<std::filesystem::path> called;
@@ -6278,16 +6285,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         if(!config.empty())playtest_config::save_setting(config,"resolution_scale",std::to_string(percent),playtest_config::resolution_scale_description);});
             }
             // ==== field of view ==== lives only in Mods > Other (no Video Settings row: set_fov_percent is never called)
-            // ==== classic worlds ==== Video Settings > Skate 1 & 2 Pedestrians / Traffic: the next living-world tick applies it
-            video->set_classic_population(g_classic_pedestrians, g_classic_traffic, [config = exposure_config](bool peds, bool traffic) {
-                const bool peds_changed = peds != g_classic_pedestrians;
-                g_classic_pedestrians = peds;
-                g_classic_traffic = traffic;
-                std::cout << "CLASSIC_POPULATION pedestrians " << (peds ? "on" : "off") << ", traffic " << (traffic ? "on" : "off") << '\n';
-                if (!config.empty())
-                    playtest_config::save_setting(config, peds_changed ? "classic_pedestrians" : "classic_traffic",
-                                                  (peds_changed ? peds : traffic) ? "on" : "off", playtest_config::classic_population_description);
-            });
+            // ==== classic worlds ==== Skate 1 & 2 Pedestrians / Traffic are Mods > Other > Peds / Cars (user, 2026-12-10), not Video Settings
         }
         if (menu) // ==== mods list ==== Game Settings > Mods opens in the view picked last (Y switches; config.ini mods_view)
             menu->set_mod_list_icons(g_session_mods_view_icons.value_or(mods_view_icons), [config = exposure_config](bool icons) {
@@ -6464,6 +6462,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
             const std::uint32_t other_msaa_now=viewer.msaa_samples(),other_msaa_max=viewer.max_msaa_samples();
             const auto other_pending=[](bool differs){return differs?std::string("next map"):std::string();};
             std::vector<assets::HostSettingRow> other_rows;
+            std::vector<assets::HostSettingsScreen> other_pages; // ==== peds / cars ==== the pages Other's rows open
             other_rows.push_back(os::choice_row("Frame Rate Cap",
                 [&]{std::vector<std::string> out;for(const float fps:os::fps_caps(viewer.max_frame_rate()))out.push_back(os::fps_label(fps));return out;},
                 [&]{return os::index_of(os::fps_caps(viewer.max_frame_rate()),viewer.max_frame_rate());},
@@ -6543,10 +6542,28 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 g_session_config.world_dmos=on;std::cout<<"OTHER world objects "<<other_on_off(on)<<" (next map)\n";
                 other_keep("world_dmos",other_on_off(on),"World objects (on / off): the bins, benches and other movable objects of the open-world maps.");},
                 [&]{return other_pending(g_session_config.world_dmos.value_or(other_dmos_now)!=other_dmos_now);}));
-            other_rows.push_back(os::toggle_row("Living World",[&]{return g_session_config.living_world.value_or(living_world_asked);},[&](bool on){
-                g_session_config.living_world=on;std::cout<<"OTHER living world "<<other_on_off(on)<<" (next map)\n";
-                other_keep("living_world",other_on_off(on),"Living world (on / off): pedestrians, traffic and AI skaters in the open-world maps.");},
-                [&]{return other_pending(g_session_config.living_world.value_or(living_world_asked)!=living_world_asked);}));
+            { // ==== peds / cars ==== (user, 2026-12-10: "add this to other section in mods called peds/cars clicked pulls up a submenu to
+              // toggle them on and off") one entry, Peds / Cars, opening a page of its own: Living World (the Skate 3 maps' pedestrians,
+              // traffic and AI skaters; next map), Skate 1 & 2 Pedestrians and Skate 1 & 2 Traffic (the classic maps' own, at once, the
+              // living world on or off). The config.ini keys are as before: living_world, classic_pedestrians, classic_traffic.
+                assets::HostSettingsScreen page;
+                page.id="other.peds-cars";page.title="Peds / Cars";
+                page.rows.push_back(os::toggle_row("Living World",[&]{return g_session_config.living_world.value_or(living_world_asked);},[&](bool on){
+                    g_session_config.living_world=on;std::cout<<"OTHER living world "<<other_on_off(on)<<" (next map)\n";
+                    other_keep("living_world",other_on_off(on),"Living world (on / off): pedestrians, traffic and AI skaters in the open-world maps.");},
+                    [&]{return other_pending(g_session_config.living_world.value_or(living_world_asked)!=living_world_asked);}));
+                page.rows.push_back(os::toggle_row("Skate 1 & 2 Pedestrians",[]{return g_classic_pedestrians;},[&](bool on){
+                    g_classic_pedestrians=on;std::cout<<"OTHER Skate 1 & 2 pedestrians "<<other_on_off(on)<<'\n';
+                    other_keep("classic_pedestrians",other_on_off(on),playtest_config::classic_population_description);}));
+                page.rows.push_back(os::toggle_row("Skate 1 & 2 Traffic",[]{return g_classic_traffic;},[&](bool on){
+                    g_classic_traffic=on;std::cout<<"OTHER Skate 1 & 2 traffic "<<other_on_off(on)<<'\n';
+                    other_keep("classic_traffic",other_on_off(on),playtest_config::classic_population_description);}));
+                other_pages.push_back(std::move(page));
+                assets::HostSettingRow entry;
+                entry.title="Peds / Cars";
+                entry.opens="core:mods/other.peds-cars";
+                other_rows.push_back(std::move(entry));
+            }
             other_rows.push_back(os::choice_row("Speed Wobble",
                 [&]{std::vector<std::string> out;for(const float v:os::wobble_strengths(g_session_config.speed_wobble_strength.value_or(other_wobble_now)))out.push_back(os::amount_label(v));return out;},
                 [&]{const float now=g_session_config.speed_wobble_strength.value_or(other_wobble_now);return os::index_of(os::wobble_strengths(now),now);},
@@ -6566,6 +6583,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     other_keep("speed_camera_shake",os::number_text(v),"Camera shake at speed: 1 = the real game, 0 = none.");},
                 [&]{return other_pending(std::fabs(g_session_config.speed_camera_shake.value_or(other_shake_now)-other_shake_now)>.001f);}));
             mod_manager.set_other_rows(std::move(other_rows));
+            mod_manager.set_other_pages(std::move(other_pages)); // ==== peds / cars ====
             // ==== debug camera ==== Control Settings > Debug Camera, with or without the mods (set_debug_camera above)
             std::vector<assets::HostSettingRow> control_rows;
             control_rows.push_back(os::toggle_row("Debug Camera",[&]{return debug_camera_enabled;},[&](bool on){set_debug_camera(on,"Control Settings");}));

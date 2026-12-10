@@ -97,7 +97,7 @@ show it), **A** steps to the next value, **B** goes back.
 | Button Prompts | `button_prompts` | at once (Automatic, Xbox, PlayStation; from Xbox to PlayStation: next map) |
 | Anti-Aliasing | `msaa` | next map: Off, 2x, 4x or 8x (only the levels your GPU takes are listed) |
 | World Objects | `world_dmos` | next map |
-| Living World | `living_world` | next map |
+| Peds / Cars | (a page of its own) | opens Peds / Cars: **Living World** (`living_world`, the Skate 3 maps' pedestrians, traffic and AI skaters; next map), **Skate 1 & 2 Pedestrians** (`classic_pedestrians`) and **Skate 1 & 2 Traffic** (`classic_traffic`): the Skate 2 and Skate 1 maps' own people and cars, at once, whether the living world is on or off (with it off, those maps have no AI skaters) |
 | Speed Wobble | `speed_wobble_strength` | next map |
 | Speed Camera Shake | `speed_camera_shake` | next map |
 

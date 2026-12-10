@@ -293,16 +293,6 @@ public:
         save_resolution_scale_ = std::move(apply);
     }
     int resolution_scale() const { return scale_percent_; }
-    // ==== classic worlds ==== HOST: Video Settings > Skate 1 & 2 Pedestrians / Skate 1 & 2 Traffic after Performance Mode (and Field
-    // of View): the Skate 2 and Skate 1 maps' population; `save` runs on each change (the host applies and saves). No setter: no rows.
-    // (Not Difficulty Settings: its Play Mode row swallows up / down, retail, so rows under it could not be reached.)
-    void set_classic_population(bool pedestrians, bool traffic, std::function<void(bool, bool)> save) {
-        classic_pedestrians_ = pedestrians;
-        classic_traffic_ = traffic;
-        save_classic_population_ = std::move(save);
-    }
-    bool classic_pedestrians() const { return classic_pedestrians_; }
-    bool classic_traffic() const { return classic_traffic_; }
     bool free_play = false;     // Video Settings picks screen 6 (free skate) instead of 4 (career)
     bool input(FeInput) override;
     void update(double seconds) override;
@@ -378,8 +368,6 @@ private:
     std::function<void(int)> save_resolution_;
     int scale_percent_ = 100, scale_min_ = 50, scale_max_ = 200, scale_step_ = 5;
     std::function<void(int)> save_resolution_scale_;
-    bool classic_pedestrians_ = true, classic_traffic_ = true; // ==== classic worlds ====
-    std::function<void(bool, bool)> save_classic_population_;
     int screen_ = 0, selection_ = -1; // Options +68 / +72
     std::vector<int> host_stack_; // HOST: the screens a mod system screen was opened from (B returns to the last)
     bool direct_ = false; // HOST: opened on a host screen (open_on): B there closes the screen
