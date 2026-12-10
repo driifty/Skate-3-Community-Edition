@@ -1,3 +1,16 @@
+PEDS / CARS: SKATE 1 / 2 MAPS RUN THEIR OWN PEDS AND TRAFFIC WITH THE LIVING WORLD OFF; MODS > OTHER > PEDS / CARS (2026-12-10, branch
+  `peds-cars-menu` from CE main 42332862, worktree ..\.CLAUDE WORKSPACES\skate3-ce-mods-ui; user: "i went on my game yesterday and it
+  just wasnt there", "add this to other section in mods called peds/cars clicked pulls up a submenu to toggle them on and off").
+- Cause: the user's config.ini has living_world = off, which held every population back, the classic maps' own too (their last run's
+  log: living world off, 0 pedestrians, 0 vehicles).
+- main.cpp `lw_classic_only`: a Skate 2 / Skate 1 map starts the living world with the living world off (no AI skaters then:
+  policy.ambient_ai 0); its Skate 1 & 2 switches apply at once (the sliders). Logged "LIVING_WORLD classic map with the living world off".
+- Mods > Other > Peds / Cars (ModManager::set_other_pages: a page an Other row opens): Living World (moved from Other), Skate 1 & 2
+  Pedestrians, Skate 1 & 2 Traffic; the Video Settings rows (OptionsScreen::set_classic_population) are gone. Keys unchanged.
+- Checks: ctest -E world_query_candidate 257/257 (mods_check: Other > Peds / Cars opens its page, a toggle switches, Video Settings has
+  no such rows); hidden runs: San Van with living_world = off: 15 peds, 6-10 cars, 0 AI skaters; the Other page and the Peds / Cars page.
+- State: MERGED into CE main on the user's word ("Merge it", 2026-12-10). Not pushed; playtest not rebuilt.
+
 COLOURED GRIPTAPE KEEPS THE TAPE'S SCRATCHES (2026-12-10, branch `grip-fixes` from CE main b0a65b1a, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-grip; user: "colored griptape has no scratches and going to a different boards that aren't the
   customizable one makes the griptape go back to being whatever default preset you chose"). Details: research/CREATE_A_SKATER.md

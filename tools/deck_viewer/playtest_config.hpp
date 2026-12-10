@@ -249,8 +249,8 @@ inline constexpr const char* vsync_description =
 
 // ==== classic worlds ==== the comment save_setting writes above classic_pedestrians / classic_traffic in a file that lacks them.
 inline constexpr const char* classic_population_description =
-    "Skate 1 & 2 pedestrians / traffic (on / off): the people and cars of the Skate 2 and Skate 1 maps, when the living world is "
-    "on. Also in Game Settings > Video Settings.";
+    "Skate 1 & 2 pedestrians / traffic (on / off): the people and cars of the Skate 2 and Skate 1 maps, the living world on or "
+    "off. Also in Game Settings > Mods > Other > Peds / Cars.";
 
 inline const char* default_text =
     "# Skate 3 Native playtest settings. Save this file and restart the game to apply them.\n"
@@ -322,7 +322,7 @@ inline const char* default_text =
     "# of each follows Start > Free Play > X Settings (traffic / pedestrians / AI skaters).\n"
     "living_world = off\n"
     "# Skate 1 & 2 pedestrians / traffic (on / off): the people and cars of the Skate 2 and Skate 1 maps (their own, from those\n"
-    "# games' files), when the living world is on. Also in Game Settings > Video Settings.\n"
+    "# games' files), the living world on or off. Also in Game Settings > Mods > Other > Peds / Cars.\n"
     "classic_pedestrians = on\n"
     "classic_traffic = on\n"
     "\n"
