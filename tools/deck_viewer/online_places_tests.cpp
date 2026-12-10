@@ -73,6 +73,12 @@ int main(int argc, char** argv) try {
         op::each_location([&](const op::District&, std::string_view name) { left += name.starts_with(op::custom_free_prefix); });
         check(left == 0 && !op::custom_free_skate("custom_free_exampleplaza"), "no custom map free skates once the maps are gone");
     }
+    { // ==== custom challenges online ==== a challenge pack's world no other online place has (a Skate 3 DLC park): travel finds it
+        op::pack_worlds() = {{"agpark", "DIST_AGPark", "ID_DISTRICT_AGPARK"}};
+        check(op::world_of("agpark") == "DIST_AGPark" && op::pack_world("agpark") && !op::pack_world("university"), "a pack's DLC park is a world online");
+        op::pack_worlds().clear();
+        check(op::world_of("agpark").empty(), "no pack world once the packs are gone");
+    }
 
     if (argc < 2) { // the map's rows need the retail catalogue
         if (!failures) std::cout << "online_places_tests: the list passed (" << places << " locations); no game data given, the map not checked\n";
@@ -102,7 +108,38 @@ int main(int argc, char** argv) try {
             }
         check(starts > 5 && !area.polygons.empty(), "Skate School's starts");
     }
-    const viewer::host::MissionHost host(std::move(catalog), {}, "", "DIST_University", true, true);
+    viewer::host::MissionHost host(std::move(catalog), {}, "", "DIST_University", true, true);
+    // ==== custom challenges online ==== the packs' games in the Spot Battle list, a group a header (Session Spots under the group's own
+    // header), sorted by title; the Game filter by their world
+    online.types = {{"spot", "ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE", "ID_MAP_HELPER_OL_COMP_SPOTBATTLE", {}, op::net::challenge::OWN_THE_SPOT}};
+    online.packs = {{"cc_b", "Bravo", "Pack: Skate 3 Spots", op::net::challenge::OWN_THE_SPOT, 3, true},
+                    {"cc_a", "Alpha", "Pack: Skate 3 Spots", op::net::challenge::OWN_THE_SPOT, 3, true},
+                    {"cc_c", "Charlie", "Pack: Skate 2 Spots", op::net::challenge::OWN_THE_SPOT, 2, true}};
+    const auto pack_rows = [&](const assets::ChallengeMapModel& model) {
+        std::vector<std::u16string> out; // header lines as "# <text>", rows as their text with their id
+        for (const auto& category : model.listings.at(1).items)
+            if (category.text == u"ID_MAP_FILTER_CHALLENGETYPES_SPOTBATTLE")
+                for (const auto& row : category.children)
+                    if (row.header) out.push_back(u"# " + row.text);
+                    else if (row.mission_id.starts_with("online:cc_")) out.push_back(row.text);
+        return out;
+    };
+    for (const int game : {0, 2}) {
+        host.online_game_filter = game;
+        assets::ChallengeMapModel model;
+        host.populate_online_map(model, online);
+        const auto rows = pack_rows(model);
+        const auto at = [&](const std::u16string& v) { return std::find(rows.begin(), rows.end(), v) - rows.begin(); };
+        const auto n = static_cast<std::ptrdiff_t>(rows.size());
+        if (game == 0)
+            check(at(u"# Pack: Skate 3 Spots") + 2 < n && rows[at(u"# Pack: Skate 3 Spots") + 1] == u"Alpha" && rows[at(u"# Pack: Skate 3 Spots") + 2] == u"Bravo" &&
+                      at(u"# Pack: Skate 2 Spots") + 1 < n && rows[at(u"# Pack: Skate 2 Spots") + 1] == u"Charlie",
+                  "the packs' Session Spots are listed under their groups, sorted");
+        else check(at(u"Charlie") < n && at(u"Alpha") == n && at(u"# Pack: Skate 3 Spots") == n, "the Game filter's Skate 2 lists only the Skate 2 pack games");
+    }
+    host.online_game_filter = 0;
+    online.types.clear();
+    online.packs.clear();
     for (const bool in_session : {false, true}) {
         online.in_session = in_session;
         online.host = in_session;

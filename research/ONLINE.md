@@ -2272,6 +2272,13 @@ freeskate for it that is the entire map". HOST throughout (retail has none of it
   Maps 5. ctest online_places_tests checks the custom places' keys, map, title and removal. ctest -E world_query_candidate 255/255.
 - NOT RUN: a second player joining a custom map's free skate (two games), travelling to it from another map, by hand on a pad.
 
+## Challenge packs online (2026-12-10, branch smokey-online)
+
+User: "the smokey challenges, make em work online". Every installed challenge pack's games (Smokey's Challenges: 97 Session Spots)
+are online games of this port's own key, holding the pack's id, version and each challenge's data: only Community Edition players
+with the same pack meet. In their type's Versus list under their pack group's header, the Game filter by their world, hidden while
+the Custom Challenges mod is off. research/modding/CUSTOM_CHALLENGES.md "Online".
+
 ## Whole-map free skates: "All of ..." (2026-12-09, branch online-sync)
 
 User: "can you add a option as well in the freeskates to allow full maps/districts eg like skate 2 is a full map you can skate around

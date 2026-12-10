@@ -808,6 +808,12 @@ public:
         // (DIST_*), San Vanelona's or San Van's world; rows "online:free:<name>", first in their district's list
         struct Whole{std::string name,world,title;};
         std::vector<Whole> whole;
+        // ==== custom challenges online ==== the challenge packs' games (online_play.hpp ChallengeInfo::pack; user 2026-12-10: "the smokey
+        // challenges, make em work online"), in their type's list under their pack group's header, after the custom maps; `game` the
+        // Game filter's game of its world (1 Skate 1, 2 Skate 2, 3 Skate 3), `session` a Session Spot (Smokey's Challenges: all of them,
+        // under their group's own header; a group that has Spot Battles too lists them under "<group> Session Spots"). Rows "online:cc_<id>".
+        struct PackPlace{std::string name,title,group;int net_type=-1;int game=3;bool session=false;};
+        std::vector<PackPlace> packs;
     };
     // ==== game filter ==== (user 2026-12-09: "allow on the online challenge map/spot battle to do filter by game like eg filter by
     // like skate 1 skate 2 skate 3 or custom maps") which game's places the Online Challenge Map lists: 0 every game, 1 Skate 1 (San
@@ -889,9 +895,10 @@ public:
             };
             // ==== game filter ==== the games this map has places of, and the one listed (every game while the chosen one has none)
             online_filter_games_={0};
-            {const bool skate1=!online.skate1.empty()||!online.skate1_free.empty();
-             const bool skate2=online.skate2_available&&!online.skate2.empty();
-             const bool skate3=!online.free_skate.empty()||std::any_of(online.types.begin(),online.types.end(),[](const auto& t){return !t.challenges.empty();});
+            {const auto pack_in=[&](int game){return std::any_of(online.packs.begin(),online.packs.end(),[&](const auto& p){return p.game==game;});}; // ==== custom challenges online ====
+             const bool skate1=!online.skate1.empty()||!online.skate1_free.empty()||pack_in(1);
+             const bool skate2=(online.skate2_available&&!online.skate2.empty())||pack_in(2);
+             const bool skate3=!online.free_skate.empty()||std::any_of(online.types.begin(),online.types.end(),[](const auto& t){return !t.challenges.empty();})||pack_in(3);
              const bool custom=!online.custom.empty()||!online.custom_free.empty();
              for(const auto& [game,has]:std::array<std::pair<int,bool>,4>{{{1,skate1},{2,skate2},{3,skate3},{4,custom}}})if(has)online_filter_games_.push_back(game);}
             const int filter=std::find(online_filter_games_.begin(),online_filter_games_.end(),online_game_filter)!=online_filter_games_.end()?online_game_filter:0;
@@ -1090,6 +1097,28 @@ public:
                             }
                             part(category,title,std::move(map_rows));
                             part(category,title+" Session Spots",std::move(map_sessions));
+                        }
+                    }
+                    { // ==== custom challenges online ==== the challenge packs' games of this type, each group under its own header (the
+                      // packs' order), the Game filter by their world, after the custom maps (as the Party Play map lists them)
+                        struct Group{std::string title;std::vector<Item> battles,sessions;};
+                        std::vector<Group> groups;
+                        for(const auto& p:online.packs){
+                            if(p.net_type!=type.net_type)continue;
+                            ++places_all;
+                            if(!shown(p.game))continue;
+                            Item row;row.mission_id="online:"+p.name;row.text=text(p.title.empty()?p.name:p.title);
+                            row.description=text(std::string(p.session?"A Session Spot":"A challenge")+" from a challenge pack ("+p.group+")"+(p.session?": every line of the turn adds up.":", played on the game's own rules at its spot.")
+                                +" Only Community Edition players with the same pack can join.");
+                            place(row);
+                            auto at=std::find_if(groups.begin(),groups.end(),[&](const Group& g){return g.title==p.group;});
+                            if(at==groups.end())at=groups.insert(groups.end(),Group{p.group,{},{}});
+                            (p.session?at->sessions:at->battles).push_back(std::move(row));
+                        }
+                        for(auto& g:groups){
+                            const bool both=!g.battles.empty()&&!g.sessions.empty();
+                            part(category,g.title,std::move(g.battles));
+                            part(category,both?g.title+" Session Spots":g.title,std::move(g.sessions));
                         }
                     }
                     if(places_all==0)continue;
