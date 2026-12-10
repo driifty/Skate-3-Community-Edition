@@ -597,6 +597,26 @@ map_world.frag 0.97 M words: 7), differing only in blend, cull, depth and target
   Validation (`--validation`, shader checks off): no library or dynamic-state messages; the one message, a depth texture's barrier
   layout (VUID-VkImageMemoryBarrier2-oldLayout-01210), comes from older code.
 
+### Shader safety: libraries on NVIDIA only, a crash guard (2026-12-10)
+
+A tester on a build with the shader libraries and the every-thread compile: "new version insta crashes and my graphics driver gives
+crash report now" (launcher: exit code 3221225477 = 0xC0000005); user: "it did touch the renderer you changed shader compilation".
+No log yet (GPU / driver unknown; a driver crash report window is what AMD's driver shows). Both changes were only ever run on the
+user's RTX 4070 Ti SUPER.
+
+- **Shader libraries on NVIDIA only** (vendor 0x10DE). Any other card compiles whole pipelines, as before 2026-12-09.
+  `SKATE3_PIPELINE_LIBRARIES=1` asks for them on any card with fast linking, `=0` never. Log: `PIPELINE_LIBRARIES off (tried on
+  NVIDIA only ...)`.
+- **Crash guard** (vk_renderer.cpp `shader_guard_enter` / `_leave`, `read_shader_safe_mode`). `local/cache/shader-compile-running-<pid>.txt`
+  exists while the Vulkan device is created and while any map pipeline compile runs (process-wide count; written with what was
+  running). A closing game (the renderer's destructor with `game_closing()`) removes it, so a close in the middle of the first-start
+  compile is no crash. At the next start's device pick, a guard file whose process is gone means that game ended inside the driver's
+  work: `local/cache/shader-safe-mode.txt` is written with the GPU + driver (vendor-device-driverVersion) and what was running.
+- **Safe mode** (while that file names this GPU + driver; another driver drops it and tries the fast way): no shader libraries, the
+  start-up compile on half the hardware threads, a variant on one thread (the build before 2026-12-09). Log: `SHADER_SAFE_MODE on`.
+  Deleting the file tries the fast way again.
+- So a tester whose driver faults in the new compile crashes once more at most, then starts on the old path.
+
 ## 14. Resolution and Resolution Scale; the world shader split, measured (2026-12-09)
 
 ### Resolution / Resolution Scale
