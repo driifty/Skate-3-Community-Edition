@@ -10,7 +10,8 @@ COLOURED GRIPTAPE KEEPS THE TAPE'S SCRATCHES (2026-12-10, branch `grip-fixes` fr
 - Board switch: NOT REPRODUCED. Hidden Edit Skater runs (this build): a preset grip colour on the Customizable Board, then Dyrdek
   Relentless worn (Edit Deck > Accept), Griptape reopened: the grip still red; the other order (brand deck first, then presets) paints
   each preset. Waiting on the user's steps (a slider / typed colour, a picture, or in the game after Finish).
-- Checks: ctest -E world_query_candidate 256/256 (build/game Release). State: committed on `grip-fixes`, NOT merged, not pushed.
+- Checks: ctest -E world_query_candidate 256/256 (build/game Release). State: committed on `grip-fixes` and MERGED into CE main on
+  the user's word ("merge it and I'll test when I get home", 2026-12-10). Not pushed. The board switch waits for the user's test.
 
 CUSTOM PICTURES BETWEEN PLAYERS; GIF AND AV1 ON EVERY CUSTOM PICTURE (2026-12-10, branch `online-sync`, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "add support for GIFs and mp4s including av1 on all custom like logos tattoos n
