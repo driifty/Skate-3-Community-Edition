@@ -23996,7 +23996,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             }
                             // the spot's arrows (VisualIndicators), drawn as Party Play draws them; over the career's sign-up emblems of this frame
                             static decltype(online_host->arena_spline(0)) online_test_arena; // the last arena outline drawn (test aid below)
-                            if(const auto online_nodes=online_host->indicators();!online_nodes.empty()||online_indicators_drawn){online_indicators_drawn=!online_nodes.empty();draw_indicators(online_nodes,"ONLINE_CHALLENGE",[&](std::uint64_t online_arena_guid){auto s=online_host->arena_spline(online_arena_guid);if(s)online_test_arena=s;return s;});
+                            // ==== Better Party Play ==== "Scoring Boxes" online too (user 2026-12-10: "driftys scoring areas, are meant to show up in
+                            // online, they dont"): the same switch as Party Play's, read again twice a second
+                            static bool online_boxes_shown=false;static std::uint64_t online_boxes_read=~std::uint64_t{0};
+                            if(const auto half=viewer.presented_frames()/30;half!=online_boxes_read){online_boxes_read=half;online_boxes_shown=viewer::host::PauseMenuHost::party_flag("show_boxes",false);}
+                            const auto online_boxes=online_boxes_shown?online_host->spot_boxes():std::vector<assets::ArenaTriggerVolume>{};
+                            {static std::size_t online_boxes_logged=0;if(online_boxes.size()!=online_boxes_logged){online_boxes_logged=online_boxes.size();std::cout<<"ONLINE_CHALLENGE scoring boxes drawn "<<online_boxes.size()<<"\n";}}
+                            if(const auto online_nodes=online_host->indicators();!online_nodes.empty()||!online_boxes.empty()||online_indicators_drawn){online_indicators_drawn=!online_nodes.empty()||!online_boxes.empty();draw_indicators(online_nodes,"ONLINE_CHALLENGE",[&](std::uint64_t online_arena_guid){auto s=online_host->arena_spline(online_arena_guid);if(s)online_test_arena=s;return s;},online_boxes);
                                 for(const auto& online_arena_line:std::exchange(online_host->log,{}))std::cout<<online_arena_line<<'\n';}
                             { // test aid (HOST): env SKATE3_ONLINE_TEST_OOB=<round tick>[:dx,dz]: once, in this game's own turn from that tick, the
                               // local skater is put on its board 8 m outside the arena outline (beyond the outline point nearest it, away from the
