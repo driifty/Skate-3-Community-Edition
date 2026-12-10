@@ -597,6 +597,26 @@ map_world.frag 0.97 M words: 7), differing only in blend, cull, depth and target
   Validation (`--validation`, shader checks off): no library or dynamic-state messages; the one message, a depth texture's barrier
   layout (VUID-VkImageMemoryBarrier2-oldLayout-01210), comes from older code.
 
+### Shader safety: libraries on NVIDIA only, a crash guard (2026-12-10)
+
+A tester on a build with the shader libraries and the every-thread compile: "new version insta crashes and my graphics driver gives
+crash report now" (launcher: exit code 3221225477 = 0xC0000005); user: "it did touch the renderer you changed shader compilation".
+No log yet (GPU / driver unknown; a driver crash report window is what AMD's driver shows). Both changes were only ever run on the
+user's RTX 4070 Ti SUPER.
+
+- **Shader libraries on NVIDIA only** (vendor 0x10DE). Any other card compiles whole pipelines, as before 2026-12-09.
+  `SKATE3_PIPELINE_LIBRARIES=1` asks for them on any card with fast linking, `=0` never. Log: `PIPELINE_LIBRARIES off (tried on
+  NVIDIA only ...)`.
+- **Crash guard** (vk_renderer.cpp `shader_guard_enter` / `_leave`, `read_shader_safe_mode`). `local/cache/shader-compile-running-<pid>.txt`
+  exists while the Vulkan device is created and while any map pipeline compile runs (process-wide count; written with what was
+  running). A closing game (the renderer's destructor with `game_closing()`) removes it, so a close in the middle of the first-start
+  compile is no crash. At the next start's device pick, a guard file whose process is gone means that game ended inside the driver's
+  work: `local/cache/shader-safe-mode.txt` is written with the GPU + driver (vendor-device-driverVersion) and what was running.
+- **Safe mode** (while that file names this GPU + driver; another driver drops it and tries the fast way): no shader libraries, the
+  start-up compile on half the hardware threads, a variant on one thread (the build before 2026-12-09). Log: `SHADER_SAFE_MODE on`.
+  Deleting the file tries the fast way again.
+- So a tester whose driver faults in the new compile crashes once more at most, then starts on the old path.
+
 ## 14. Resolution and Resolution Scale; the world shader split, measured (2026-12-09)
 
 ### Resolution / Resolution Scale
@@ -643,3 +663,29 @@ every map pipeline, SKATE3_SHADER_STATS for the registers, GPU_PASSES 5-6 for th
   variant's blocks that are on, the shadow / light / fog / tone tail, the stand-in inputs), ~250 us the two city programs, ~140 us
   the rest. The next step is to cost the shared blocks one by one (a switch to force OFF_* bits per frame, then GPU_PASSES 5-6)
   and slim or variant the expensive ones.
+## 15. Graphics Overhaul: what each part costs, and the lamps by day (2026-12-09, branch `gfx-plus`)
+
+User: "how can we improve the graphics overhaul while keeping performance good". THIS PC's GPU is an RTX 3070 (the `device=` line),
+not the 4070 Ti SUPER of section 2. Hidden, 2560x1440, uncapped, `--no-aa --mod weather=off`, University spawn, the user's own
+`graphics-overhaul/storage.txt` (Dynamic Lighting, heavy fog, citrus_orchard_puresky sky at Sky Brightness -1, lamps Auto, bloom 7),
+SKATE3_GPU_PASSES medians, base pipeline set (MAP_VARIANT off=0x0), one setting changed per run:
+
+| run | GPU ms | world pass (5-6) |
+|---|---|---|
+| overhaul off | 3.01 | 2.52 |
+| the user's settings (two runs) | 6.59 / 6.86 | 5.47 / 5.65 |
+| street lamps Off | 4.14 | 3.29 |
+| retail sky | 4.02 | 3.17 |
+| Dynamic Lighting off | 5.87 | 4.81 |
+| fog Off | 6.25 | 5.14 |
+| Live Reflections off | 6.21 | 5.29 |
+| Dynamic Shadows off | 6.40 | 5.28 |
+| Subsurface Skin off | 6.85 | 5.68 |
+| MSAA 4x | 7.10 | 5.77 |
+
+The lamps changed 0 pixels there (paused screenshots, lamps Auto vs Off). Cause: Auto lamps were sent while median x scale <= 0.1751,
+and Sky Brightness -1 puts every custom sky at exactly 0.175 (the automatic level 0.35, halved), where host_lamp_strength() is
+exactly 0. Now sent only while the shader's level is below 0.5 - 1e-6 (vk_renderer.cpp `night_lit`). Old vs new: 0 px in six paused
+scenes (University day / dusk / night / lamps On, DownTown day / night); University 6.06-6.61 -> 3.89-4.02 ms, DownTown 3.0-3.4 ->
+2.7-3.2 ms. Scratch tools: gorun.sh / summ.py / pix.sh in the session scratchpad (not kept).
+

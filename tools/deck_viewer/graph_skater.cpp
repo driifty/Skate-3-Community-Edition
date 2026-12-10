@@ -38,6 +38,7 @@
 #include <cstdio>
 #include <limits>
 #include <map>
+#include <random>
 #include <stdexcept>
 
 namespace skate3::viewer::graph_skater {
@@ -279,6 +280,10 @@ struct GraphSkater::Impl {
     bool realistic_offboard_now{};  // off the board this tick (Krinsher's OffBoard Idle Speed)
     std::optional<skate3::anim::motion::PointGraph<4>> realistic_stock_arms;
     float realistic_flick_strength{1.f}, realistic_trick_rate{1.f};
+    // ==== cheat codes ==== shxsta (set_random_flips): random board flips, and their generator (seeded from the system: a cheat, not
+    // a recording; main.cpp keeps it out of playbacks and online games)
+    bool random_flips{};
+    std::mt19937 random_flip_rng{std::random_device{}()};
     float previous_board_at_y{};
     float heading_adjust_factor{}; // Processed2740 (82DB5E10)
     // ==== slide/revert ==== SlideGround's own SteeringTilt pair (SlideState steering_push / damped_turn;
@@ -592,6 +597,11 @@ void GraphSkater::set_realistic(const RealisticTuning& tuning) { // ==== Realist
     if (I.skater) I.skater->motion.host_manual_catch = tuning.on && tuning.manual_catch;
 }
 float GraphSkater::realistic_trick_rate() const { return impl_->realistic_trick_rate; }
+void GraphSkater::set_random_flips(bool on) { impl_->random_flips = on; } // ==== cheat codes ==== shxsta
+std::optional<std::pair<std::string, std::string>> GraphSkater::take_random_flip() {
+    if (!impl_->skater) return std::nullopt;
+    return std::exchange(impl_->skater->action.host_random_flip_picked, std::nullopt);
+}
 float GraphSkater::realistic_flick_strength() const { return impl_->realistic_flick_strength; }
 void GraphSkater::set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right) { impl_->gesture_selections = up_down_left_right; }
 std::uint32_t GraphSkater::checkpoint_stance() const { return impl_->skater ? impl_->skater->checkpoint_stance() : 0u; } // a stopped graph has no skater
@@ -1729,6 +1739,10 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     reset.requested_physics_mode = static_cast<std::uint32_t>(I.physics_mode);
     // ==== career story ==== an AI controller's intents replace the pad's for this tick (set_intent_override)
     const auto& action_intents_in = I.intent_override ? *I.intent_override : intents.action_intents;
+    // ==== cheat codes ==== shxsta (set_random_flips): a fresh random word for the ActionGraph's trick pick this tick (the pad's
+    // own tricks only, not an AI controller's)
+    if (I.random_flips && !I.intent_override) skater.action.host_random_flip = I.random_flip_rng();
+    else skater.action.host_random_flip.reset();
     if (I.force_brake) { // ==== Party Play ==== the pinned player's ForceBrake action intent (set_force_brake)
         auto action_intents = action_intents_in;
         action_intents.insert("ForceBrake", 1.0f);
@@ -1951,7 +1965,8 @@ TickOutput GraphSkater::tick(const research::DeckLab& lab, PhysicalPhase phase, 
     out.landing_side_speed = I.score_landing.sideways_speed_84;
     out.landing_spin = I.score_landing.spin_92;
     out.com_velocity = {com_velocity[0], com_velocity[1], com_velocity[2]};
-    out.deck_impact = *std::max_element(I.deck_impact_ring.begin(), I.deck_impact_ring.end());
+    out.damped_com_velocity = {external_velocity[0], external_velocity[1], external_velocity[2]}; // ==== stationary take-off ====
+    out.deck_impact =*std::max_element(I.deck_impact_ring.begin(), I.deck_impact_ring.end());
     out.deck_audio_surface = I.board_ground && !I.board_ground->unridden ? I.board_ground->deck_audio_surface : 0u;
     for (const auto& a : skater.attributes.entries()) {
         // ==== plants: process_attributes.rs sends every non-contact attribute (kind != 3) to the

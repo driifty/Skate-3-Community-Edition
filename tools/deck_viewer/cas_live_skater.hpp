@@ -322,6 +322,34 @@ public:
         if (out.parts.empty()) throw std::runtime_error("the skater has no board parts");
         return out;
     }
+    // ==== custom pictures online ==== (user 2026-12-10: "Deck and grip pictures should be sent bro") another player's own board: its
+    // board parts (board_parts, for marquee_board_model) and their banks as build() gives the player's own board (the deck, trucks and
+    // wheels picked, their colours, the deck's graphic and the grip painted on), read from `with` in place of this game's database.
+    // Throws when the look has no board part.
+    struct PuppetBoard { BoardParts parts; std::vector<assets::MaterialMap> maps; };
+    PuppetBoard board_for_puppet(const Request& r, std::shared_ptr<const assets::CasDb> with = nullptr) {
+        if (!ready()) throw std::runtime_error("no Create-A-Skater data");
+        struct Use {
+            const assets::CasDb* before;
+            explicit Use(const assets::CasDb* db) : before(build_db_) { if (db) build_db_ = db; }
+            ~Use() { build_db_ = before; }
+        } use(with.get());
+        PuppetBoard out;
+        out.parts = board_parts(r);
+        auto order = r.parts;
+        std::sort(order.begin(), order.end(), [](const Request::Part& a, const Request::Part& b) { return a.slot < b.slot; });
+        for (const auto& p : order) {
+            if (!board_slot(p.slot)) continue;
+            try {
+                const auto g = geometry(p);
+                const auto m = material(r, p, *g);
+                const auto first = out.maps.size();
+                out.maps.insert(out.maps.end(), m->maps.begin(), m->maps.end());
+                apply_tint(r, p, *g, out.maps, first, nullptr);
+            } catch (const std::exception& e) { std::cout << "CAS material " << p.slot << " of a puppet's board: " << e.what() << '\n'; }
+        }
+        return out;
+    }
 
 private:
     using Geometry = std::shared_ptr<const assets::CasPartGeometry>;

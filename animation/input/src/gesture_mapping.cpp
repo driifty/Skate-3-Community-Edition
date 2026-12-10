@@ -395,6 +395,18 @@ std::optional<std::string_view> select_trick(GestureGroup group, const IntentMap
     return mirror ? selected->mirrored : selected->normal;
 }
 
+std::optional<std::string_view> random_flip_trick(std::string_view chosen, std::uint32_t random) { // HOST (CE): shxsta
+    static constexpr std::array<std::string_view, 10> flips{"Kickflip", "Heelflip", "VarialKickflip", "VarialHeelflip", "Hardflip",
+                                                            "InwardHeelflip", "360Flip", "Laserflip", "360Hardflip", "360InwardHeelflip"};
+    static constexpr std::array<std::string_view, 10> nollie_flips{"N_Kickflip", "N_Heelflip", "N_VarialKickflip", "N_VarialHeelflip",
+                                                                   "N_Hardflip", "N_InwardHeelflip", "N_360Flip", "N_Laserflip",
+                                                                   "N_360Hardflip", "N_360InwardHeelflip"};
+    for (const auto* set : {&flips, &nollie_flips})
+        for (const auto name : *set)
+            if (name == chosen) return (*set)[random % set->size()];
+    return std::nullopt;
+}
+
 std::vector<MotionIntentWrite> TrickFromGesture::begin(GestureGroup group, std::optional<std::string_view> override_name,
                                                        const IntentMap& action_intents, bool mirrored) {
     const auto chosen = select_trick(group, action_intents, mirrored);

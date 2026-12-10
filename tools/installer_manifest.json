@@ -109,12 +109,12 @@
       "notes": "PROVISIONAL host presentation. Uses the retail tree and animated tree material families for seasonal colour and mip filtering, the existing reflection cube for angular glazing, stock cloth and board material identifiers for lamp sheen, the existing fog and water parameters, and the current presentation cell budget."
     },
     "local_custom_graphics": {
-      "entry": "Optional native viewer mod. Drop PNG, JPEG, or MP4 files into the window or place them in custom-graphics/ relative to the working directory.",
+      "entry": "Optional native viewer mod. Drop PNG, JPEG, GIF, or MP4 files into the window or place them in custom-graphics/ relative to the working directory.",
       "inputs": [
         {
-          "path": "custom-graphics/*.{png,jpg,jpeg,mp4}",
+          "path": "custom-graphics/*.{png,jpg,jpeg,gif,mp4}",
           "status": "scripted-external",
-          "producer": "User-supplied media, copied without re-encoding. Windows Imaging Component decodes stills and Media Foundation decodes silent video",
+          "producer": "User-supplied media, copied without re-encoding. Windows Imaging Component decodes stills and GIFs and Media Foundation decodes silent video (H.264; AV1 with Windows' AV1 Video Extension)",
           "used_by": "Create-A-Skater Custom Logos and native decal materials"
         },
         {

@@ -2387,6 +2387,13 @@ struct OnlineItemsState {
     // ==== full characters ==== Mods > Other > Custom Meshes off: the received items with a mesh of their own, by key (a wear style's: its
     // base model; an item's: 0), drawn as their game's version
     std::map<std::uint64_t,std::uint64_t> received_meshes;
+    // ==== custom pictures online ==== (online_items.hpp "custom pictures") this game's look's pictures (made with the pack items, on the
+    // worker), and the other players' that came: by hash, the name each is drawn under (assets::set_streamed_cas_graphic), cut out on a worker
+    std::vector<online_items::WornPicture> pictures;
+    std::map<online_items::items::Hash,std::string> picture_names;
+    struct PictureDone{online_items::items::Hash hash{};std::uint64_t key=0;std::string name,why;};
+    std::vector<std::future<PictureDone>> picture_jobs;
+    bool pictures_capped_logged=false;
 };
 // ==== full characters ==== (user 2026-12-08: "allow a toggle in other that turns off custom mesh rendering") Game Settings > Mods > Other >
 // Custom Meshes: off, other players' characters are the default skater (their items are not even asked for) and their pack items with a
@@ -2400,6 +2407,10 @@ static void online_items_wear(const std::string& text){
     auto keys=online_items::worn_pack_keys(text);
     if(keys!=s.wear){s.wear=std::move(keys);s.wear_dirty=true;}
     if(!s.wear.empty())std::cout<<"ONLINE custom items: this game's skater wears "<<s.wear.size()<<" pack item(s)\n";
+    // ==== custom pictures online ==== the player's own pictures its stamp_png lines name (made with the pack items)
+    auto pictures=online_items::worn_pictures(text);
+    if(pictures!=s.pictures){s.pictures=std::move(pictures);s.wear_dirty=true;}
+    if(!s.pictures.empty())std::cout<<"ONLINE custom pictures: this game's skater wears "<<s.pictures.size()<<" picture(s) of the player's\n";
     // ==== full characters ==== the character it is (its items are made once, on a worker: online_items_frame)
     if(const auto ch=online_items::worn_character(text);ch!=s.character){s.character=ch;s.character_dirty=true;}
 }
@@ -2464,6 +2475,36 @@ static std::string online_items_suffix(const std::string& text){
     for(const auto key:online_items::worn_pack_keys(text))if(s.received.contains(key))out+="+"+online_items::hex16(key);
     return out.empty()?out:"#items"+out;
 }
+// ==== custom pictures online ==== another player's look: each stamp_png line (a picture of that player's, named as their game names it)
+// drawn from the picture their game sent (its key from the line's reference and revision, its hash from their manifest) under the name
+// this game gave it; a line whose picture is not here (still coming, or from a sender of an older build) is left out, as every one was
+// before. The line's reference is only matched, never opened: no file of this game's is drawn for another player. `suffix` (when given)
+// gets the names drawn (the look's key: the puppet is built again as they come).
+static std::string online_pictures_text(const std::string& text,online_play::Session& online,std::uint64_t user,std::string* suffix=nullptr,bool log=true){
+    auto& s=online_items_state();
+    const auto* refs=online.items().worn_by(user);
+    std::string out;int drawn=0,left=0;
+    for(std::size_t at=0;at<text.size();){
+        const auto end=std::min(text.find('\n',at),text.size());
+        std::string line=text.substr(at,end-at);at=end+1;
+        if(line.rfind("stamp_png\t",0)==0){
+            const auto f=online_items::line_fields(line);
+            std::string name;
+            if(f.size()==10&&refs){
+                const auto key=online_items::picture_key(f[8],f[9]);
+                for(const auto& r:*refs)if(r.key==key){if(const auto it=s.picture_names.find(r.hash);it!=s.picture_names.end())name=it->second;break;}
+            }
+            if(name.empty()){++left;continue;}
+            std::string rewritten;for(std::size_t k=0;k<8;++k){rewritten+=std::string(f[k]);rewritten+='\t';}
+            rewritten+=std::string(assets::streamed_cas_graphic_prefix)+name+"\tnet";
+            line=std::move(rewritten);++drawn;
+            if(suffix)*suffix+="+"+name;
+        }
+        out+=line;out+='\n';
+    }
+    if(log&&(drawn||left))std::cout<<"ONLINE look: "<<drawn<<" picture(s) of the player's drawn from what their game sent, "<<left<<" left out (not here yet)\n";
+    return out;
+}
 static void online_items_frame(online_play::Session& online){
     auto& s=online_items_state();
     auto& exchange=online.items();
@@ -2477,13 +2518,22 @@ static void online_items_frame(online_play::Session& online){
             const auto db=st.db?st.db:(cas_live_skater().ready()?cas_live_skater().db():nullptr);
             // ==== full characters ==== a character's items are always asked for (a pack of the same id may differ), none with Custom Meshes off
             if(assets::is_full_character(key)||online_items::is_character_part_key(key))return !db||!online_custom_meshes();
+            if(online_items::is_picture_key(key))return false; // ==== custom pictures online ==== always asked for (by hash: once)
             return !db||db->materials.contains(key)||db->models.contains(key);});
     }
     // ==== full characters ==== this game's character as items: made on a worker, once a character, then announced with the rest
+    // ==== custom pictures online ==== then the pictures, while the manifest's limits hold (24 items, 32 MiB): past them a picture stays
+    // home (the others see that part without it), as does anything after it
     const auto set_local=[&]{
         std::vector<online_items::Exchange::Local> local;
         for(const auto key:s.wear)if(const auto it=s.made.find(key);it!=s.made.end())local.push_back(it->second);
         if(s.character&&s.character_made_for==s.character)local.insert(local.end(),s.character_made.begin(),s.character_made.end());
+        std::uint64_t bytes=0;for(const auto& l:local)bytes+=l.bytes->size();
+        std::size_t left_home=0;
+        for(const auto& p:s.pictures)if(const auto it=s.made.find(p.key);it!=s.made.end()){
+            if(local.size()+1>online_items::items::MAX_MANIFEST_ITEMS||bytes+it->second.bytes->size()>online_items::items::MAX_MANIFEST_BYTES){++left_home;continue;}
+            bytes+=it->second.bytes->size();local.push_back(it->second);}
+        if(left_home&&!s.pictures_capped_logged){s.pictures_capped_logged=true;std::cout<<"ONLINE custom pictures: "<<left_home<<" not shared (a player shares 24 items and 32 MiB at most)\n";}
         exchange.set_local(std::move(local));};
     if(s.character_job.valid()&&s.character_job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
         auto [id,made]=s.character_job.get();
@@ -2515,8 +2565,21 @@ static void online_items_frame(online_play::Session& online){
     if(s.wear_dirty&&!s.make_job.valid()){
         s.wear_dirty=false;
         std::vector<std::uint64_t> todo;for(const auto key:s.wear)if(!s.made.contains(key))todo.push_back(key);
-        s.make_job=std::async(std::launch::async,[todo]{
+        std::vector<online_items::WornPicture> pictures;for(const auto& p:s.pictures)if(!s.made.contains(p.key))pictures.push_back(p);
+        if(todo.empty()&&pictures.empty())set_local(); // (a picture taken off: announced without it)
+        else s.make_job=std::async(std::launch::async,[todo,pictures]{
             std::vector<online_items::Exchange::Local> out;
+            for(const auto& p:pictures){ // ==== custom pictures online ====
+                std::string why;
+                const auto began=std::chrono::steady_clock::now();
+                if(auto bytes=online_items::make_picture_item(p,why)){
+                    online_items::Exchange::Local l;l.key=p.key;l.hash=online_play::net::sha256(*bytes);
+                    l.bytes=std::make_shared<const online_play::net::Bytes>(std::move(*bytes));
+                    std::cout<<"ONLINE custom picture "<<p.reference<<" (0x"<<online_items::hex16(p.key)<<"): ready to share ("<<l.bytes->size()<<" bytes, "
+                             <<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()<<" ms)\n";
+                    out.push_back(std::move(l));
+                }else std::cout<<"ONLINE custom picture "<<p.reference<<": not shared ("<<why<<")\n";
+            }
             for(const auto key:todo){
                 std::string why;
                 const auto began=std::chrono::steady_clock::now();
@@ -2545,7 +2608,28 @@ static void online_items_frame(online_play::Session& online){
             for(const auto user:exchange.wearers(r.key))online.refresh_look(user);
             continue;
         }
+        // ==== custom pictures online ==== a picture: checked and cut into its frames on a worker, then drawn under a name of this game's
+        if(r.item.slot=="CustomPicture"||online_items::is_picture_key(r.key)){
+            s.picture_jobs.push_back(std::async(std::launch::async,[r=std::move(r)]{
+                OnlineItemsState::PictureDone done{r.hash,r.key,{},{}};
+                if(auto frames=online_items::picture_frames(r.item,r.key,done.why)){
+                    done.name=online_items::hash_text(r.hash).substr(0,24)+(frames->moving?".gif":".png");
+                    const auto count=frames->graphic.frames.size();const auto ms=frames->graphic.frame_ms;
+                    assets::set_streamed_cas_graphic(done.name,std::move(frames->graphic));
+                    std::cout<<"ONLINE custom picture "<<online_items::hash_text(r.hash).substr(0,8)<<": \""<<r.item.key<<"\" ("<<(count>1?std::to_string(count)+" frames, "+std::to_string(ms)+" ms each":std::string("a still"))
+                             <<") drawn here as "<<assets::streamed_cas_graphic_prefix<<done.name<<'\n';
+                }
+                return done;}));
+            continue;
+        }
         s.pending.push_back(std::move(r));
+    }
+    for(auto job=s.picture_jobs.begin();job!=s.picture_jobs.end();){ // ==== custom pictures online ====
+        if(job->wait_for(std::chrono::seconds(0))!=std::future_status::ready){++job;continue;}
+        const auto done=job->get();job=s.picture_jobs.erase(job);
+        if(done.name.empty()){std::cout<<"ONLINE custom picture "<<online_items::hash_text(done.hash).substr(0,8)<<": not used ("<<done.why<<")\n";exchange.mark_failed(done.hash);continue;}
+        s.picture_names[done.hash]=done.name;
+        for(const auto user:exchange.wearers(done.key))online.refresh_look(user);
     }
     if(s.apply_job.valid()&&s.apply_job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
         auto applied=s.apply_job.get();
@@ -3228,6 +3312,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         unsigned pos_trace=0; // --pos-trace N: print the deck position, velocity and forward every N ticks
         bool state_hash=false; // --state-hash: one HASH line per tick, a checksum of every physical body's words (replay / determinism checks)
         bool parts_trace=false;std::optional<std::array<std::uint32_t,4>> gesture_override; // --parts-trace / --gesture-selections
+        std::vector<std::string> cheat_cli; // ==== cheat codes ==== --cheat CODE (HOST test hook): entered once per process, as typed in Extras
         bool teleport_trace=false; // --teleport-trace: a TP_TRACE line per tick for 90 ticks after each respawn teleport (HOST diagnostic)
         bool ground_trace=false; // --ground-trace: the per-tick GROUND line while Balance / Spin is held in live play (always on in --script-input runs)
         bool wobble_trace=false; // --wobble-trace: a per-tick WOBBLE line on the ground (SpeedWobble 82C0DBE8 inputs, threshold, state, tilt in / out)
@@ -3650,6 +3735,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(a==std::string::npos)throw std::runtime_error("--location-test expects TICK:ID[:1]");
                 std::string id=v.substr(a+1);const bool on=id.ends_with(":1");if(on||id.ends_with(":0"))id.resize(id.size()-2);
                 location_tests.push_back({std::stoull(v.substr(0,a)),id,on});continue;}
+            if(arg=="--cheat"&&i+1<argc){ // ==== cheat codes ==== HOST test hook: the code entered as typed in Extras, once per process
+                const std::string code=argv[++i];static std::vector<int> cheat_cli_done; // argv positions entered (a map change parses them again)
+                if(std::find(cheat_cli_done.begin(),cheat_cli_done.end(),i)==cheat_cli_done.end()){cheat_cli_done.push_back(i);const auto o=assets::cheats::enter(code,session.active,session.cheats);
+                    std::cout<<"CHEAT --cheat '"<<code<<"' id "<<o.id<<(o.refused?" refused (not free skate)":"")<<" -> "<<o.text<<" (shxsta "<<session.cheats.shxsta<<")\n";}
+                cheat_cli.push_back(code);continue;}
             if(arg=="--parts-trace"){parts_trace=true;g_targets_trace=true;continue;} // per-tick physical part positions 0..23 (PARTS lines; compare TU3Trace partNN)
             if(arg=="--gesture-selections"&&i+1<argc){ // HOST diagnostic: D-pad gesture slots Up,Down,Left,Right (record +8220..+8232 ids 0..36)
                 std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);std::array<std::uint32_t,4> g{};
@@ -7968,6 +8058,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // its lean factor and axis child; the feet (the scale's pivot); the skater's own height (bind mesh, no hat)
         std::vector<char> shx_body;std::vector<float> shx_lean;std::vector<int> shx_child;std::vector<std::size_t> shx_feet;
         std::optional<float> shx_height;bool shx_logged=false;
+        // ==== cheat codes ==== shxsta: the random flips' last state (log), the Head bone and its world position on the drawn pose this
+        // frame (the "SCHIZO SHXSTA" label over it; empty when the frame's pose had none)
+        bool cheat_random_flips=false;int shx_head_bone=-1;std::optional<std::array<float,3>> shx_head_world;
+        bool shx_font_tried=false,shx_labels_shown=false,shx_label_logged_empty=true;
         // ==== hands ==== skin joint per hand bank bone ([0] left, [1] right; -1 unmapped) and this tick's hand locals.
         std::array<std::vector<int>,2> render_hand_joint;std::array<std::vector<Mat4>,2> render_hand_locals;bool retail_hands_ready=false;
         const auto mat_of=[](const std::array<std::array<float,4>,4>& g){Mat4 m{};for(unsigned c=0;c<4;++c)for(unsigned r=0;r<3;++r)m[c*4+r]=g[c][r];m[15]=1.f;return m;};
@@ -8076,6 +8170,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(k>=0){shx_child[b]=static_cast<int>(child_index[static_cast<std::size_t>(k)]);shx_lean[b]=assets::cheats::shxsta_lean(bones[b]);}
                     const auto n=lower(bones[b]);if(n=="leftfoot"||n=="rightfoot"||n=="lefttoebase"||n=="righttoebase")shx_feet.push_back(b);}
                 shx_height=viewer.character_bind_height();shx_logged=false;
+                shx_head_bone=-1;for(std::size_t b=0;b<bones.size();++b)if(lower(bones[b])=="head"){shx_head_bone=static_cast<int>(b);break;}
                 if(shx_height&&(*shx_height<1.f||*shx_height>2.6f)){std::cout<<"CHEAT shxsta: bind height "<<*shx_height<<" m is not a person's, the pass stays off\n";shx_height.reset();}
             }
             render_joint_bone.assign(names.size(),-1);
@@ -14918,6 +15013,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         };
         const auto control_tick = [&](float push,float steer,bool brake=false) {const skate3::viewer::frame_profile::Scope profile_control(skate3::viewer::frame_profile::control_tick);
             realistic_sync(); // ==== Realistic Mod ====
+            if(graph){ // ==== cheat codes ==== shxsta (HOST, CE): random board flips in live offline play only (never a playback, which
+                // must repeat its run, nor an online game, whose other players see this game's pose but run their own graphs)
+                const bool random_flips=session.cheats.shxsta&&!realistic_from_file&&!online_play::Session::instance().connected()&&!online_play::Session::instance().in_game();
+                graph->set_random_flips(random_flips); // every tick: a rebuilt graph starts off
+                if(random_flips!=cheat_random_flips){cheat_random_flips=random_flips;
+                    std::cout<<"CHEAT shxsta random flips "<<(random_flips?"on":"off")<<" (tick "<<lab.ticks()<<")\n";}
+                if(const auto swap=graph->take_random_flip())std::cout<<"CHEAT shxsta flip "<<swap->first<<" -> "<<swap->second<<" (tick "<<lab.ticks()<<")\n";}
             if(const bool bailing=rf::state_category(state)==300u;bailing!=realistic_bailing){ // ==== Realistic Mod ==== Bail Gravity in / out of a bail
                 realistic_bailing=bailing;
                 if(realistic_now.tuned(skate3::Tune::bail_gravity))
@@ -16890,6 +16992,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // tick's picture inside its tick loop (==== TAS ==== every tick kept: tas_keep_tick below).
         const auto build_character_pose=[&](float pose_alpha,bool live_pose){
             std::vector<Mat4> joints(character_part.size());std::array<Mat4,24> live{},part_world{};
+            shx_head_world.reset(); // ==== cheat codes ==== shxsta: set below from this pose's Head
             for(unsigned i=0;i<24;++i){const auto& now=lab.skater()->state.parts[i].body;
                 const BodyWords *drawn_before=host_skinning?nullptr:previous_drawn_feet.of(i,previous_actor[i]),*drawn_now=host_skinning?nullptr:drawn_feet.of(i,now);
                 const auto pose=viewer::host::interpolate_body(drawn_before?*drawn_before:previous_actor[i],drawn_now?*drawn_now:now,pose_alpha,100+i);
@@ -16991,6 +17094,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     else {const Mat4& bind=character_inverse_bind.size()==joints.size()?character_inverse_bind[j]:render_bind_inverse[static_cast<std::size_t>(b)];
                         const auto bi=static_cast<std::size_t>(b);
                         joints[j]=shx_squeeze.empty()?multiply(a2w,multiply(locals[bi],bind)):multiply(a2w,multiply(multiply(locals[bi],shx_squeeze[bi]),bind));}}
+                if(session.cheats.shxsta&&shx_head_bone>=0&&static_cast<std::size_t>(shx_head_bone)<locals.size()){ // ==== cheat codes ==== shxsta label anchor
+                    const auto head=multiply(a2w,locals[static_cast<std::size_t>(shx_head_bone)]);shx_head_world=std::array<float,3>{head[12],head[13],head[14]};}
                 for(std::size_t j=0;j<joints.size()&&render_rigid_ancestor.size()==joints.size();++j) // the face on Head (setup above)
                     if(render_rigid_ancestor[j]>=0)joints[j]=joints[static_cast<std::size_t>(render_rigid_ancestor[j])];
                 // ==== hands ==== finger joints: the hand bank hierarchy composed under the body hand bone's
@@ -22526,6 +22631,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 for(unsigned k=0;k<actor_test_copies&&k<viewer.extra_actor_count();++k){ // --actor-test: the same pose, 1.5 m apart along world x
                     auto copy=joints;for(auto& m:copy)m[12]+=1.5f*static_cast<float>(k+1);viewer.set_extra_actor_poses(k,std::move(copy));}
+                // ==== cheat codes ==== shxsta (HOST, CE; user, 2026-12-09: "put a big label over the player character's head saying schizo
+                // shxsta"): "SCHIZO SHXSTA" over the drawn skater's Head (this frame's pose, so it rides the 6'8" pass and every trick), in
+                // the game's own world-label text (the skate.Park ribbon labels' / online name tags' Futura Std Medium, futuraheavy scale),
+                // big and pink over a drop shadow. Through the same label list as the online name tags (merged with them online); not in
+                // the skate.Park editor (its own labels), the replay editor or the character-creator set.
+                std::vector<render::LabelVertex> shx_labels;
+                if(session.cheats.shxsta&&shx_head_world&&!scene_picker&&!(menu&&menu->replay_active())&&!(park_editor::hand&&park_editor::hand->active())){
+                    if(!park_editor::label_font_scale&&!shx_font_tried&&options.game_big_dir){shx_font_tried=true;
+                        try{park_editor::load_label_font(assets::load_attrib_database(*options.game_big_dir/"db.big"));}
+                        catch(const std::exception& e){std::cout<<"CHEAT shxsta label: no font scale ("<<e.what()<<")\n";}}
+                    if(const auto* shx_font=menu?menu->fe_font("Futura Std Medium"):nullptr;shx_font&&park_editor::label_font_scale){
+                        const auto& h=*shx_head_world;
+                        park_editor::append_overhead_label(shx_labels,*shx_font,*park_editor::label_font_scale,{h[0],h[1]+0.6f,h[2]},"SCHIZO SHXSTA",
+                                                           60.f,{1.f,.3f,.85f,1.f},3.f);}
+                    if(shx_labels.empty()!=shx_label_logged_empty){shx_label_logged_empty=shx_labels.empty();
+                        std::cout<<"CHEAT shxsta label "<<(shx_labels.empty()?"not drawn (no font)":"drawn")<<" over the head at "<<(*shx_head_world)[0]<<' '<<(*shx_head_world)[1]<<' '<<(*shx_head_world)[2]<<'\n';}
+                }
+                if(!online_play::Session::instance().enabled()&&!(park_editor::hand&&park_editor::hand->active())&&(!shx_labels.empty()||shx_labels_shown)){
+                    shx_labels_shown=!shx_labels.empty();viewer.set_park_labels(std::move(shx_labels));shx_labels.clear();}
                 // ==== EA Nation sign-in ==== an Online Challenge Map row picked with config.ini online = off: the player asks to go
                 // online (TU3 signs in when an online feature is picked); the session turns on for this run and the block below
                 // shows the EA Nation popup (pick the row again once signed in).
@@ -22787,8 +22911,12 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(!online_bytes)continue;
                             auto online_look=online_play::net::decode_look(*online_bytes);
                             std::string online_key=online_looks::key_of(online_look,*online_bytes);
-                            if(online_look.format==online_play::net::DecodedLook::Format::Skate3&&online_look.skate3.kind==online_play::net::Skate3Look::Kind::Created)
+                            if(online_look.format==online_play::net::DecodedLook::Format::Skate3&&online_look.skate3.kind==online_play::net::Skate3Look::Kind::Created){
                                 online_key+=online_items_suffix(online_look.skate3.text); // ==== online ==== the received items it wears
+                                std::string online_pictures; // ==== custom pictures online ==== and the pictures of the player's that came
+                                online_pictures_text(online_look.skate3.text,online,view.user_id,&online_pictures,false);
+                                if(!online_pictures.empty())online_key+="#pictures"+online_pictures;
+                            }
                             // ==== full characters ==== the character the look names: built from its items once all are here (the key changes
                             // as they come), the default skater until then, past the stream limit, or with Custom Meshes off
                             std::uint64_t online_character_id=0;std::vector<std::shared_ptr<const online_items::items::Item>> online_character;
@@ -22819,9 +22947,16 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             std::optional<online_play::net::Skate2Look> online_s2_look;
                             if(online_s2)online_s2_look=std::move(online_look.skate2);
                             std::string online_text_now=online_created&&cas_live_skater().ready()?online_drawable_text(online_look.skate3.text):std::string();
+                            if(!online_text_now.empty())online_text_now=online_pictures_text(online_text_now,online,view.user_id); // ==== custom pictures online ====
                             if(!online_text_now.empty()&&!online_custom_meshes()) // ==== full characters ==== Custom Meshes off: the game's version of mesh items
                                 if(const auto db=online_items_state().db?online_items_state().db:cas_live_skater().db())online_text_now=online_without_meshes(online_text_now,*db);
+                            // ==== custom pictures online ==== the board: the player's own with a created skater's look, the stock one again for
+                            // a puppet whose last look had its own (the default skater's recipe, as default_board builds it)
+                            const auto online_board_settings=stock_board_settings(options.game_big_dir);
+                            const bool online_revert_board=online_slot.own_board&&online_text_now.empty();
+                            const std::string online_default_text=online_revert_board?default_recipe_text(options.game_big_dir).value_or(std::string()):std::string();
                             online_look_board.start(std::async(std::launch::async,[online_puppet=view.puppet,online_user=view.user_id,online_serial=view.look_serial,online_key,online_text=std::move(online_text_now),
+                                    online_board_settings,online_default_text,
                                     online_character_id,online_character=std::move(online_character),
                                     online_pro,online_s2,online_s2_look=std::move(online_s2_look),online_items_db=online_items_state().db,big=options.game_big_dir,online_banks,material=shared_material_maps,native=shared_native_maps,anim=anim_assets,v=&viewer]{
                                 online_looks::Built out;out.puppet=online_puppet;out.user=online_user;out.serial=online_serial;out.key=online_key;
@@ -22865,6 +23000,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                         const auto& pres=presentation_skeleton(anim);
                                         skin->joint_parents=helpers::presentation_skin_parents(skin->joint_names,skin->joint_parents,pres.names,pres.parents,nullptr);}
                                 }
+                                // ==== custom pictures online ==== (user 2026-12-10: "Deck and grip pictures should be sent bro") the player's own
+                                // board, made as a marquee pro's is (its parts on the seven bodies, its banks: the deck graphic and the grip their
+                                // game sent, online_pictures_text), or the stock board again (online_default_text)
+                                if(out.model&&online_board_settings&&(!online_text.empty()||!online_default_text.empty()))try{
+                                    const bool own=!online_text.empty();
+                                    auto board=cas_live_skater().board_for_puppet(viewer::host::CasLiveSkater::parse(own?online_text:online_default_text),own?online_items_db:nullptr);
+                                    out.board=viewer::host::marquee_board_model(board.parts.parts,board.parts.albedo,*online_board_settings);
+                                    out.board_maps=std::move(board.maps);
+                                    out.board_stock=!own;
+                                    out.what+=own?" + their own board":" + the stock board";
+                                }catch(const std::exception& e){out.board.reset();out.board_maps.clear();out.error+=(out.error.empty()?"":"; ")+std::string("board: ")+e.what();}
                                 out.ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();return out;}));
                         }
                         if(auto online_built=online_look_board.take()){
@@ -22883,6 +23029,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 auto& online_slot=online_look_board.slot(static_cast<std::size_t>(online_ready.puppet));
                                 if(online_slot.user!=online_ready.user||online_slot.serial!=online_ready.serial)continue; // overtaken while it waited
                                 online_swaps.push_back({online_first+2*static_cast<std::size_t>(online_ready.puppet),std::move(*online_ready.model),std::move(online_ready.maps)});
+                                if(online_ready.board){ // ==== custom pictures online ==== its board instance (the skater's + 1)
+                                    online_swaps.push_back({online_first+2*static_cast<std::size_t>(online_ready.puppet)+1,std::move(*online_ready.board),std::move(online_ready.board_maps)});
+                                    online_slot.own_board=!online_ready.board_stock;}
                                 online_swapped.emplace_back(online_ready.puppet,online_ready.shown);
                             }
                             online_look_board.ready().clear();
@@ -22991,6 +23140,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(!online_watching&&std::exchange(online_hud_watching,false)&&menu&&menu->trick_display_screen())menu->trick_display_screen()->publish(hud_input,{}); // this game's own trick display again
                     for(std::size_t k=0;k<online_puppets;++k)if(!online_drawn[k]&&online_first+2*k+1<viewer.extra_actor_count()){viewer.set_extra_actor_poses(online_first+2*k,{});viewer.set_extra_actor_poses(online_first+2*k+1,{});}
                     viewer.set_other_decks(std::move(online_decks));
+                    online_labels.insert(online_labels.end(),shx_labels.begin(),shx_labels.end()); // ==== cheat codes ==== shxsta label
                     if(!(park_editor::hand&&park_editor::hand->active())&&(!online_labels.empty()||online_labels_shown)){online_labels_shown=!online_labels.empty();viewer.set_park_labels(std::move(online_labels));}
                     // Joins, leaves, chat and connection notices: one central message at a time (hud2/hudcentral), 2.5 s each.
                     // ==== EA Nation sign-in ==== (user 2026-11-24, online_play.hpp sign_in): TU3's popup 0x26 ID_EANATION /
@@ -25341,6 +25491,11 @@ static int deck_viewer_main(int argc,char** argv){
         const auto config=playtest_config::load(arguments[i+1]);
         if(config.skate2_data&&!config.skate2_data->empty())_putenv_s("SKATE2_DATA",config.skate2_data->c_str());
         if(config.skate1_data&&!config.skate1_data->empty())_putenv_s("SKATE1_DATA",config.skate1_data->c_str());
+        // ==== skate 2 dlc ==== the launcher keeps the player's Skate 2 packages in <gamedata>\skate2\DLC (beside this config.ini):
+        // assets::skate2_dlc_packs mounts and reads them from there (a Skate 2 disc image has no DLC beside its data folder)
+        std::error_code s2_dlc_ec;
+        if(const auto s2_dlc=std::filesystem::path(arguments[i+1]).parent_path()/"skate2"/"DLC";skate3::io::is_directory(s2_dlc,s2_dlc_ec))
+            _wputenv_s(L"SKATE2_DLC",s2_dlc.wstring().c_str());
     }catch(const std::exception&){}
     // ==== Export Assets ==== (assets/asset_export.hpp; the launcher's Export Assets tab in developer mode) --export-asset ITEM glb|obj
     // OUT [--export-report FILE]: ITEM's model written to OUT, then exit (no window, no world). ITEM: an alias, a model name or Edit

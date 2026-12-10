@@ -331,6 +331,9 @@ struct TickOutput {
     std::uint32_t landing_type{};
     float landing_side_speed{}, landing_spin{};
     std::array<float, 3> com_velocity{};
+    // ==== stationary take-off ==== SystemReckoning +0 mDampedCentreOfMassVelocity (CentreOfMassFilter 82DE56B0: 0.75 old + 0.25
+    // this tick's COM velocity), what TU3's scoring reads for a stationary take-off and a hippy jump (score_feed.hpp)
+    std::array<float, 3> damped_com_velocity{};
     std::optional<float> audible_footstep_strength;
     float deck_impact{}; // Contacts +668: max of the last four deck contact acceleration samples
     std::uint32_t deck_audio_surface{};
@@ -630,6 +633,10 @@ public:
     // The trick clips' rate the last tick ran with (1 = TU3), and the right-stick flick strength it came from (Realistic Mod log).
     float realistic_trick_rate() const;
     float realistic_flick_strength() const; // the last right-stick flick's GestureSpeed (1 fast .. 0 slow)
+    // ==== cheat codes ==== HOST (CE, the "shxsta" cheat): on = each board flip the pad starts becomes a random one of the ten
+    // (anim::input::random_flip_trick, ActionHost::host_random_flip); off = TU3. take_random_flip: the last swap (selected, begun).
+    void set_random_flips(bool on);
+    std::optional<std::pair<std::string, std::string>> take_random_flip();
     void set_gesture_selections(const std::array<std::uint32_t, 4>& up_down_left_right); // the record's D-pad gestures (+8220..+8232)
     std::uint32_t checkpoint_stance() const;
     std::uint32_t natural_checkpoint_stance() const; // ==== Party Play ==== the natural stance's leading foot (1 regular, 0 goofy)

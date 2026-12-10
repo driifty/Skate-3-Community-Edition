@@ -816,6 +816,23 @@ void gesture_mapping() {
     check(gesture_group_has_intent(GestureGroup::Tail90, ag) && !gesture_group_has_intent(GestureGroup::Square, ag),
           "rotated keys only in their group");
     check(intent_key("kickflip") == intent_key("KICKFLIP"), "intent keys fold case");
+    // ==== cheat codes ==== HOST (CE, shxsta): random_flip_trick keeps the nollie prefix, covers all ten flips, leaves the rest alone
+    {
+        std::set<std::string> regular, nollie;
+        for (std::uint32_t r = 0; r < 40; ++r) {
+            regular.insert(std::string(random_flip_trick("Kickflip", r).value_or("?")));
+            nollie.insert(std::string(random_flip_trick("N_360Flip", r).value_or("?")));
+        }
+        check(regular.size() == 10 && !regular.contains("?") && regular.contains("360InwardHeelflip") && regular.contains("Heelflip"),
+              "random flips: all ten regular flips");
+        check(nollie.size() == 10 && std::all_of(nollie.begin(), nollie.end(), [](const std::string& n) { return n.starts_with("N_"); }),
+              "random flips: a nollie flip stays a nollie flip");
+        check(random_flip_trick("Heelflip", 0) == std::optional<std::string_view>("Kickflip") &&
+                  random_flip_trick("Laserflip", 0xFFFFFFFFu) == std::optional<std::string_view>("InwardHeelflip"), // 4294967295 % 10 = 5
+              "random flips: the word picks by modulo");
+        for (const char* stays : {"Ollie", "Nollie", "PopShuvit", "N_FS360PopShuvit", "360PopShuvit", "KickflipHold", "U_Kickflip", "kickflip", ""})
+            check(!random_flip_trick(stays, 3), "random flips: ollies, shuvits and other names stay");
+    }
 }
 
 // ---- graph_intents.rs / body_flip_signal.rs / animation_packet.rs / misc ----

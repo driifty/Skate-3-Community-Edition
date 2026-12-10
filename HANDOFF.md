@@ -9,7 +9,90 @@ PEDS / CARS: SKATE 1 / 2 MAPS RUN THEIR OWN PEDS AND TRAFFIC WITH THE LIVING WOR
   Pedestrians, Skate 1 & 2 Traffic; the Video Settings rows (OptionsScreen::set_classic_population) are gone. Keys unchanged.
 - Checks: ctest -E world_query_candidate 257/257 (mods_check: Other > Peds / Cars opens its page, a toggle switches, Video Settings has
   no such rows); hidden runs: San Van with living_world = off: 15 peds, 6-10 cars, 0 AI skaters; the Other page and the Peds / Cars page.
-- State: committed on `peds-cars-menu`; not merged (CE main merges on the user's word).
+- State: MERGED into CE main on the user's word ("Merge it", 2026-12-10). Not pushed; playtest not rebuilt.
+
+COLOURED GRIPTAPE KEEPS THE TAPE'S SCRATCHES (2026-12-10, branch `grip-fixes` from CE main b0a65b1a, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-grip; user: "colored griptape has no scratches and going to a different boards that aren't the
+  customizable one makes the griptape go back to being whatever default preset you chose"). Details: research/CREATE_A_SKATER.md
+  "Griptape colour and graphic" (The tape's own shading).
+- Scratches: paint_griptape (assets/src/griptape.cpp) replaced the deck's grip with the colour times a made-up grain, so the deck's own
+  grain and worn patches went. The colour (and a picture on the grip) now takes the tape's own shading against its median
+  (tape_median / on_tape): darker scales down, lighter goes towards white. griptape_tests: "a coloured grip keeps the tape's scuffs
+  (pale) and dirt (dark)"; the deck maps sheet (SKATE3_GRIP_SHEET) shows the scuffs round the trucks through a red grip; a red grip's
+  average between the trucks 204,25,25 -> 194,27,27.
+- Board switch: NOT REPRODUCED. Hidden Edit Skater runs (this build): a preset grip colour on the Customizable Board, then Dyrdek
+  Relentless worn (Edit Deck > Accept), Griptape reopened: the grip still red; the other order (brand deck first, then presets) paints
+  each preset. Waiting on the user's steps (a slider / typed colour, a picture, or in the game after Finish).
+- Checks: ctest -E world_query_candidate 256/256 (build/game Release). State: committed on `grip-fixes` and MERGED into CE main on
+  the user's word ("merge it and I'll test when I get home", 2026-12-10). Not pushed. The board switch waits for the user's test.
+
+CUSTOM PICTURES BETWEEN PLAYERS; GIF AND AV1 ON EVERY CUSTOM PICTURE (2026-12-10, branch `online-sync`, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "add support for GIFs and mp4s including av1 on all custom like logos tattoos n
+  all that, and secondly the clients aren't streaming the custom images just the custom textures attempt to do this without
+  modifyibg wispps server"). Details: research/ONLINE.md "Custom pictures between players".
+- Online (no server change: the Rust port 0.3.7's custom items extension carries them as ordinary S3CI items): a look's stamp_png
+  pictures (Custom Logos on clothes, hats, tattoos) go as items slot CustomPicture, key 0xCE63.. from the line (online_items.hpp
+  worn_pictures / make_picture_item / picture_frames); a moving one as up to 6 pages of frames. checked_profile_text keeps valid
+  stamp_png lines; the receiver draws them as net-png:<hash>.png/.gif from memory (assets::set_streamed_cas_graphic) via
+  online_pictures_text, never a file the look names; the look key gains #pictures. Deck and grip pictures too: a puppet now rides
+  the player's own board (CasLiveSkater::board_for_puppet + marquee_board_model, swapped onto its board instance; the stock board
+  again for a look without one).
+- GIF: Custom Logos takes .gif (WIC GifReader with frame disposal and delays, assets/local_cas_video.cpp), played like an MP4.
+  AV1 MP4s decode through Media Foundation with Windows' AV1 Video Extension; without it the drop message names the codec
+  (local_cas_graphic_problem). Tattoos and the grip no longer refuse moving pictures (the grip and a zone's extra tattoos show
+  the first frame). Custom Logos 1.1.0.
+- Checks: two hidden clients on the local 0.3.7 server (pictures_e2e.ps1): a PNG, a GIF (48 frames) and an AV1 MP4 (72 frames)
+  sent, received, checked, drawn; B's screenshots show A's GIF arm tattoo moving, A's own board with the GIF under the deck and the
+  MP4's first frame on the grip; a second run from the cache. ctest
+  -E world_query_candidate 256/256. NOT RUN: a GIF / MP4 dropped and worn by hand, the public server, an older build alongside.
+- State: committed on `online-sync` and MERGED into CE main on the user's word ("Yup merge", 2026-12-10). Not pushed.
+
+SKATE 2 DLC FROM THE LAUNCHER'S PACKAGES (gamedata\skate2\DLC) (2026-12-10, branch `online-sync`, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "So the skate 2 dlcs challenges still don't show up in party play/online
+  bro"). Details: research/SKATE2_WORLD.md section 7.
+- Cause (the user's My version last_run.log: "0 in 0 DLC worlds, 0 DLC vaults"): skate2_data is the Skate 2 disc image (its data
+  is read inside it, no dlc folder beside it) and the launcher keeps the player's packs in gamedata\skate2\DLC as Xbox 360 STFS
+  packages named by hash (no .big files): skate2_dlc_packs read only an extracted <data>/../dlc.
+- Fix: main.cpp sets SKATE2_DLC = <--config's folder>\skate2\DLC; assets skate2_dlc_packs looks there first, mounts each package
+  (game_volume mount_container, as Skate 3's DLC) and lists the .big files inside, then the extracted folders as before.
+- Checks: hidden runs with the user's layout (the ISO + copies of the user's 6 packages beside a scratch config.ini): "36 in 5 DLC
+  worlds, 3 DLC vaults", "25 in its DLC worlds, 5 DLC worlds with free skates" (0 before); Community Center loads from its
+  package (picture). ctest -E world_query_candidate.
+- State: committed on `online-sync` and MERGED into CE main on the user's word ("Yup merge", 2026-12-10). Not pushed.
+
+EDIT SKATER: THE OTHER GENDER'S OUTFIT IS KEPT BETWEEN RUNS (2026-12-10, branch `ce-bugs-dec09` at CE main 9c75fbba; user:
+  "switching genders now just sometimes resets the skater completely"). Details: research/CREATE_A_SKATER.md "Closet kept between runs".
+- Within a run the switch was right (hidden run: a cap came back after male -> female -> male). TU3 keeps the closet in the save; the
+  port kept it in memory only (and Swap Skater cleared it), so the first switch of a run gave a new default skater of that gender.
+- CasSession::save_closet (on save_record) writes the other gender's outfit beside record_path (closet-male.txt / closet-female.txt,
+  Record text format); ensure_loaded reads it back (CAS_CLOSET line); swap_in removes it. Player slot only.
+- Checks: ctest 257/257; scratch playtest layout M:\S3T\pts-game: run 1 male -> female + red cap -> male -> Finish (closet-female.txt
+  written), run 2 (new process) male -> female = the capped female.
+- State: MERGED into CE main on the user's word ("Ye merge into main also put TS in cpp", 2026-12-10); ported to skate 3 cpp the
+  same day. Not pushed.
+
+SCORING: STATIONARY TAKE-OFF READS THE DAMPED COM VELOCITY (2026-12-10, branch `ce-bugs-dec09` at CE main 380c1258; user:
+  "theres a bug with points calculations ... the issue is with low speed where normally a person would get full points, however in
+  ours there not", with a demo). Details: research/SCORING_1TO1.md "Stationary take-off".
+- Under 4 m/s across up at take-off an air scores x0.2 (AirCollector::Enter 82DA8078; hippy jumps 82DABE98). TU3 reads SystemReckoning's
+  damped COM velocity (CentreOfMassFilter 82DE56B0: 0.75 old + 0.25 raw); score_feed fed the raw one (~0.5 m/s lower at the pop).
+  Now graph_skater publishes out.damped_com_velocity (the existing filter port) and score_feed uses it; SKATE3_SCORE_RAW_COM=1 = old.
+- Checks: the demo replays bit-exact (scratch playtest layout M:\S3T\pts-game); 38 of its 264 take-offs no longer cut, 8 newly cut.
+  Real game (recomp + trace mod, AirCollector flag +2390 watched): 6 kickflips at a raw 3.64-3.74 / damped ~4.0-4.1 m/s = full points
+  (old port x0.2, new port full); at damped ~3.3-3.6 = x0.2 in both. score_feed_tests "stationary take-off".
+- State: MERGED into CE main on the user's word ("Yes fix in cpp too", 2026-12-10); ported to skate 3 cpp the same day. Not pushed.
+
+SHADER SAFETY: LIBRARIES ON NVIDIA ONLY, A CRASH GUARD (2026-12-10, branch `ce-bugs-dec09` at CE main 42332862; a tester: "new
+  version insta crashes and my graphics driver gives crash report now", exit 0xC0000005; user: "it did touch the renderer you changed
+  shader compilation"). Details: research/PERFORMANCE.md "Shader safety".
+- vk_renderer.cpp: VK_EXT_graphics_pipeline_library only on NVIDIA unless SKATE3_PIPELINE_LIBRARIES=1; a per-process guard file in
+  local/cache while the device is made / map pipelines compile; a later start that finds one from a dead process writes
+  local/cache/shader-safe-mode.txt (this GPU + driver): no libraries, half the threads at start-up, one for variants.
+- No log from the tester yet (GPU / driver unknown).
+- Checks: ctest 257/257; hidden DownTown start (safe mode off, libraries on, a close mid-compile left no guard); after a planted
+  dead-process guard: safe mode on, libraries off, 14 of 28 workers.
+- State: MERGED into CE main on the user's word ("Yes, merge + rebuild", then "no rebuild mb", 2026-12-10). Not pushed; playtest
+  not rebuilt.
 
 DEMOS: RENAME DEMO AFTER A SAVE (2026-12-09, branch `ce-bugs-dec09` at CE main 3d222ace; user: "after a demo is saved allow the user
   popup the text input thing to type where it has the default text that a demo gets set too and allow the user to change it ...
@@ -300,6 +383,39 @@ MODS LIST UI OVERHAUL: CARDS WITH THE LAUNCHER'S ICONS, AN ICON GRID ON Y, THE M
   "reduce the opacity too to like 15%").
 - State: merged into CE main on the user's word ("looks perfect just merge ts in main", 2026-12-08), not pushed. CE main's Christmas mod
   gets its card (C tile, its config comment as the line). Test folder `.TESTING BUILDS\Skate 3 Community Edition - Mods List`.
+
+GRAPHICS OVERHAUL: STREET LAMPS NO LONGER SHADED IN DAYLIGHT (2026-12-09, branch `gfx-plus` from main 4d186435, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-gfx (.deps / local are junctions: rmdir them, never a recursive delete); user: "i got some tokens to burn
+  how can we improve the graphics overhaul while keeping performance good"; offered a ranked list, the user picked only the lamp fix).
+  Details: research/PERFORMANCE.md section 15.
+- Measured first (hidden, 2560x1440, THIS PC = RTX 3070, University spawn, the user's own overhaul storage (heavy fog, Dynamic Lighting,
+  citrus_orchard sky at Sky Brightness -1), no AA, base pipeline set): GPU 3.0 ms overhaul off -> 6.6-6.9 on. Street lamps 2.6 ms,
+  Dynamic Lighting 0.7-1.0, Live Reflections 0.4-0.6, heavy fog 0.35-0.6, shadows 0.2-0.45, Subsurface Skin ~0; MSAA 4x +0.5.
+- Cause: vk_renderer.cpp sent Auto lamps while sky median x scale <= 0.1751; every custom sky at Sky Brightness -1 sits at exactly 0.175
+  (automatic 0.35 halved), where map.frag host_lamp_strength() is exactly 0: every lamp shaded on every pixel, 0 px of change.
+- Fix: `night_lit` = the shader's level clamp(median x scale / 0.35, 0.02, 1) < 0.5 - 1e-6 (smoothstep rounds to exactly 1 above ~0.49996).
+- Checked: paused 1440p screenshots old (shxsta build) vs new: 0 px in University day / dusk (-2) / night (-4) / lamps On and DownTown
+  day / night. Interleaved A/B: University 6.06-6.61 -> 3.89-4.02 ms GPU, DownTown 3.0-3.4 -> 2.7-3.2. ctest -E world_query_candidate
+  254/254 (build/game Release of the branch). Not tried by hand.
+- State: merged into local main (d7da8739); NOT pushed (push needs the user's word). Test folder: `.TESTING BUILDS\Skate 3 Community
+  Edition - Lamp Fix` (build 120903; the user's config.ini, profile, input_configs, weather and graphics-overhaul mod-data copied in;
+  hidden smoke run of its skate 3.exe: overhaul loaded, exit 0).
+- Offered, NOT picked (costs estimated, nothing built): FXAA (~0.15 ms; the user runs MSAA off), SSAO on retail maps (the Skater XL
+  pass, ~0.3-0.5 ms), sharpening + colour presets (~0.1 ms), sun rays, night lamp cost (~2.3 ms still), softer shadows.
+
+SCHIZO SHXSTA: THE SHXSTA CHEAT RANDOMISES BOARD FLIPS AND SHOWS A LABEL OVER THE HEAD (2026-12-09, branch `shxsta-schizo` from main
+  fce2d337, worktree ..\.CLAUDE WORKSPACES\skate3-ce-shxsta (.deps / local are junctions: rmdir them, never a recursive delete); user:
+  "change the shxsta cheat code to randomise the flip rotations and put a big label over the player character's head saying schizo
+  shxsta", then "just push the cheat to main"). Details: research/CHEAT_CODES.md shxsta row.
+- Flips: `anim::input::random_flip_trick` (gesture_mapping.cpp) swaps a selected board flip for a random one of the ten (nollie ones
+  among themselves); `ActionHost::host_random_flip` (set per tick by `GraphSkater::set_random_flips`) applies it in
+  CreateTrickIntentFromGesture's begin unless there is an authored override, DarkCatch or Underflip. main.cpp control_tick gates it:
+  cheat on, not a demo playback, not connected / in an online game. Log `CHEAT shxsta flip A -> B`. The 6'8" pass is kept.
+- Label: `park_editor::append_overhead_label` (park_editor_host.hpp; append_label's glyph loop split out, stock labels unchanged),
+  "SCHIZO SHXSTA" pink over a shadow, 0.6 m over the drawn Head, through set_park_labels (merged with online name tags).
+- `--cheat CODE` test switch (entered once per process). Unit tests: input_unit_tests (random_flip_trick), cheat_codes_tests (popup text).
+- NOT checked: a hidden run with the cheat (label screenshot, flip log), the full ctest run, play by hand; no test folder made. Pushed
+  on the user's word once the build compiled.
 
 OBJECT DROPPER DOES NOT PAUSE TIME: THE SKATE.PARK EDITOR TICKS THE GAME TOO (2026-12-09, branch `dropper-time` from main f62972c2,
   worktree ..\.CLAUDE WORKSPACES\skate3-ce-dropper-time (.deps / local are junctions to the main checkout's: rmdir them, never a

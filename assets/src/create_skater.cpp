@@ -1664,8 +1664,18 @@ bool CasSession::switch_slot(int s) {
     }
 }
 
+// ==== closet ==== (HOST) the player's other-gender outfit beside the readable record (ensure_loaded reads it back); the worn
+// gender's file goes, its outfit is the record itself
+void CasSession::save_closet() const {
+    std::error_code ec;
+    const bool other = !record.male;
+    if (const auto& o = closet[other ? 0 : 1]; o && o->male == other) o->save(closet_file(other), parts);
+    else skate3::io::remove(closet_file(other), ec);
+    skate3::io::remove(closet_file(record.male), ec);
+}
 void CasSession::save_record() {
     if (cac_slot == 0) record.save(record_path, parts); // (the readable mirror is the player's)
+    if (cac_slot == 0) save_closet(); // ==== closet ====
     if (!profile) return;
     try {
         auto cac = profile->skaters().value_or(CacBackEndData{});
@@ -2021,6 +2031,23 @@ bool CasSession::ensure_loaded() {
         const auto& body = parts.text(parts.parts[static_cast<std::size_t>(record.installed[arm])], skin_normal);
         if (!body.empty() && record.body == "average") record.body = body;
     }
+    // ==== closet ==== (HOST) the other gender's outfit an earlier run kept (save_closet): the first switch wears it, as TU3's closet in
+    // the save does; a body part its file names that this run has not (a pack switched off) takes that gender's default part
+    if (cac_slot == 0) {
+        const bool other = !record.male;
+        Record o;
+        o.morphs = default_morphs;
+        if (o.load(closet_file(other), parts) && o.male == other) {
+            const Assembler a{parts};
+            int filled = 0;
+            for (const int s : {arm, feet, hair, organ, rostral})
+                if (o.installed[static_cast<std::size_t>(s)] < 0)
+                    if (const int d = a.default_part(s, other); d >= 0) { o.installed[static_cast<std::size_t>(s)] = d; ++filled; }
+            std::cout << "CAS_CLOSET the " << (other ? "male" : "female") << " outfit kept from an earlier visit (" << closet_file(other).generic_string()
+                      << ")" << (filled ? ", " + std::to_string(filled) + " body part(s) at the default" : std::string()) << '\n';
+            closet[other ? 0 : 1] = std::move(o);
+        }
+    }
     undo = record;
     morph_undo = record.morphs;
     loaded = true;
@@ -2336,6 +2363,7 @@ bool CasSession::swap_in(const CacRecordData& data, const std::string& host) {
     record.save(record_path, parts); // the readable mirror is the swapped-in skater's now (else the last one's extras and colours would apply)
     undo = record;
     closet = {};
+    save_closet(); // ==== closet ==== (HOST) the last skater's other-gender outfit is not this one's
     preview = -1;
     from_save = true;
     dirty = false;
@@ -2683,8 +2711,10 @@ void CreateSkaterScreen::local_graphic_imported(std::string_view reference) {
     ++imported_logo_count_;
     last_imported_logo_ = reference.substr(local_cas_graphic_prefix.size());
     // ==== tattoos ==== (HOST, user 2026-12-03: "while on tattoo editor ... drag a png in and it then be a tattoo you can use that shows up
-    // in the list") dropped in the tattoo screens it is one of the Custom Tattoos (the same pictures as Custom Logos); a video is not
-    if (std::find(stack_.begin(), stack_.end(), m_tattoo_categories) != stack_.end() && !is_local_cas_video(reference)) imported_tattoo_ = reference;
+    // in the list") dropped in the tattoo screens it is one of the Custom Tattoos (the same pictures as Custom Logos); a moving one too
+    // (user 2026-12-10: "add support for GIFs and mp4s ... on all custom like logos tattoos": a zone's tattoo plays, its other tattoos
+    // on the part's chart show their first frame)
+    if (std::find(stack_.begin(), stack_.end(), m_tattoo_categories) != stack_.end()) imported_tattoo_ = reference;
     import_popup_delay_ = .15; // group the filenames from one Explorer drop
 }
 void CreateSkaterScreen::delete_highlighted_logo() {
@@ -3415,9 +3445,8 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         if (local_cas_graphics_enabled()) options.push_back(kCustomTattoosOption); // ==== tattoos ==== (HOST) the player's own pictures (Custom Logos mod)
         break;
     case m_tattoo_thumbs: { // sub_8253E3D8: the category's tattoos (no user-generated stamps offline), the remove entry first
-        if (s_.fe.tattoo_category == kCustomTattoos) { // ==== tattoos ==== (HOST) the player's pictures (no videos: a tattoo is still)
+        if (s_.fe.tattoo_category == kCustomTattoos) { // ==== tattoos ==== (HOST) the player's pictures (moving ones too, 2026-12-10)
             s_.fe.local_graphics = local_cas_graphics();
-            std::erase_if(s_.fe.local_graphics, [](const std::string& g) { return is_local_cas_video(g); });
             stamps_ = {kRemove};
             for (std::size_t k = 0; k < s_.fe.local_graphics.size(); ++k) stamps_.push_back(kLocalTattoo - static_cast<int>(k));
             apply_search(menu, stamps_);
@@ -3586,9 +3615,9 @@ std::string CreateSkaterScreen::description(int index) const { // GetDescription
     if (menu == m_custom_logos) {
         if (const auto* reference = local_graphic_at(index))
             return "#" + reference->substr(local_cas_graphic_prefix.size());
-        return "#Drop a PNG, JPG, or MP4 here";
+        return "#Drop a PNG, JPG, GIF or MP4 here";
     }
-    if (menu == m_graphic_categories && option_at(menu, index) == 115) return "#Drop PNG, JPG, or MP4 files into the game window";
+    if (menu == m_graphic_categories && option_at(menu, index) == 115) return "#Drop PNG, JPG, GIF or MP4 files into the game window";
     if (menu == m_brand_graphics || menu == m_team_graphics) return "ID_CUSTOM_LOGO";
     const int o = option_at(menu, index);
     return o >= 0 && kOptions[o].desc ? kOptions[o].desc : "#";
@@ -4699,9 +4728,10 @@ void CreateSkaterScreen::select_thumbnail(int index) { // CAC_OnThumbnailSelect 
         if (for_griptape()) { // ==== griptape ====
             GripGraphic g;
             if (local) {
-                const bool video = is_local_cas_video(*local);
-                if (video || !load_local_cas_graphic(*local, 32, 32)) {
-                    show_popup(Popup{"ID_COMMON_WARNING_TITLE", video ? "#A video cannot go on the griptape" : "#Could not open this graphic", {"ID_COMMON_OK"}, {}});
+                // (a moving picture goes on too, user 2026-12-10: "on all custom": the grip is painted into the deck's map, so it shows the
+                // picture's first frame)
+                if (!load_local_cas_graphic(*local, 32, 32)) {
+                    show_popup(Popup{"ID_COMMON_WARNING_TITLE", "#Could not open this graphic", {"ID_COMMON_OK"}, {}});
                     return;
                 }
                 g.local_png = *local;

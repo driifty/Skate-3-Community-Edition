@@ -103,6 +103,12 @@ std::span<const GestureMappingRow> gesture_mapping_table(GestureGroup group);
 // The bucket count/hash (82BC0D90/82BC1BE8) and the table contents are
 // RECOVERED per reference.
 std::optional<std::string_view> select_trick(GestureGroup group, const IntentMap& action_intents, bool mirrored);
+// ==== cheat codes ==== HOST (CE, the "shxsta" cheat, assets/cheat_codes.hpp; user, 2026-12-09: "randomise the flip rotations"): when
+// `chosen` is one of the ten board flips (Kickflip, Heelflip, the varials, Hardflip / InwardHeelflip, 360Flip / Laserflip and the 360
+// hard / inward flips), one of those ten picked by `random` with the same nollie prefix ("N_" or none): a random flip direction (kick
+// / heel), spin (none, 180, 360) and spin direction, each the game's own trick clip, so the catch, landing and score are that trick's.
+// Anything else (ollies, shuvits, a name with another prefix): nullopt, the trick stays.
+std::optional<std::string_view> random_flip_trick(std::string_view chosen, std::uint32_t random);
 
 // One motion-intent map write requested by CreateTrickIntentFromGesture,
 // applied by the host in order (Set inserts, Remove erases).

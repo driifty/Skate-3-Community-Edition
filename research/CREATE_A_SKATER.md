@@ -895,8 +895,13 @@ its underside to the front.
 
 - **Where it is drawn** (assets/src/griptape.cpp): every skater rides Skate 3's deck mesh with the picked deck's map on it, so one set of
   texels (`deck_grip_texels`, from that mesh's faces) is the grip of every deck. The deck's diffuse map (kind 5; a PBR pack deck's base
-  colour, kind 12) is enlarged to at least 1024 a side and painted on the CPU: colour with a small grain, the picture over it, the eight
-  bolt heads over both. The map's alpha (gloss) is kept. The rim's up-facing bevel reads the ply strips (u > .905) and is left out.
+  colour, kind 12) is enlarged to at least 1024 a side and painted on the CPU: the colour, the picture over it, the eight bolt heads over
+  both. The map's alpha (gloss) is kept. The rim's up-facing bevel reads the ply strips (u > .905) and is left out.
+- **The tape's own shading** (2026-12-10, user: "colored griptape has no scratches"): the colour and the picture take the deck's own grip
+  texel's lightness against the grip's median (`tape_median`, every second texel of the grip): darker scales the colour down (grain,
+  dirt), lighter moves it towards white by (t - median) / (255 - median) (a scuff shows pale on any colour; scaling up would clip a light
+  tape and only brighten a red one). Skate 3's decks carry grain and some carry worn patches round the trucks; before, a colour replaced
+  them with an even made-up grain. A red grip's average stays the pick's (204,25,25 -> 194,27,27 between the trucks).
 - **A deck with its own colour** (the whole-item tint, bank word 14): baked into the painted map, the word left off. A grip with a colour of
   its own does not take the deck's. No grip look: nothing of this runs and the board is as before.
 - **Graphics**: the clothes' own lists (Graphic Categories > Brand / Team / Custom Logos, with file drop, X Delete and Y Unlimited), known to be
@@ -962,3 +967,19 @@ ours you cant", "in edit skater the preset colors gets stuck when selecting it s
   highlighted (an item tinted whole in its own colours, a slider colour) the first press goes to the nearest swatch, not one past
   it. Checked (hidden, the default tank top's Edit Clothing): red, tan, yellow, green ... black (all 10), the 11th press stays.
   Skin (7 presets) and hair (10) were never stuck: they stop at the row's end (clamped, as GetColourIndex's row is).
+
+## Closet kept between runs (2026-12-10)
+
+User: "switching genders now just sometimes resets the skater completely".
+
+- Within one run the switch was right: a hidden run (the default male with a red cap, switched to female and back) gave the cap
+  back. TU3 keeps the closet (CACRecord's two outfits, StoreCurrentOutfitInCloset 0x82DDF3A0 / SwitchToOutfit 0x82DDF428) IN THE
+  SAVE, so the other gender's look comes back after a restart; the port kept CasSession::closet for the process only (the save's
+  closet bytes are kept as read, not mapped) and Swap Skater cleared it. So the first switch of a run, or after a swap, gave
+  InitializePlayer's new skater of that gender: the "sometimes".
+- Now (HOST): save_record writes the player's other-gender outfit beside record_path (`closet-male.txt` / `closet-female.txt`,
+  Record::save's own text format; the worn gender's file is removed, its outfit is the record) and ensure_loaded reads it back into
+  the closet (CAS_CLOSET log line); a body part the file names that the run has not (a pack switched off) takes that gender's
+  default part. swap_in removes the files with the in-memory closet. Teammate slots (cac_slot != 0) are left as they were.
+- The save's own Closet bytes are still not mapped (a closet set by the retail game on the console is not read).
+- Test: memcard_save_tests "closet".

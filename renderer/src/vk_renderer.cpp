@@ -1455,6 +1455,82 @@ struct VulkanRenderer::Impl {
     // two are dynamic in it, and bind_map_pipeline sets them from the pipeline's record here. A library lives as long as the last
     // pipeline linked from it (destroy_map_pipeline).
     bool pipeline_libraries = false; // the extension (with fast linking) enabled; SKATE3_PIPELINE_LIBRARIES=0: whole compiles
+    // ==== shader safety ==== (2026-12-10, a tester on the build with the shader libraries and the every-thread compile: "new version
+    // insta crashes and my graphics driver gives crash report now", exit 0xC0000005; user: "it did touch the renderer you changed
+    // shader compilation") Neither was tried on any card but an NVIDIA one, and a driver that faults in them takes the game down at the
+    // start-up compile. So:
+    //  - the shader libraries are used on NVIDIA only (SKATE3_PIPELINE_LIBRARIES=1 asks for them on any card that offers fast linking,
+    //    =0 never);
+    //  - local/cache/shader-compile-running-<process id>.txt exists while the device is made and while any map pipeline compile runs
+    //    (shader_guard_enter / _leave, process-wide; a closing game drops it). Found at a later start with its process gone, that game
+    //    ended inside the driver's work: local/cache/shader-safe-mode.txt is written for this GPU + driver, and while it holds (a new
+    //    driver tries again) the game compiles as the build before them did: no shader libraries, half the hardware threads at
+    //    start-up, one for a variant. (One file a process: two games at once, or a second renderer in one, are no crash.)
+    bool shader_safe_mode = false;
+    static inline std::mutex shader_guard_lock;
+    static inline int shader_guard_count = 0;
+    static std::filesystem::path shader_cache_folder() { return std::filesystem::path("local/cache"); }
+    static std::filesystem::path shader_guard_file() {
+        return shader_cache_folder() / ("shader-compile-running-" + std::to_string(GetCurrentProcessId()) + ".txt");
+    }
+    static std::filesystem::path shader_safe_file() { return shader_cache_folder() / "shader-safe-mode.txt"; }
+    static void shader_guard_enter(const std::string& what) {
+        std::lock_guard lock(shader_guard_lock);
+        if (shader_guard_count++ != 0 || game_closing()) return;
+        std::error_code ec;
+        skate3::io::create_directories(shader_cache_folder(), ec);
+        skate3::io::ofstream file(shader_guard_file());
+        file << what << '\n';
+    }
+    static void shader_guard_leave() {
+        std::lock_guard lock(shader_guard_lock);
+        if (shader_guard_count > 0 && --shader_guard_count == 0) { std::error_code ec; skate3::io::remove(shader_guard_file(), ec); }
+    }
+    static void shader_guard_drop() { // the game is closing: a compile it leaves running is no crash
+        std::lock_guard lock(shader_guard_lock);
+        std::error_code ec;
+        skate3::io::remove(shader_guard_file(), ec);
+    }
+    // At the device pick, before anything of this start touches the driver: a guard left by a game that is gone (a fault inside the
+    // driver's work) turns safe mode on for this GPU + driver; a safe-mode file for another driver is dropped (the new driver tries
+    // the fast way).
+    void read_shader_safe_mode(const VkPhysicalDeviceProperties& props) {
+        const std::string key = std::to_string(props.vendorID) + "-" + std::to_string(props.deviceID) + "-" + std::to_string(props.driverVersion);
+        const auto running = [](unsigned long pid) {
+            if (pid == GetCurrentProcessId()) return true;
+            HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+            if (!process) return GetLastError() == ERROR_ACCESS_DENIED; // (there, but not ours to open)
+            const bool alive = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+            CloseHandle(process);
+            return alive;
+        };
+        std::error_code ec;
+        std::string what;
+        static constexpr std::string_view kPrefix = "shader-compile-running-";
+        for (const auto& entry : skate3::io::directory_iterator(shader_cache_folder(), ec)) {
+            const std::string name = entry.path().filename().string();
+            if (!name.starts_with(kPrefix) || !name.ends_with(".txt")) continue;
+            if (running(std::strtoul(name.c_str() + kPrefix.size(), nullptr, 10))) continue;
+            const auto guard = shader_cache_folder() / name;
+            { skate3::io::ifstream file(guard); std::getline(file, what); }
+            if (what.empty()) what = "the driver's work";
+            skate3::io::remove(guard, ec);
+        }
+        if (!what.empty()) {
+            skate3::io::ofstream safe(shader_safe_file());
+            safe << key << '\n' << "the game ended during: " << what << '\n';
+            std::cout << "SHADER_SAFE_MODE a game ended during \"" << what << "\": safe compiles from now on with this driver ("
+                      << shader_safe_file().generic_string() << ")\n";
+        }
+        if (skate3::io::exists(shader_safe_file(), ec)) {
+            std::string saved;
+            { skate3::io::ifstream safe(shader_safe_file()); std::getline(safe, saved); }
+            if (saved == key) shader_safe_mode = true;
+            else { skate3::io::remove(shader_safe_file(), ec); std::cout << "SHADER_SAFE_MODE dropped: another GPU or driver than the one it was for\n"; }
+        }
+        std::cout << "SHADER_SAFE_MODE " << (shader_safe_mode ? "on: no shader libraries, half the threads at start-up, one for a variant (delete "
+                                                               + shader_safe_file().generic_string() + " to try the fast way)" : std::string("off")) << '\n';
+    }
     using PipelineLibrary = std::shared_ptr<VkPipeline_T>;
     struct MapFragmentLibrary { const std::uint32_t* words = nullptr; std::shared_future<PipelineLibrary> library; };
     static inline thread_local const std::array<MapFragmentLibrary, 2>* map_fragment_libraries = nullptr; // compile_map_pipelines' workers
@@ -1913,11 +1989,16 @@ struct VulkanRenderer::Impl {
         // ==== shader libraries ==== (research/PERFORMANCE.md "Shader libraries") with fast linking only: a driver that compiles at
         // link time would compile every pipeline whole again
         VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT library_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
+        VkPhysicalDeviceProperties picked{};
+        vkGetPhysicalDeviceProperties(physical, &picked);
+        read_shader_safe_mode(picked); // ==== shader safety ====
         {
             char* env = nullptr;
             std::size_t env_size = 0;
-            const bool off = _dupenv_s(&env, &env_size, "SKATE3_PIPELINE_LIBRARIES") == 0 && env && *env == '0';
+            const bool asked = _dupenv_s(&env, &env_size, "SKATE3_PIPELINE_LIBRARIES") == 0 && env && *env == '1';
+            const bool off = env && *env == '0';
             std::free(env);
+            constexpr std::uint32_t kNvidia = 0x10DE;
             std::uint32_t extension_count = 0;
             vkEnumerateDeviceExtensionProperties(physical, nullptr, &extension_count, nullptr);
             std::vector<VkExtensionProperties> available(extension_count);
@@ -1927,6 +2008,8 @@ struct VulkanRenderer::Impl {
             };
             const char* why = nullptr;
             if (off) why = "off (SKATE3_PIPELINE_LIBRARIES=0)";
+            else if (!asked && shader_safe_mode) why = "off (shader safe mode)";
+            else if (!asked && picked.vendorID != kNvidia) why = "off (tried on NVIDIA only; SKATE3_PIPELINE_LIBRARIES=1 to use them)";
             else if (!has(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) || !has(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME)) why = "unsupported";
             else {
                 VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
@@ -1956,7 +2039,10 @@ struct VulkanRenderer::Impl {
         info.pQueueCreateInfos = &q;
         info.enabledExtensionCount = static_cast<std::uint32_t>(device_extensions.size());
         info.ppEnabledExtensionNames = device_extensions.data();
-        check(vkCreateDevice(physical, &info, nullptr, &device), "vkCreateDevice");
+        shader_guard_enter(std::string("creating the device") + (pipeline_libraries ? " (shader libraries on)" : "")); // ==== shader safety ====
+        const VkResult device_made = vkCreateDevice(physical, &info, nullptr, &device);
+        shader_guard_leave(); // (a failure that returns is no fault in the driver)
+        check(device_made, "vkCreateDevice");
         vkGetDeviceQueue(device, queue_family, 0, &queue);
         if (checkpoints) {
             cmd_set_checkpoint = reinterpret_cast<PFN_vkCmdSetCheckpointNV>(vkGetDeviceProcAddr(device, "vkCmdSetCheckpointNV"));
@@ -4777,7 +4863,13 @@ struct VulkanRenderer::Impl {
             if (host_studio_light()) // ==== Edit Skater light ==== (a day light: it is sent whatever the time of day)
                 lit_lamps = with_studio_light(lit_lamps, p.view_projection, p.camera_position, p.host_studio_target,
                                               u.host_sky[0] != 0.f ? std::clamp(l.sky_median * l.sky_scale / 0.35f, 0.02f, 1.f) : 1.f);
-            const bool night_lit = l.street_lamps == 2 || (l.street_lamps == 1 && u.host_sky[0] != 0.f && l.sky_median * l.sky_scale <= 0.1751f);
+            // Auto: only while map.frag host_lamp_strength() can be above zero, 1 - smoothstep(0.25, 0.5, level), level = clamp(median x
+            // scale / 0.35, 0.02, 1): zero from level 0.5 on. (Was median x scale <= 0.1751: every custom sky at Sky Brightness -1 sits at
+            // exactly 0.175 (the automatic level 0.35, halved), so every lamp was sent and shaded at strength 0 on every pixel: 2.6 ms of
+            // GPU at 1440p on an RTX 3070 for no change in the picture. The 1e-6 margin is far inside the band where smoothstep still
+            // rounds to exactly 1 (level > 0.49996), so a frame left out here has strength exactly 0 on the GPU too.)
+            const bool night_lit = l.street_lamps == 2 ||
+                                   (l.street_lamps == 1 && u.host_sky[0] != 0.f && std::clamp(l.sky_median * l.sky_scale / 0.35f, 0.02f, 1.f) < 0.5f - 1e-6f);
             const auto day_style = [](const HostLampStyle& style) { return style.day; };
             const bool day_lamps = lit_lamps && (std::any_of(lit_lamps->light_styles.begin(), lit_lamps->light_styles.end(), day_style) ||
                                                  std::any_of(lit_lamps->spot_styles.begin(), lit_lamps->spot_styles.end(), day_style));
@@ -8297,8 +8389,8 @@ struct VulkanRenderer::Impl {
     // hardware"): every hardware thread, as far as the free memory holds them (~1 GB of driver memory each while the cache misses,
     // 4 GB kept free, so a PC short of memory does not page); compile_map_pipelines runs at most one a pipeline. The threads run below
     // the game's priority. SKATE3_MAP_VARIANT_WORKERS=N overrides.
-    static std::size_t map_variant_workers() {
-        std::size_t workers = std::max<std::size_t>(1, std::thread::hardware_concurrency());
+    std::size_t map_variant_workers() const {
+        std::size_t workers = shader_safe_mode ? 1 : std::max<std::size_t>(1, std::thread::hardware_concurrency()); // ==== shader safety ==== one, as before
         MEMORYSTATUSEX memory{};
         memory.dwLength = sizeof(memory);
         if (GlobalMemoryStatusEx(&memory)) {
@@ -8398,6 +8490,11 @@ struct VulkanRenderer::Impl {
     }
     std::array<VkPipeline,mp_count> compile_map_pipelines(VkPipelineLayout pipeline_layout, std::uint32_t variant_off = 0, std::size_t workers_wanted = 0,
                                                          bool cache_only = false) {
+        // ==== shader safety ==== while this compile runs its guard is down (shader_guard_enter): a fault inside the driver's compile
+        // is found at the next start. (Taking pipelines from the cache only compiles nothing.)
+        struct GuardScope { std::remove_pointer_t<decltype(this)>* self; bool on; ~GuardScope() { if (on) self->shader_guard_leave(); } };
+        if (!cache_only) shader_guard_enter(variant_off ? "compiling a map shader variant" : "compiling the map shaders");
+        const GuardScope guard_scope{this, !cache_only};
         const auto& mb = map_vertex_binding;
         const auto& ma = map_vertex_attributes;
         // Culling follows TU3's per-effect rasterizer state (research/CULLING.md). The opaque pipeline takes the cull mode per draw
@@ -8520,6 +8617,7 @@ struct VulkanRenderer::Impl {
             // Every hardware thread (user 2026-12-09: "make shader compilation use as much as the CPU threads as available on the
             // hardware"; was half of them), at most one a pipeline, as far as the free memory holds them (below).
             std::size_t workers=workers_wanted?workers_wanted:std::max<std::size_t>(1,std::thread::hardware_concurrency());
+            if(!workers_wanted&&shader_safe_mode)workers=std::max<std::size_t>(1,std::thread::hardware_concurrency()/2); // ==== shader safety ==== the build before: half of them
             // ==== memory ==== (research/PERFORMANCE.md "Memory") with the pipeline cache missing (the first start after map.frag
             // changed) each of these workers is a driver compile of the whole map shader, ~0.6-0.9 GB: 14 at once took the game to
             // 11.0 GB private (RTX 4070 Ti SUPER, 64 s; 5 workers 8.0 GB / 120 s, 3 workers 6.6 GB / 152 s). As many as the free
@@ -11173,6 +11271,7 @@ VulkanRenderer::VulkanRenderer(NativeWindow window, std::uint32_t width, std::ui
 // for the process's end instead of waiting for the driver (27..46 s for a feature variant, ~70 s for a cold start-up compile: the
 // "frozen" close): the compile's threads use it until the host ends the process (end_process_if_compiles_left).
 VulkanRenderer::~VulkanRenderer() {
+    if (impl_ && game_closing()) impl_->shader_guard_drop(); // ==== shader safety ==== a close is no fault in the driver
     if (impl_ && game_closing() && impl_->compiling()) {
         std::cout << "SHUTDOWN renderer kept for the process's end: a map pipeline compile is still running\n";
         note_compiles_left_running();

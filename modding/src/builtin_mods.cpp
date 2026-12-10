@@ -362,7 +362,8 @@ public:
 // ==== Custom Logos ==== your own graphics in Edit Skater.
 //  * Turns on the Custom Logos picker (Edit Skater > Merchandise > Add Team Logo > Custom Logos). X deletes a graphic, Y toggles
 //    Unlimited scaling.
-//  * PNG, JPEG or MP4 files dropped on the game window while Edit Skater is open are added to Custom Logos.
+//  * PNG, JPEG, GIF or MP4 files dropped on the game window while Edit Skater is open are added to Custom Logos (a GIF or an MP4
+//    plays: on a logo, a deck, a hat, a tattoo; the grip shows its first frame).
 //  * Control Settings > Mouse Lock: click in the game to keep the cursor inside it (Alt+Tab releases it).
 class CustomLogos final : public Mod {
     bool mouse_lock_ = true;
@@ -390,13 +391,17 @@ public:
     }
     bool file_drop(const fs::path& path) override {
         const std::string ext = extension_of(path);
-        if (ext != "png" && ext != "jpg" && ext != "jpeg" && ext != "mp4") return false;
+        if (ext != "png" && ext != "jpg" && ext != "jpeg" && ext != "mp4" && ext != "gif") return false;
         if (!(game->host.cas_open && game->host.cas_open())) {
             say("open Edit Skater to add " + to_utf8(path) + " to Custom Logos");
             return true;
         }
-        if (!(game->host.cas_import_logo && game->host.cas_import_logo(path)))
-            say("could not add " + to_utf8(path) + " (a PNG / JPEG up to 4096 x 4096 and 32 MiB, an MP4 up to 128 MiB, at most 128 graphics)");
+        if (!(game->host.cas_import_logo && game->host.cas_import_logo(path))) {
+            // an AV1 / HEVC / VP9 video Windows has no decoder for says so (AV1 plays with the free AV1 Video Extension)
+            const auto problem = assets::local_cas_graphic_problem(path);
+            say("could not add " + to_utf8(path) + (problem.empty() ? " (a PNG / JPEG up to 4096 x 4096 and 32 MiB, a GIF or MP4 up to 128 MiB, at most 128 graphics)"
+                                                                     : ": " + problem));
+        }
         return true;
     }
 };
@@ -3253,9 +3258,10 @@ const std::vector<Entry>& entries() {
             "on the game (it is copied into the fonts folder) or put it in gamedata\\fonts, then pick a Body Font and a Title Font (the big "
             "headings) and the HUD and menu text sizes (50% to 150%) in Game Settings > Mods > Custom Font.",
             make_mod<CustomFont>);
-        add("custom-logos", "custom_logos", "Custom Logos", "1.0.0",
-            "Your own PNG, JPEG and MP4 graphics on shirts, decks and hats: drop them on the game while Edit Skater is open, then pick them "
-            "under Custom Logos. The pictures are tattoos too (Custom Tattoos). Also adds Control Settings > Mouse Lock.",
+        add("custom-logos", "custom_logos", "Custom Logos", "1.1.0",
+            "Your own PNG, JPEG, GIF and MP4 graphics on shirts, decks, hats and the grip: drop them on the game while Edit Skater is open, "
+            "then pick them under Custom Logos. GIFs and MP4s (H.264, or AV1 with Windows' AV1 Video Extension) play. The pictures are "
+            "tattoos too (Custom Tattoos), and other players online see them. Also adds Control Settings > Mouse Lock.",
             make_mod<CustomLogos>);
         add("graphics-overhaul", "graphics_overhaul", "Graphics Overhaul", "1.13.0",
             "Dynamic lighting and shadows, custom HDRI skies (drop an .hdr or .exr on the game), street lamps that light up at night, live "
