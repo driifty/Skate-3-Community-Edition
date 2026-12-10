@@ -5,7 +5,10 @@ SHADER SAFETY: LIBRARIES ON NVIDIA ONLY, A CRASH GUARD (2026-12-10, branch `ce-b
   local/cache while the device is made / map pipelines compile; a later start that finds one from a dead process writes
   local/cache/shader-safe-mode.txt (this GPU + driver): no libraries, half the threads at start-up, one for variants.
 - No log from the tester yet (GPU / driver unknown).
-- State: on the branch, not merged.
+- Checks: ctest 257/257; hidden DownTown start (safe mode off, libraries on, a close mid-compile left no guard); after a planted
+  dead-process guard: safe mode on, libraries off, 14 of 28 workers.
+- State: MERGED into CE main on the user's word ("Yes, merge + rebuild", then "no rebuild mb", 2026-12-10). Not pushed; playtest
+  not rebuilt.
 
 DEMOS: RENAME DEMO AFTER A SAVE (2026-12-09, branch `ce-bugs-dec09` at CE main 3d222ace; user: "after a demo is saved allow the user
   popup the text input thing to type where it has the default text that a demo gets set too and allow the user to change it ...
