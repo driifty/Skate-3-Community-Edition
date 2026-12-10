@@ -2265,8 +2265,15 @@ modifyibg wispps server".
   gains `#pictures+<names>`, so the puppet is built again as they come.
 - **Drawing.** `net-png:` references are pictures to `is_local_cas_graphic` everywhere; `load_local_cas_graphic` gives the first
   frame at its own size, `LocalCasVideo` plays the frames (`.gif` name: `is_local_cas_video`), so a received moving logo plays on
-  a shirt, hat or tattoo exactly as the sender's own does. A deck's or the grip's picture is not sent: another player's puppet
-  rides the shared board (CasLiveSkater: "a puppet rides the shared board"), so no game draws it; its line stays in the look.
+  a shirt, hat, tattoo or deck exactly as the sender's own does.
+- **Their own board** (user, same day: "Deck and grip pictures should be sent bro"). A puppet rode the shared stock board, so a
+  deck graphic or grip picture was never drawn for anyone. Now a created skater's look also builds the player's own board on
+  the look worker (`CasLiveSkater::board_for_puppet`: the look's SkateBoard / SkateTruck / SkateWheel parts and their banks, the
+  deck's graphic and the grip painted as `build()` gives the player's own; `marquee_board_model` makes the seven-body board, the
+  stock board's settings), swapped onto the puppet's board instance (skater instance + 1) in the same rebuild
+  (`DebugViewer::replace_extra_actors` takes a board on a board instance: board materials only, a body per vertex, the same seven
+  bodies by name). A puppet whose next look has no board of its own (a pro, a Skate 2 player, the stock skater) gets the stock
+  board again (the default skater's recipe, `online_looks::Slot::own_board`). Deck and grip pictures are sent like the rest.
 
 GIFs and AV1 (assets/local_cas_graphics.cpp, local_cas_video.cpp):
 - **GIF** (DESIGN): Custom Logos takes `.gif` (dropped on the window: builtin_mods CustomLogos::file_drop; listed, picked, deleted as
@@ -2290,6 +2297,10 @@ GIFs and AV1 (assets/local_cas_graphics.cpp, local_cas_video.cpp):
   ... drawn"), "CAS_GRAPHIC Arm loaded net-png:...gif", "video playing"; B's screenshots show the GIF as A's arm tattoo, its bars
   moving between shots 4 frames apart. A second run took all three "from this game's cache". ctest -E world_query_candidate
   256/256 (online_net: picture lines kept / dropped; griptape: moving pictures on the grip).
+- Board run (lookD: a PNG arm tattoo, a GIF deck graphic, an AV1 MP4 on the grip; A flipping in place, B spectating, 30 shots):
+  "ONLINE look for puppet 0 built: created skater + their own board", "CAS_GRAPHIC SkateBoard loaded net-png:...gif", "CAS_GRIP
+  graphic net-png:...gif net loaded", "1 puppet(s) swapped", "video playing" for the deck; the shots show the GIF's bars under
+  the deck mid-flip, the MP4's first frame on the grip and the player's own wheels.
 - NOT RUN: a GIF / MP4 dropped in Edit Skater and played on the player's own skater, by hand; an AV1 drop without the extension
   (the message); against the public server; an older build in the same game (it asks for the picture items and refuses them as
   not the pack item it expected: bandwidth only). The test tank top takes no logo (a retail item without i_decal), so a shirt logo

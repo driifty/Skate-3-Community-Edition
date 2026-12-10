@@ -652,9 +652,8 @@ inline std::vector<WornPicture> worn_pictures(std::string_view text) {
         if (!line.starts_with("stamp_png\t")) continue;
         const auto f = line_fields(line);
         if (f.size() != 10 || !f[8].starts_with(assets::local_cas_graphic_prefix) || !assets::is_local_cas_graphic(f[8])) continue;
-        // (not the deck's or the grip's: another player's puppet rides the shared board, CasLiveSkater "a puppet rides the shared
-        // board", so no game would draw them; the line stays in the look for when it does)
-        if (f[1] == "SkateBoard" || f[1] == "GripGraphic") continue;
+        // (the deck's and the grip's too, user 2026-12-10: "Deck and grip pictures should be sent bro": a receiver draws the player's
+        // own board, CasLiveSkater::board_for_puppet)
         WornPicture p{picture_key(f[8], f[9]), std::string(f[8]), std::string(f[9])};
         if (std::none_of(out.begin(), out.end(), [&](const WornPicture& o) { return o.key == p.key; })) out.push_back(std::move(p));
     }

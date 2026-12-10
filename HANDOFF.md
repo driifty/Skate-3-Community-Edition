@@ -6,14 +6,16 @@ CUSTOM PICTURES BETWEEN PLAYERS; GIF AND AV1 ON EVERY CUSTOM PICTURE (2026-12-10
   pictures (Custom Logos on clothes, hats, tattoos) go as items slot CustomPicture, key 0xCE63.. from the line (online_items.hpp
   worn_pictures / make_picture_item / picture_frames); a moving one as up to 6 pages of frames. checked_profile_text keeps valid
   stamp_png lines; the receiver draws them as net-png:<hash>.png/.gif from memory (assets::set_streamed_cas_graphic) via
-  online_pictures_text, never a file the look names; the look key gains #pictures. Deck / grip pictures are not sent (puppets
-  ride the shared board).
+  online_pictures_text, never a file the look names; the look key gains #pictures. Deck and grip pictures too: a puppet now rides
+  the player's own board (CasLiveSkater::board_for_puppet + marquee_board_model, swapped onto its board instance; the stock board
+  again for a look without one).
 - GIF: Custom Logos takes .gif (WIC GifReader with frame disposal and delays, assets/local_cas_video.cpp), played like an MP4.
   AV1 MP4s decode through Media Foundation with Windows' AV1 Video Extension; without it the drop message names the codec
   (local_cas_graphic_problem). Tattoos and the grip no longer refuse moving pictures (the grip and a zone's extra tattoos show
   the first frame). Custom Logos 1.1.0.
 - Checks: two hidden clients on the local 0.3.7 server (pictures_e2e.ps1): a PNG, a GIF (48 frames) and an AV1 MP4 (72 frames)
-  sent, received, checked, drawn; B's screenshots show A's GIF arm tattoo moving; a second run from the cache. ctest
+  sent, received, checked, drawn; B's screenshots show A's GIF arm tattoo moving, A's own board with the GIF under the deck and the
+  MP4's first frame on the grip; a second run from the cache. ctest
   -E world_query_candidate 256/256. NOT RUN: a GIF / MP4 dropped and worn by hand, the public server, an older build alongside.
 - State: committed on `online-sync`, not merged, not pushed.
 

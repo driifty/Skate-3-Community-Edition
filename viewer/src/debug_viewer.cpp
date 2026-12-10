@@ -2131,9 +2131,19 @@ struct DebugViewer::Impl {
     bool replace_extra_actors(std::vector<DebugViewer::ActorSwap> swaps) {
         if (swaps.empty()) return true;
         if (!live_map || !live_board || !character || !live_character_source || extra_bundle_sources.empty() || !renderer) return false;
+        // ==== custom pictures online ==== (2026-12-10) a board instance takes a board: board materials only, one body a vertex, the
+        // same seven bodies by name (marquee_board_model's, as the stock board's); a skater instance a skater without board geometry
+        const auto board_bundle = [](const assets::SkaterModel& m) {
+            return !m.materials.empty() && m.rigid_bodies.size() == m.vertices.size() &&
+                   std::all_of(m.materials.begin(), m.materials.end(), [](const auto& x) { return x.name.starts_with("Retail_Skate"); });
+        };
         for (const auto& swap : swaps) {
             if (swap.instance >= extra_actors.size() || !swap.model.skin || swap.model.vertices.empty()) return false;
-            if (!extra_actors[swap.instance].model->skin) return false; // a board instance stays a board
+            const auto& current = *extra_actors[swap.instance].model;
+            if (!current.skin || board_bundle(current)) { // a board instance stays a board
+                if (!current.skin || !board_bundle(swap.model) || swap.model.skin->joint_names != current.skin->joint_names) return false;
+                continue;
+            }
             for (const auto& m : swap.model.materials)
                 if (m.name.starts_with("Retail_Skate")) return false;
         }

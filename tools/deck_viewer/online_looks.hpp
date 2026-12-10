@@ -46,6 +46,11 @@ struct Built {
     std::string what;                      // for the log
     std::optional<skate3::assets::SkaterModel> model;
     std::vector<skate3::assets::MaterialMap> maps;
+    // ==== custom pictures online ==== the player's own board (a created skater's: its deck, trucks, wheels, graphic and grip), or the
+    // stock board again (`board_stock`) for a puppet whose last look had its own; none: the board instance stays as it is
+    std::optional<skate3::assets::SkaterModel> board;
+    std::vector<skate3::assets::MaterialMap> board_maps;
+    bool board_stock = false;
     std::string error;
     double ms = 0.0;
 };
@@ -53,6 +58,7 @@ struct Built {
 struct Slot {
     std::string shown;                     // the look key of the bundle the instance holds
     std::uint64_t user = 0, serial = 0;    // the player on it and the recipe it was last taken up for
+    bool own_board = false;                // ==== custom pictures online ==== its board instance holds a player's own board
     bool settled = true;                   // nothing in work for it: the puppet may be drawn
     double since = 0.0;                    // when the player took the slot / the recipe was taken up
 };

@@ -22657,7 +22657,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                             if(!online_text_now.empty())online_text_now=online_pictures_text(online_text_now,online,view.user_id); // ==== custom pictures online ====
                             if(!online_text_now.empty()&&!online_custom_meshes()) // ==== full characters ==== Custom Meshes off: the game's version of mesh items
                                 if(const auto db=online_items_state().db?online_items_state().db:cas_live_skater().db())online_text_now=online_without_meshes(online_text_now,*db);
+                            // ==== custom pictures online ==== the board: the player's own with a created skater's look, the stock one again for
+                            // a puppet whose last look had its own (the default skater's recipe, as default_board builds it)
+                            const auto online_board_settings=stock_board_settings(options.game_big_dir);
+                            const bool online_revert_board=online_slot.own_board&&online_text_now.empty();
+                            const std::string online_default_text=online_revert_board?default_recipe_text(options.game_big_dir).value_or(std::string()):std::string();
                             online_look_board.start(std::async(std::launch::async,[online_puppet=view.puppet,online_user=view.user_id,online_serial=view.look_serial,online_key,online_text=std::move(online_text_now),
+                                    online_board_settings,online_default_text,
                                     online_character_id,online_character=std::move(online_character),
                                     online_pro,online_s2,online_s2_look=std::move(online_s2_look),online_items_db=online_items_state().db,big=options.game_big_dir,online_banks,material=shared_material_maps,native=shared_native_maps,anim=anim_assets,v=&viewer]{
                                 online_looks::Built out;out.puppet=online_puppet;out.user=online_user;out.serial=online_serial;out.key=online_key;
@@ -22701,6 +22707,17 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                         const auto& pres=presentation_skeleton(anim);
                                         skin->joint_parents=helpers::presentation_skin_parents(skin->joint_names,skin->joint_parents,pres.names,pres.parents,nullptr);}
                                 }
+                                // ==== custom pictures online ==== (user 2026-12-10: "Deck and grip pictures should be sent bro") the player's own
+                                // board, made as a marquee pro's is (its parts on the seven bodies, its banks: the deck graphic and the grip their
+                                // game sent, online_pictures_text), or the stock board again (online_default_text)
+                                if(out.model&&online_board_settings&&(!online_text.empty()||!online_default_text.empty()))try{
+                                    const bool own=!online_text.empty();
+                                    auto board=cas_live_skater().board_for_puppet(viewer::host::CasLiveSkater::parse(own?online_text:online_default_text),own?online_items_db:nullptr);
+                                    out.board=viewer::host::marquee_board_model(board.parts.parts,board.parts.albedo,*online_board_settings);
+                                    out.board_maps=std::move(board.maps);
+                                    out.board_stock=!own;
+                                    out.what+=own?" + their own board":" + the stock board";
+                                }catch(const std::exception& e){out.board.reset();out.board_maps.clear();out.error+=(out.error.empty()?"":"; ")+std::string("board: ")+e.what();}
                                 out.ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();return out;}));
                         }
                         if(auto online_built=online_look_board.take()){
@@ -22719,6 +22736,9 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                                 auto& online_slot=online_look_board.slot(static_cast<std::size_t>(online_ready.puppet));
                                 if(online_slot.user!=online_ready.user||online_slot.serial!=online_ready.serial)continue; // overtaken while it waited
                                 online_swaps.push_back({online_first+2*static_cast<std::size_t>(online_ready.puppet),std::move(*online_ready.model),std::move(online_ready.maps)});
+                                if(online_ready.board){ // ==== custom pictures online ==== its board instance (the skater's + 1)
+                                    online_swaps.push_back({online_first+2*static_cast<std::size_t>(online_ready.puppet)+1,std::move(*online_ready.board),std::move(online_ready.board_maps)});
+                                    online_slot.own_board=!online_ready.board_stock;}
                                 online_swapped.emplace_back(online_ready.puppet,online_ready.shown);
                             }
                             online_look_board.ready().clear();
