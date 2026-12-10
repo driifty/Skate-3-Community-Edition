@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Smokey's comp menu sessions -> a Custom Challenges pack (research/modding/CUSTOM_CHALLENGES.md).
+"""Smokey's comp menu sessions -> a Custom Challenges pack of Spot Battles (research/modding/CUSTOM_CHALLENGES.md).
 
 The comp menu (S3Native, by Smokey and Wispp) ran custom 1-Ups on retail Skate 3 by writing over Joey Brezinski's 1-Up in Party Play:
 a district (0x340DB75D0), a turn time (0x33098B858), a start-locator record (0x3018DE570: two hashes and the locator's name) and three
 spawns (28 bytes each: the locator's forward row (x, y, z, 0) then its position) at the 1-Up's attempt spot and its two waiting spots
 (the third always equals the second). This reads its source (Program.cs: the 1-Up Replacer's and Round Loader's cases; Values.cs:
-the menu's lists and their order) and writes the sessions as a challenges.json the game reads: each a 1-Up with its world, turn time,
-start and waiting spot (position, heading = atan2 of the forward row's x and z, degrees).
+the menu's lists and their order) and writes the sessions as a challenges.json the game reads: each a Spot Battle with its world, turn
+time, start and waiting spot (position, heading = atan2 of the forward row's x and z, degrees) and "area": "anywhere" (a 1-Up has no
+spot: a line scores wherever it is landed, as it did in the menu's 1-Up).
+
+User, 2026-12-10: "all the round loading ones can go like hawaii round 1/2/3/4/5 ... all the 1 round 1ups needs changing into normal
+spot battles ... and all the ones that are like rio ... that are skate it maps we dont have in ours": the Round Loader's rounds and the
+Skate It pages are left out, the titles lose their "1-Up" (the ids too). Then: "all skate 2 official spots including vert can go they
+are in our build now": the Skate 2 Official and Skate 2 Official Vert pages are left out too (Skate 2's own spots are in Party Play).
 
     python tools/comp_sessions/import_comp_menu.py <S3Native folder> assets/mods/smokeys-challenges/mod/challenges.json
 """
@@ -18,20 +24,12 @@ import struct
 import sys
 from pathlib import Path
 
-# The menu's pages in its order (Program.cs "1-Up Replacer" default page, then the Round Loader's), the Values.OneUpCategories key of each.
+# The 1-Up Replacer's pages in the menu's order (left out: its Skate It pages, Skate It's maps are not in the game; its Skate 2
+# Official and Official Vert pages, Skate 2's own spots are the game's Party Play games; the Round Loader's rounds of the retail
+# 1-Ups), the Values.OneUpCategories key of each and the ids' prefix.
 REPLACER = [
-    ("Skate 2 Official 1-Ups", "SkateTwo", "s2"), ("Skate 2 Official Vert 1-Ups", "SkateTwoVert", "s2v"),
-    ("Skate It Official 1-Ups", "SkateIt", "si"), ("Skate It Official Vert 1-Ups", "SkateItVert", "siv"),
-    ("Skate 2 Custom 1-Ups", "SkateTwoCustom", "s2c"), ("Skate It Custom 1-Ups", "SkateItCustom", "sic"),
-    ("Skate 3 Custom 1-Ups", "SkateThree", "s3c"), ("Skate 2 Custom Vert 1-Ups", "SkateTwoCustomVert", "s2cv"),
-    ("Skate It Custom Vert 1-Ups", "SkateItCustomVert", "sicv"), ("Skate 3 Custom Vert 1-Ups", "SkateThreeVert", "s3cv"),
-]
-ROUND_LOADER = [  # (the retail 1-Up, its category) in the menu's order
-    ("Aletown 1-Up", "Ale"), ("Art it Up", "Art"), ("Battle of Haystings", "Battle"), ("Benny Fairfax - 1-Up", "Benny"),
-    ("Black Box 1-Up", "Black"), ("Chan Center 1-Up", "ChanCenter"), ("Chris Cole - 1-Up", "Cole"), ("Hawaii Five Up", "Hawaii"),
-    ("Joey Brezinski - 1-Up", "Joey"), ("John Cardiel - 1-Up", "John"), ("Library 1-Up", "Library"), ("Maloof NY 1UP", "Maloof"),
-    ("Observe This!", "Observe"), ("Park 'N Play 1-Up", "Park"), ("Quarry Cacciatore", "Quarry"), ("Sanatori-Up", "Sanatori"),
-    ("Spillage 1-Up", "Spillage"), ("To The Streets", "Street"), ("Tresoutta 1-Up", "Tresoutta"),
+    ("Skate 2 Custom Spots", "SkateTwoCustom", "s2c"), ("Skate 3 Custom Spots", "SkateThree", "s3c"),
+    ("Skate 2 Custom Vert Spots", "SkateTwoCustomVert", "s2cv"), ("Skate 3 Custom Vert Spots", "SkateThreeVert", "s3cv"),
 ]
 # The comp menu's districts as the game's worlds: Skate 2's San Vanelona and its DLC packs' streams (assets/skate2_world.hpp).
 DISTRICTS = {"DIST_NewSanVan": "SanVanelona", "DIST_Center": "DLC_Community_Center", "DIST_School": "DLC_School",
@@ -48,6 +46,11 @@ LOCATOR_WORLDS = {"Z_UN_CampusStart": "DIST_University", "Z_DT_Mall": "DIST_Down
 
 def slug(text: str) -> str:
     return re.sub(r"_+", "_", re.sub(r"[^a-z0-9]+", "_", text.lower())).strip("_")
+
+
+def spot_title(name: str) -> str:
+    """The menu's name without its "1-Up" ("Alphabet 1-Up" -> "Alphabet")."""
+    return re.sub(r"\s*1-Up$", "", name).strip() or name
 
 
 def read_lists(values: str) -> dict[str, list[str]]:
@@ -103,9 +106,10 @@ def challenge(id_: str, title: str, case: dict) -> dict:
         raise ValueError(f"{title}: no world for {case['district']} / {case['locator']}")
     start, wait = case["spawns"][0], case["spawns"][1] or case["spawns"][0]
     start_heading = heading(start, 0.0)
-    return {"id": id_, "title": title, "type": "1up", "world": world, "time_limit": case["time"],
+    return {"id": id_, "title": title, "type": "spot_battle", "world": world, "time_limit": case["time"],
             "start": {"position": [round(v, 3) for v in start[4:7]], "heading": start_heading},
-            "wait": {"position": [round(v, 3) for v in wait[4:7]], "heading": heading(wait, start_heading)}}
+            "wait": {"position": [round(v, 3) for v in wait[4:7]], "heading": heading(wait, start_heading)},
+            "area": "anywhere"}
 
 
 def main() -> int:
@@ -124,27 +128,16 @@ def main() -> int:
             if case is None:
                 skipped.append(f"{title}: {name}")
                 continue
-            id_ = f"{short}_{slug(name)}"
+            spot = spot_title(name)
+            id_ = f"{short}_{slug(spot)}"
             assert id_ not in ids, id_
             ids.add(id_)
-            items.append(challenge(id_, name, case))
+            items.append(challenge(id_, spot, case))
         if items:
             groups.append({"title": title, "challenges": items})
-    rounds = []
-    for one_up, key in ROUND_LOADER:
-        for name in lists.get(key, []):
-            case = find(key, name)
-            if case is None:
-                skipped.append(f"Round Loader: {name}")
-                continue
-            id_ = f"round_{slug(name)}"
-            assert id_ not in ids, id_
-            ids.add(id_)
-            rounds.append(challenge(id_, name, case))
-    groups.append({"title": "Round Loader", "challenges": rounds})
     doc = {"format": 1,
-           "about": "The comp menu's 1-Up sessions (S3Native by Smokey and Wispp; sessions by the Skate 3 comp community), "
-                    "imported by tools/comp_sessions/import_comp_menu.py.",
+           "about": "The comp menu's 1-Up sessions as Spot Battles (S3Native by Smokey and Wispp; sessions by the Skate 3 comp "
+                    "community), imported by tools/comp_sessions/import_comp_menu.py.",
            "groups": groups}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")

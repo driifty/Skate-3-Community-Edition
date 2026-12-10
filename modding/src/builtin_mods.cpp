@@ -3250,7 +3250,7 @@ const std::vector<Entry>& entries() {
             make_mod<CleanReplays>);
         add("custom-challenges", "custom_challenges", "Custom Challenges", "1.0.0",
             "The challenges of the challenge packs you install (a challenges .sce in the launcher, e.g. Smokey's Challenges: the comp menu's "
-            "1-Up sessions by Smokey and Wispp): in SinglePlayer > Party Play, each pack's games under its name, played on the game's own "
+            "sessions by Smokey and Wispp): in SinglePlayer > Party Play, each pack's games under its name, played on the game's own "
             "rules at their spots with their turn times. Off: Party Play lists only the game's own challenges.",
             make_mod<CustomChallenges>);
         add("custom-font", "custom_font", "Custom Font", "1.0.0",
@@ -3310,7 +3310,7 @@ const std::vector<Entry>& entries() {
         static const std::map<std::string_view, std::string_view> summaries{
             {"christmas", "Christmas trees and strings of hanging lights around the world, from the Christmas pack."},
             {"clean-replays", "Hides the Show LS prompt while the replay controls are hidden."},
-            {"custom-challenges", "The challenge packs' games in Party Play (Smokey's Challenges: the comp menu's 1-Up sessions)."},
+            {"custom-challenges", "The challenge packs' games in Party Play (Smokey's Challenges: the comp menu's sessions as Spot Battles)."},
             {"custom-font", "Any font for the game's text, a title font, and the HUD and menu text sizes."},
             {"custom-logos", "Your own pictures and videos on shirts, decks and hats in Edit Skater."},
             {"graphics-overhaul", "Dynamic lighting and shadows, your own HDRI skies, street lamps at night, fog and bloom."},
