@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // ==== custom challenges ==== challenge_packs.hpp: a pack's challenges.json (what is read, what is left out and why), the folders a game
-// reads packs from, ids two packs share, a spot as a locator, and the Smokey's Challenges pack the build makes (its 179 sessions).
+// reads packs from, ids two packs share, a spot as a locator, and the Smokey's Challenges pack the build makes (its 116 Spot Battles).
 // Usage: skate3_challenge_packs_tests [assets/mods/smokeys-challenges]   (exit 0 when every check holds; prints "ALL PASSED")
 #include "challenge_packs.hpp"
 
@@ -32,7 +32,10 @@ const char* kDoc = R"({"format": 1, "groups": [
     {"id": "no_world", "title": "No World", "start": {"position": [0, 0, 0]}},
     {"id": "no_start", "title": "No Start", "world": "DIST_University"},
     {"id": "race", "title": "Race", "type": "race", "world": "DIST_University", "start": {"position": [0, 0, 0]}},
-    {"id": "spot", "title": "Spot", "type": "spot_battle", "world": "DIST_DownTown", "time_limit": 9000, "start": {"position": [0, 0, 0]}}
+    {"id": "spot", "title": "Spot", "type": "spot_battle", "world": "DIST_DownTown", "time_limit": 9000, "start": {"position": [0, 0, 0]},
+     "area": "anywhere"},
+    {"id": "boxed", "type": "skate", "world": "DIST_DownTown", "area": [4, 3, 5], "start": {"position": [0, 0, 0]}},
+    {"id": "bad_area", "type": "spot_battle", "world": "DIST_DownTown", "area": "huge", "start": {"position": [0, 0, 0]}}
   ]},
   {"challenges": [{"id": "untitled_group", "world": "DIST_University", "start": {"position": [0, 0, 0]}}]}
 ]})";
@@ -44,9 +47,11 @@ int main(int argc, char** argv) {
         const auto list = cp::parse(kDoc, "Pack", problems);
         std::map<std::string, const cp::Challenge*> by;
         for (const auto& c : list) by[c.id] = &c;
-        check(list.size() == 4 && by.count("cc_car_park") && by.count("cc_no_wait") && by.count("cc_spot") && by.count("cc_untitled_group"),
-              "the four playable entries are read, their ids prefixed cc_");
-        check(problems.size() == 5, "five entries are left out, each with a reason (bad id, id twice, no world, no start, not a Party Play type)");
+        check(list.size() == 5 && by.count("cc_car_park") && by.count("cc_no_wait") && by.count("cc_spot") && by.count("cc_boxed") &&
+                  by.count("cc_untitled_group"),
+              "the five playable entries are read, their ids prefixed cc_");
+        check(problems.size() == 6,
+              "six entries are left out, each with a reason (bad id, id twice, no world, no start, not a Party Play type, an area it cannot read)");
         const auto& cpk = *by["cc_car_park"];
         check(cpk.type == 32 && cpk.title == "Car Park 1-Up" && cpk.world == "DIST_University" && cpk.group == "Pack: Street" &&
                   cpk.time_limit && *cpk.time_limit == 15.0 && near(cpk.start.position[0], 276.369f) && near(cpk.start.heading, 90.f) &&
@@ -57,6 +62,9 @@ int main(int argc, char** argv) {
               "no type = a 1-Up; no turn time = the retail one; no waiting spot = the start");
         check(by["cc_spot"]->type == 53 && by["cc_spot"]->time_limit && *by["cc_spot"]->time_limit == 99.0 * 60.0 + 59.0,
               "spot_battle is a Spot Battle (53); a turn time is held to 99:59");
+        check(by["cc_spot"]->area_half == cp::kAnywhere && by["cc_boxed"]->area_half == std::array<float, 3>{4.f, 3.f, 5.f} &&
+                  by["cc_car_park"]->area_half == std::array<float, 3>{8.f, 6.f, 8.f},
+              "area: \"anywhere\" is wider than any world, [x, y, z] its half sizes, none the 16 x 12 x 16 m box");
         check(by["cc_untitled_group"]->group == "Pack" && by["cc_untitled_group"]->title == "untitled_group",
               "a group without a title is listed under the pack's name; a challenge without a title by its id");
         std::vector<std::string> bad;
@@ -98,16 +106,17 @@ int main(int argc, char** argv) {
     if (argc > 1) { // ---- the Smokey's Challenges pack ----
         std::string problem;
         const auto pack = cp::read(argv[1], problem);
-        std::size_t s2 = 0, rounds = 0;
+        std::size_t s2 = 0, gone = 0;
         if (pack)
             for (const auto& c : pack->challenges) {
                 if (c.world == "SanVanelona" || (c.world.starts_with("DLC_") && c.world != "DLC_DW_MegaCompund")) ++s2;
-                if (c.group == "Smokey's Challenges: Round Loader") ++rounds;
+                if (c.group.find("Round Loader") != std::string::npos || c.group.find("Skate It") != std::string::npos || c.title.ends_with("1-Up")) ++gone;
             }
-        check(pack && problem.empty() && pack->name == "Smokey's Challenges" && pack->challenges.size() == 179 && pack->problems.empty() &&
-                  std::all_of(pack->challenges.begin(), pack->challenges.end(), [](const cp::Challenge& c) { return c.type == 32 && c.time_limit; }),
-              "Smokey's Challenges: 179 1-Ups, each with its turn time, nothing left out");
-        check(s2 == 72 && rounds == 61, "72 of them in Skate 2's worlds (San Vanelona and its DLC packs), 61 Round Loader rounds");
+        check(pack && problem.empty() && pack->name == "Smokey's Challenges" && pack->challenges.size() == 116 && pack->problems.empty() &&
+                  std::all_of(pack->challenges.begin(), pack->challenges.end(),
+                              [](const cp::Challenge& c) { return c.type == 53 && c.time_limit && c.area_half == cp::kAnywhere; }),
+              "Smokey's Challenges: 116 Spot Battles, each with its turn time, scored anywhere, nothing left out");
+        check(s2 == 72 && gone == 0, "72 of them in Skate 2's worlds (San Vanelona and its DLC packs); no Round Loader round, no Skate It map, no \"1-Up\" title");
     }
     std::printf(failures ? "%d FAILED\n" : "ALL PASSED\n", failures);
     return failures ? 1 : 0;

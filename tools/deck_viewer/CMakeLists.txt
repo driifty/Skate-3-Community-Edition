@@ -138,7 +138,7 @@ add_custom_command(
 add_custom_target(skate3_christmas_pack DEPENDS "${CMAKE_BINARY_DIR}/Christmas.sce")
 add_dependencies(skate3_deck_viewer skate3_christmas_pack)
 # ==== custom challenges ==== The Smokey's Challenges pack (research/modding/CUSTOM_CHALLENGES.md, docs/MODDING.md "Custom Challenges"): a plain
-# .sce mod (type "challenges") with the comp menu's 1-Up sessions (assets/mods/smokeys-challenges/mod/challenges.json, made by
+# .sce mod (type "challenges") with the comp menu's sessions as Spot Battles (assets/mods/smokeys-challenges/mod/challenges.json, made by
 # tools/comp_sessions/import_comp_menu.py). Zipped to ${CMAKE_BINARY_DIR}/Smokeys Challenges.sce and copied beside the exe
 # (challenges\smokeys-challenges, which a run without --challenges-dir reads), as the Christmas pack.
 set(_smokeys_challenges_pack "${CMAKE_BINARY_DIR}/smokeys_challenges_pack")
@@ -343,7 +343,7 @@ target_link_libraries(skate3_other_settings_tests PRIVATE skate3_assets)
 add_test(NAME other_settings COMMAND skate3_other_settings_tests)
 # ==== Party Play setup ==== the one settings page after the Challenge Map pick (assets party_play_setup.hpp): rows, cursor, limits,
 # Start, Better Party Play's saved keys, the picks kept for Change Settings.
-# ==== custom challenges ==== challenge_packs.hpp: the packs' challenges.json, their folders, and the Smokey's Challenges pack's 179 sessions
+# ==== custom challenges ==== challenge_packs.hpp: the packs' challenges.json, their folders, and the Smokey's Challenges pack's 116 sessions
 add_executable(skate3_challenge_packs_tests challenge_packs_tests.cpp)
 target_compile_features(skate3_challenge_packs_tests PRIVATE cxx_std_20)
 target_link_libraries(skate3_challenge_packs_tests PRIVATE skate3_replay_studio skate3_assets)

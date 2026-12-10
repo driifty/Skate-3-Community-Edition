@@ -3,7 +3,7 @@ made a mod where custom session mods were a thing ... add them as a optional mod
 challenges into the game").
 
 A plain package (no encryption) with its challenges in mod/challenges.json (format 1: groups of challenges, each a type, a world, a turn
-time, a start and a waiting spot; the Smokey's Challenges pack holds the comp menu's 1-Up sessions). The game reads every pack in
+time, a start and a waiting spot; the Smokey's Challenges pack holds the comp menu's sessions as Spot Battles). The game reads every pack in
 `gamedata\\challenges\\<mod>` (tools/deck_viewer/challenge_packs.hpp; the game's playtest layout passes the folder as --challenges-dir)
 and lists their games in Party Play while its Custom Challenges mod is on. At every launch the launcher makes the packs it manages
 there equal to the active profile's enabled `challenges` mods, as it does for the Weather and Christmas packs (backend/cosmetics.py

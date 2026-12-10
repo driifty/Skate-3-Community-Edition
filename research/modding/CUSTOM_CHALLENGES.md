@@ -24,9 +24,23 @@ deck heading -62.3: the row's pitch). Some copied rows are the locator's up row 
 whatever heading the row gives, as the game did (zero = 0 degrees); a few are garbage (1.2e26), and take the start's heading.
 
 `tools/comp_sessions/import_comp_menu.py` reads Program.cs (the cases) and Values.cs (the menu's lists and order) and writes
-`assets/mods/smokeys-challenges/mod/challenges.json`: 118 1-Up Replacer sessions (Super Eight 1-Up is in the menu but has no case) and 61
-Round Loader rounds. Worlds: the district (Skate 2's map and DLC worlds by stream), else the locator's world (the global_locators folder
-that holds it, or the retail 1-Ups' worlds from `challenge_lab --challenges`).
+`assets/mods/smokeys-challenges/mod/challenges.json`. Worlds: the district (Skate 2's map and DLC worlds by stream), else the locator's
+world (the global_locators folder that holds it, or the retail 1-Ups' worlds from `challenge_lab --challenges`).
+
+### The clean-up (2026-12-10, pack 1.1.0)
+
+User: "all the round loading ones can go like hawaii round 1/2/3/4/5 can go and etc / all the 1 round 1ups needs changing into normal
+spot battles / and all the ones that are like rio ... that are skate it maps we dont have in ours".
+
+- Left out: the Round Loader's 61 rounds (the retail 1-Ups' rounds one at a time) and the Skate It pages (Rio Riot Street, Rio Riot Mega:
+  Skate It's Rio is not in the game; the menu put them at Black Box's locator). Pack 1.0.0 had 179 (118 sessions + 61 rounds).
+- The 116 sessions left (Super Eight 1-Up is in the menu but has no case) are Spot Battles (`"type": "spot_battle"`) with the 1-Up's turn
+  time as the turn's TimeLimit. Titles and ids lose "1-Up" (`s2_alphabet`, "Alphabet"), the groups are "... Spots".
+- A 1-Up has no spot (`1up_sequence_anywhere`), and a Spot Battle's line scores only when it touches the SpotVolumes (research/PARTY_PLAY.md
+  31), with ChallengeBoundary out of bounds: the pack's default 16 x 12 x 16 m box round the start would leave most sessions' lines
+  (pushes to a megaramp, Mega Marathon's 600 s) unscored or out of bounds. So the format has `"area"`: `"anywhere"` (a box of 20 x 10 x
+  20 km half sizes round the start: every volume the record names, so a line scores wherever it lands and nothing is out of bounds, as
+  in the 1-Up) or `[x, y, z]` half sizes; the importer writes `"anywhere"` for every session.
 
 ## In the game
 
@@ -60,7 +74,8 @@ a fixed 16 x 12 x 16 m box round the start for now (a size field would be the ed
 ## Checks
 
 - `challenge_packs` (tools/deck_viewer/challenge_packs_tests.cpp): the format's rules, the folders, shared ids, the locator rows, and
-  the Smokey's Challenges pack (179 1-Ups with turn times, 72 in Skate 2's worlds, 61 rounds).
+  the Smokey's Challenges pack (116 Spot Battles with turn times, scored anywhere, 72 in Skate 2's worlds; no round, no Skate It map, no
+  "1-Up" title), the "area" field.
 - launcher `tests/test_challenges.py`.
 - `mods_builtin`: thirteen built-in mods, Custom Challenges among them.
 - Hidden Party Play runs (`--party-play cc_<id>:player,mike_carroll` on the session's map): Mini-Mega Redux in New San Van runs on the

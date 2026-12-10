@@ -14,7 +14,7 @@ carry over.
 | --- | --- | --- | --- |
 | Christmas | `christmas` | `christmas` | Christmas trees and strings of hanging lights around the world, from the Christmas pack (`Christmas.sce`): its models and where each decoration stands. On or off. See [Christmas](#christmas). |
 | Clean Replays | `clean-replays` | `clean_replays` | Hides the Show LS prompt and the optional FPS counter while the replay controls are hidden. Click the left stick again to show the controls. |
-| Custom Challenges | `custom-challenges` | `custom_challenges` | The challenges of the challenge packs you install (a `challenges` .sce in the launcher, e.g. `Smokeys Challenges.sce`: the comp menu's 1-Up sessions by Smokey and Wispp) in SinglePlayer > Party Play, each pack's games under its name, played on the game's own rules at their spots with their turn times. Off: Party Play lists only the game's own challenges. See [Custom Challenges](#custom-challenges). |
+| Custom Challenges | `custom-challenges` | `custom_challenges` | The challenges of the challenge packs you install (a `challenges` .sce in the launcher, e.g. `Smokeys Challenges.sce`: the comp menu's sessions by Smokey and Wispp) in SinglePlayer > Party Play, each pack's games under its name, played on the game's own rules at their spots with their turn times. Off: Party Play lists only the game's own challenges. See [Custom Challenges](#custom-challenges). |
 | Custom Font | `custom-font` | `custom_font` | Any font for the game's text: menus, the HUD, popups and the names over skaters. Drop a `.ttf`, `.otf`, `.ttc`, `.otc`, `.woff` or `.woff2` file on the game window (it is copied into the fonts folder and becomes the body font) or put it in `gamedata\fonts`. Its page picks a Body Font, a Title Font (the big headings: Same as Body, Game Font or another font) and the HUD and menu text sizes (50 % to 150 %). With the Game Font and 100 % it changes nothing. See [Custom Font](#custom-font). |
 | Custom Logos | `custom-logos` | `custom_logos` | Your own PNG, JPEG, GIF and MP4 graphics in Edit Skater (Merchandise > Add Team Logo > Custom Logos): drop them on the game window while Edit Skater is open. GIFs and MP4s play (an AV1 MP4 needs Windows' free AV1 Video Extension); the grip and a zone's extra tattoos show their first frame. The pictures are also tattoos (Body Modification > Upper / Lower Body Tattoo > Custom Tattoos; a picture dropped there opens that list), and other Community Edition players online see them on your clothes, tattoos, deck and grip (sent as custom items; other players ride their own board). Adds Control Settings > Mouse Lock. |
 | Graphics Overhaul | `graphics-overhaul` | `graphics_overhaul` | Dynamic lighting and shadows, live reflections (with a real sea at the harbours: waves, sun glitter, foam along the walls and round the pilings, light rippling on the pier's underside), skin that scatters light, challenge arrows as glowing neon tubes, custom HDRI skies (drop an `.hdr` or `.exr` on the window), street lamps that light up at night with a lamp and spotlight editor, fog and light bloom. Its Water page can turn its water off entirely (Water Shader) for the game's own. |
@@ -795,16 +795,17 @@ nothing.
 ## Custom Challenges
 
 Game Settings > Mods > Custom Challenges (`custom-challenges`, on by default; without a challenge pack it changes nothing). Each installed
-challenge pack's games are in SinglePlayer > Party Play, in their event's list (the 1-Ups in 1-Up) under the pack's group headings
-("Smokey's Challenges: Skate 3 Custom 1-Ups" ...), and the Game row's filter sorts them by world (Skate 2's worlds or Skate 3's). Picking one
+challenge pack's games are in SinglePlayer > Party Play, in their event's list (the Spot Battles in Spot Battle) under the pack's group
+headings ("Smokey's Challenges: Skate 3 Custom Spots" ...), and the Game row's filter sorts them by world (Skate 2's worlds or Skate 3's). Picking one
 travels to its world at its spot; the game is the game's own of its kind (its rules, scoring and HUD) with the pack's spot for every
 round, the pack's waiting spot for the players not skating, and the pack's turn time. The mod's page lists the installed packs.
 
 **Smokey's Challenges** (`Smokeys Challenges.sce`) is the comp menu's sessions (S3Native by Smokey and Wispp; the sessions are the Skate 3 comp
-community's): its 1-Up Replacer's 118 sessions (Skate 2 Official, Skate 2 Official Vert, Skate It Official, Skate 2 Custom, Skate 3
-Custom, Skate 2 Custom Vert and Skate 3 Custom Vert 1-Ups) and its Round Loader's 61 rounds of the retail 1-Ups, each a 1-Up at its spot
-with its turn time. The Skate 2 sessions need your Skate 2 game files and its DLC worlds (the launcher's settings); the Danny Way,
-Sanitarium, Maloof NYC and Art Gallery rounds need those Skate 3 packs.
+community's): its 1-Up Replacer's 116 sessions (Skate 2 Official, Skate 2 Official Vert, Skate 2 Custom, Skate 3 Custom, Skate 2
+Custom Vert and Skate 3 Custom Vert), each a Spot Battle at its spot with its turn time, scored wherever a line is landed (they were 1-Ups,
+which have no spot). Its Skate It sessions (Skate It's maps are not in the game) and its Round Loader's rounds of the retail 1-Ups are left
+out. The Skate 2 sessions need your Skate 2 game files and its DLC worlds (the launcher's settings); the Danny Way, Sanitarium and Art
+Gallery spots need those Skate 3 packs.
 
 ## Challenge packs (`challenges`)
 
@@ -818,10 +819,11 @@ read). A checkout's game reads `challenges` beside the exe (the build puts Smoke
 
 ```json
 {"format": 1, "groups": [
-  {"title": "Skate 3 Custom 1-Ups", "challenges": [
-    {"id": "s3c_car_park_1_up", "title": "Car Park 1-Up", "type": "1up", "world": "DIST_DownTown", "time_limit": 20,
+  {"title": "Skate 3 Custom Spots", "challenges": [
+    {"id": "s3c_car_park", "title": "Car Park", "type": "spot_battle", "world": "DIST_DownTown", "time_limit": 20,
      "start": {"position": [276.369, 49.831, 50.964], "heading": 91.65},
-     "wait":  {"position": [267.312, 49.351, 57.492], "heading": 91.65}}]}]}
+     "wait":  {"position": [267.312, 49.351, 57.492], "heading": 91.65},
+     "area": "anywhere"}]}]}
 ```
 
 - `id`: lower-case letters, digits, `_` or `-` (at most 64), unique across the installed packs (the first pack keeps it).
@@ -832,6 +834,9 @@ read). A checkout's game reads `challenges` beside the exe (the build puts Smoke
   `DLC_Rob_Fantasy_Plaza`, `DLC_MaloofMoneyCup`, ...). A world's record name (`dist_artgallerydlc`) is found too.
 - `start` / `wait`: a position in the world (metres) and a heading in degrees (0 faces +z, 90 faces +x); `wait` is optional (the start).
 - `time_limit`: seconds a turn (optional: the game's own for its kind).
+- `area`: the spot round the start (optional): `[x, y, z]` half sizes in metres, or `"anywhere"` (a line scores wherever it is landed and
+  nothing is out of bounds, as in a 1-Up). Without it, a 16 x 12 x 16 m box. A Spot Battle's line must touch it to score; S.K.A.T.E.'s
+  trick must be set in it; leaving it is out of bounds. A 1-Up has no spot.
 
 The launcher refuses a pack without `mod/challenges.json` or with a file that is not format-1 JSON, and warns about entries the game
 leaves out (the game's log says the same). See `research/modding/CUSTOM_CHALLENGES.md`.
