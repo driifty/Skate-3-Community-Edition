@@ -11,6 +11,9 @@ GRAPHICS OVERHAUL: STREET LAMPS NO LONGER SHADED IN DAYLIGHT (2026-12-09, branch
 - Checked: paused 1440p screenshots old (shxsta build) vs new: 0 px in University day / dusk (-2) / night (-4) / lamps On and DownTown
   day / night. Interleaved A/B: University 6.06-6.61 -> 3.89-4.02 ms GPU, DownTown 3.0-3.4 -> 2.7-3.2. ctest -E world_query_candidate
   254/254 (build/game Release of the branch). Not tried by hand.
+- State: merged into local main (d7da8739); NOT pushed (push needs the user's word). Test folder: `.TESTING BUILDS\Skate 3 Community
+  Edition - Lamp Fix` (build 120903; the user's config.ini, profile, input_configs, weather and graphics-overhaul mod-data copied in;
+  hidden smoke run of its skate 3.exe: overhaul loaded, exit 0).
 - Offered, NOT picked (costs estimated, nothing built): FXAA (~0.15 ms; the user runs MSAA off), SSAO on retail maps (the Skater XL
   pass, ~0.3-0.5 ms), sharpening + colour presets (~0.1 ms), sun rays, night lamp cost (~2.3 ms still), softer shadows.
 
