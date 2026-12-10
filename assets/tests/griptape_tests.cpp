@@ -38,7 +38,11 @@ void synthetic() {
     GripGraphic own;
     own.local_png = "local-png:my art.png";
     check(parse_grip_graphic(grip_graphic_text(own)) == own, "a picture's text reads back");
-    for (const char* bad : {"", "|0|1|0|0", "00000c4c03e38817", "00000c4c03e38817|0|1|0", "00000c4c03e38817|0|x|0|0", "c4c|0|1|0|0", "0000000000000000|0|1|0|0", "local-png:../x.png|0|1|0|0", "local-png:a.mp4|0|1|0|0"})
+    for (const char* moving : {"local-png:a.mp4", "local-png:spin.gif"}) { // (2026-12-10: a moving picture goes on the grip too, its first frame)
+        own.local_png = moving;
+        check(parse_grip_graphic(grip_graphic_text(own)) == own, std::string("a moving picture's text reads back: ") + moving);
+    }
+    for (const char* bad : {"", "|0|1|0|0", "00000c4c03e38817", "00000c4c03e38817|0|1|0", "00000c4c03e38817|0|x|0|0", "c4c|0|1|0|0", "0000000000000000|0|1|0|0", "local-png:../x.png|0|1|0|0", "local-png:a.exe|0|1|0|0"})
         check(!parse_grip_graphic(bad), std::string("refused: \"") + bad + "\"");
     check(checked_grip_placement({100.f, 1e9f, 50.f, -50.f})[1] == 60.f && parse_grip_graphic("00000c4c03e38817|nan|-5|900|900")->placement == std::array{0.f, .02f, 4.f, 1.f}, "a placement is kept on the deck");
 

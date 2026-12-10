@@ -1,3 +1,22 @@
+CUSTOM PICTURES BETWEEN PLAYERS; GIF AND AV1 ON EVERY CUSTOM PICTURE (2026-12-10, branch `online-sync`, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "add support for GIFs and mp4s including av1 on all custom like logos tattoos n
+  all that, and secondly the clients aren't streaming the custom images just the custom textures attempt to do this without
+  modifyibg wispps server"). Details: research/ONLINE.md "Custom pictures between players".
+- Online (no server change: the Rust port 0.3.7's custom items extension carries them as ordinary S3CI items): a look's stamp_png
+  pictures (Custom Logos on clothes, hats, tattoos) go as items slot CustomPicture, key 0xCE63.. from the line (online_items.hpp
+  worn_pictures / make_picture_item / picture_frames); a moving one as up to 6 pages of frames. checked_profile_text keeps valid
+  stamp_png lines; the receiver draws them as net-png:<hash>.png/.gif from memory (assets::set_streamed_cas_graphic) via
+  online_pictures_text, never a file the look names; the look key gains #pictures. Deck / grip pictures are not sent (puppets
+  ride the shared board).
+- GIF: Custom Logos takes .gif (WIC GifReader with frame disposal and delays, assets/local_cas_video.cpp), played like an MP4.
+  AV1 MP4s decode through Media Foundation with Windows' AV1 Video Extension; without it the drop message names the codec
+  (local_cas_graphic_problem). Tattoos and the grip no longer refuse moving pictures (the grip and a zone's extra tattoos show
+  the first frame). Custom Logos 1.1.0.
+- Checks: two hidden clients on the local 0.3.7 server (pictures_e2e.ps1): a PNG, a GIF (48 frames) and an AV1 MP4 (72 frames)
+  sent, received, checked, drawn; B's screenshots show A's GIF arm tattoo moving; a second run from the cache. ctest
+  -E world_query_candidate 256/256. NOT RUN: a GIF / MP4 dropped and worn by hand, the public server, an older build alongside.
+- State: committed on `online-sync`, not merged, not pushed.
+
 SKATE 2 DLC FROM THE LAUNCHER'S PACKAGES (gamedata\skate2\DLC) (2026-12-10, branch `online-sync`, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-online-sync; user: "So the skate 2 dlcs challenges still don't show up in party play/online
   bro"). Details: research/SKATE2_WORLD.md section 7.

@@ -78,6 +78,23 @@ bool number(std::string_view s) {
         return used == s.size() && std::isfinite(v) && std::fabs(v) <= 1.0e6f;
     } catch (const std::exception&) { return false; }
 }
+// ==== custom pictures online ==== a stamp_png line's picture as its sender's game names it: "local-png:<file>" (letters, digits,
+// '.', '_', '-', ' ', 5..120 of them, not starting with '.' or ' ', a PNG / JPEG / GIF / MP4 name), and its revision (letters,
+// digits, ':', '.', '-'). Only a name: a receiver never opens a file by it (it draws the picture the sender's game sends).
+bool picture_reference(std::string_view s) {
+    constexpr std::string_view prefix = "local-png:";
+    if (!s.starts_with(prefix)) return false;
+    const auto name = s.substr(prefix.size());
+    if (name.size() < 5 || name.size() > 120 || name.front() == '.' || name.front() == ' ') return false;
+    if (!std::all_of(name.begin(), name.end(), [](char c) {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' || c == ' '; }))
+        return false;
+    const auto dot = name.rfind('.');
+    std::string ext(name.substr(dot == std::string_view::npos ? name.size() : dot));
+    for (auto& c : ext) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".gif" || ext == ".mp4";
+}
+bool revision_text(std::string_view s) { return name_text(s, 64, ":.-"); }
 bool number_triple(std::string_view s) {
     std::size_t parts = 0;
     while (true) {
@@ -482,7 +499,11 @@ std::string checked_profile_text(std::string_view text, std::string* problem) {
                 return bad();
             keep = true;
         } else if (f[0] == "stamp_png") {
-            keep = false; // a graphic from the sender's own folder (a path and a revision): no other game has the file, so it is not sent
+            // a picture from the sender's own folder (its name and revision): no other game has the file. ==== custom pictures online ====
+            // (2026-12-10) kept when every field reads, for a receiver that draws it from the item the sender's game sends (tools/deck_viewer
+            // online_pictures_text, which drops it until that item is here); one that does not read is dropped, not a refusal (as before)
+            keep = f.size() == 10 && name_text(f[1], 32, "_") && hex_id(f[2]) && number(f[3]) && number(f[4]) && number(f[5]) && number(f[6]) &&
+                   f[7].size() == 1 && f[7][0] >= '0' && f[7][0] <= '9' && picture_reference(f[8]) && revision_text(f[9]);
         } else if (f[0] == "male") {
             if (f.size() != 2 || (f[1] != "0" && f[1] != "1")) return bad();
             keep = true;

@@ -2683,8 +2683,10 @@ void CreateSkaterScreen::local_graphic_imported(std::string_view reference) {
     ++imported_logo_count_;
     last_imported_logo_ = reference.substr(local_cas_graphic_prefix.size());
     // ==== tattoos ==== (HOST, user 2026-12-03: "while on tattoo editor ... drag a png in and it then be a tattoo you can use that shows up
-    // in the list") dropped in the tattoo screens it is one of the Custom Tattoos (the same pictures as Custom Logos); a video is not
-    if (std::find(stack_.begin(), stack_.end(), m_tattoo_categories) != stack_.end() && !is_local_cas_video(reference)) imported_tattoo_ = reference;
+    // in the list") dropped in the tattoo screens it is one of the Custom Tattoos (the same pictures as Custom Logos); a moving one too
+    // (user 2026-12-10: "add support for GIFs and mp4s ... on all custom like logos tattoos": a zone's tattoo plays, its other tattoos
+    // on the part's chart show their first frame)
+    if (std::find(stack_.begin(), stack_.end(), m_tattoo_categories) != stack_.end()) imported_tattoo_ = reference;
     import_popup_delay_ = .15; // group the filenames from one Explorer drop
 }
 void CreateSkaterScreen::delete_highlighted_logo() {
@@ -3415,9 +3417,8 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
         if (local_cas_graphics_enabled()) options.push_back(kCustomTattoosOption); // ==== tattoos ==== (HOST) the player's own pictures (Custom Logos mod)
         break;
     case m_tattoo_thumbs: { // sub_8253E3D8: the category's tattoos (no user-generated stamps offline), the remove entry first
-        if (s_.fe.tattoo_category == kCustomTattoos) { // ==== tattoos ==== (HOST) the player's pictures (no videos: a tattoo is still)
+        if (s_.fe.tattoo_category == kCustomTattoos) { // ==== tattoos ==== (HOST) the player's pictures (moving ones too, 2026-12-10)
             s_.fe.local_graphics = local_cas_graphics();
-            std::erase_if(s_.fe.local_graphics, [](const std::string& g) { return is_local_cas_video(g); });
             stamps_ = {kRemove};
             for (std::size_t k = 0; k < s_.fe.local_graphics.size(); ++k) stamps_.push_back(kLocalTattoo - static_cast<int>(k));
             apply_search(menu, stamps_);
@@ -3586,9 +3587,9 @@ std::string CreateSkaterScreen::description(int index) const { // GetDescription
     if (menu == m_custom_logos) {
         if (const auto* reference = local_graphic_at(index))
             return "#" + reference->substr(local_cas_graphic_prefix.size());
-        return "#Drop a PNG, JPG, or MP4 here";
+        return "#Drop a PNG, JPG, GIF or MP4 here";
     }
-    if (menu == m_graphic_categories && option_at(menu, index) == 115) return "#Drop PNG, JPG, or MP4 files into the game window";
+    if (menu == m_graphic_categories && option_at(menu, index) == 115) return "#Drop PNG, JPG, GIF or MP4 files into the game window";
     if (menu == m_brand_graphics || menu == m_team_graphics) return "ID_CUSTOM_LOGO";
     const int o = option_at(menu, index);
     return o >= 0 && kOptions[o].desc ? kOptions[o].desc : "#";
@@ -4699,9 +4700,10 @@ void CreateSkaterScreen::select_thumbnail(int index) { // CAC_OnThumbnailSelect 
         if (for_griptape()) { // ==== griptape ====
             GripGraphic g;
             if (local) {
-                const bool video = is_local_cas_video(*local);
-                if (video || !load_local_cas_graphic(*local, 32, 32)) {
-                    show_popup(Popup{"ID_COMMON_WARNING_TITLE", video ? "#A video cannot go on the griptape" : "#Could not open this graphic", {"ID_COMMON_OK"}, {}});
+                // (a moving picture goes on too, user 2026-12-10: "on all custom": the grip is painted into the deck's map, so it shows the
+                // picture's first frame)
+                if (!load_local_cas_graphic(*local, 32, 32)) {
+                    show_popup(Popup{"ID_COMMON_WARNING_TITLE", "#Could not open this graphic", {"ID_COMMON_OK"}, {}});
                     return;
                 }
                 g.local_png = *local;

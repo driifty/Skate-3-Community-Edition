@@ -2228,3 +2228,69 @@ area: miscload.big data/boundary/<location>.xml).
   "ONLINE arrival at whole_industrial slot 0 (-762.161, 1.89819, -216.535)" (the Docks), "ONLINE_BOUNDARY whole_industrial: no
   play area". ctest online_places_tests (each whole place: own key, its map, an anchor, a title), -E world_query_candidate 255/255.
 - NOT RUN: a second player, All of New San Van / All of San Van, by hand.
+
+## Custom pictures between players; GIFs and AV1 MP4s on every custom picture (2026-12-10, branch online-sync)
+
+User: "Also the streaming for custom item 2 things add support for GIFs and mp4s including av1 on all custom like logos tattoos n
+all that, and secondly the clients aren't streaming the custom images just the custom textures attempt to do this without
+modifyibg wispps server".
+
+- **Before.** A created skater's picture of the player's own (Custom Logos: a shirt / hat / deck graphic, a tattoo, the grip) is a
+  `stamp_png` line of its profile text, naming a file of `custom-graphics/` ("local-png:<file>") and its revision. No other game has
+  that file, so `checked_profile_text` dropped the line on both sides: other players saw the part without it. Pack items (custom
+  textures and meshes) already travelled as S3CI items ("Custom items between players" above).
+- **The server is not changed.** The Rust port's 0.3.7 has the custom items extension (upstream #43: `ce_items.rs` check_item).
+  A picture goes as an ordinary S3CI version 1 item that check_item takes (DESIGN, this port's own; `tools/deck_viewer/online_items.hpp`
+  "custom pictures"): slot `CustomPicture`, model = its key `0xCE63...` (FNV-1a of the line's reference + tab + revision, low 48
+  bits), pack `custom-pictures`, key = the file's name, location `still` / `moving`. A still: one image texture, the sheet as this
+  game fits the picture (clear border), 1024 a side (BC3 with that border: 1 MiB). A moving one: its frames sampled at one interval
+  (512 px at 24 fps for up to 1 s; 256 px at 12+ fps up to 8 s; else 128 px at 8+ fps, cut at 384 frames), laid out in rows on up
+  to six 1024 x 1024 pages, the six texture roles in turn (the server only checks that roles are distinct and below 6);
+  material = the frame count, base_under_material = frame_ms | side << 16 | pages << 32. At most 6 MiB an item. The manifest's
+  limits (24 items, 32 MiB a player) are kept by the sender: the character's and pack items first, pictures while they fit.
+- **Sending.** `online_items_wear` reads the look's `stamp_png` lines (`worn_pictures`, the player's own `local-png:` names only),
+  the make job builds each picture once (`make_picture_item`: `load_local_cas_graphic` at 1024, or `local_cas_movie_ms` +
+  `sample_local_cas_movie`), `set_local` announces them after the look.
+- **The look.** `checked_profile_text` keeps a `stamp_png` line when every field reads: 10 fields, the slot's name, a hex material,
+  four numbers, a zone digit, `local-png:` + a picture name (letters, digits, `. _ - space`, 5..120, a PNG / JPEG / GIF / MP4
+  extension: no path) and a revision (letters, digits, `: . -`); a line that does not read is dropped, never a refusal. An older
+  receiver still drops them all.
+- **Receiving.** A picture key is always asked for (by hash: once; the cache `online_items\<sha256>.s3ci` as for pack items).
+  `picture_frames` checks the item (its slot, model = the key it was worn as, still: one image; moving: interval 20..1000 ms, side
+  128 / 256 / 512, 1..6 pages of 1024 square with roles 0..pages-1, a frame count that fits exactly those pages) and cuts the
+  frames on a worker; `assets::set_streamed_cas_graphic` keeps them in memory under `<first 24 hex of the hash>.png` / `.gif`.
+  `online_pictures_text` rewrites the player's look before it is built: each `stamp_png` line whose key the player's manifest has
+  and whose picture is here gets `net-png:<that name>` and revision `net`; any other `stamp_png` line is dropped. So a receiver
+  never opens a file the look names (a stranger's `local-png:x.png` could otherwise draw the receiver's own `x.png`). The look's key
+  gains `#pictures+<names>`, so the puppet is built again as they come.
+- **Drawing.** `net-png:` references are pictures to `is_local_cas_graphic` everywhere; `load_local_cas_graphic` gives the first
+  frame at its own size, `LocalCasVideo` plays the frames (`.gif` name: `is_local_cas_video`), so a received moving logo plays on
+  a shirt, hat or tattoo exactly as the sender's own does. A deck's or the grip's picture is not sent: another player's puppet
+  rides the shared board (CasLiveSkater: "a puppet rides the shared board"), so no game draws it; its line stays in the look.
+
+GIFs and AV1 (assets/local_cas_graphics.cpp, local_cas_video.cpp):
+- **GIF** (DESIGN): Custom Logos takes `.gif` (dropped on the window: builtin_mods CustomLogos::file_drop; listed, picked, deleted as
+  the others). Read by Windows' own decoder (WIC `GifReader`): each frame drawn on the logical screen at `/imgdesc/Left,Top`, the
+  previous frame disposed of by `/grctlext/Disposal` (2 clear, 3 restore), shown for `/grctlext/Delay` (under 20 ms as 100 ms, as
+  browsers play them), looped. A GIF is a moving picture like an MP4 (`is_local_cas_video`): its first frame is its poster, the
+  renderer's animated decal path plays it (`LocalCasVideo::play_gif`).
+- **AV1**: an MP4 is read by Media Foundation's source reader with video processing, which decodes AV1 when Windows has the AV1
+  Video Extension (free in the Microsoft Store; on this PC: Microsoft.AV1VideoExtension 2.0.35.0). Checked with an SVT-AV1 clip.
+  Without the extension the file does not import and the drop message says why (`local_cas_graphic_problem`: the MP4's sample
+  entry names av01 / hvc1 / hev1 / vp09).
+- **Everywhere a picture goes** (user: "on all custom like logos tattoos n all that"): the custom tattoo list no longer leaves
+  moving pictures out, and a picture dropped in the tattoo screens becomes a tattoo whatever it is; a zone's tattoo is the part's
+  `i_decal` and plays. A zone's other tattoos (the multi-tattoo chart, `cas_tattoo_chart`) and the grip (painted into the deck's
+  map, `paint_griptape`) show the first frame: animating those means re-painting a whole map each frame (not done).
+- **Checked** (two hidden clients on the local 0.3.7 server, its own release: `ce-online-sync-tools\pictures_e2e.ps1`, A sends a
+  look of `pictures_look.py` naming pictures in the worktree's custom-graphics, B spectates A: SKATE3_ONLINE_TEST_SPECTATE):
+  A "ONLINE custom items: this server carries them"; a PNG still 1,048,671 bytes, the GIF (2 s at 10 fps) 48 frames x 256 px,
+  3,145,836 bytes, an SVT-AV1 MP4 (3 s) 72 frames x 256 px, 5,242,999 bytes, made in 25 / 93 / 164 ms; the server asked for each,
+  B "received and checked" all three, cut them ("48 frames, 42 ms each"), rebuilt A's puppet as each came ("1 / 2 / 3 picture(s)
+  ... drawn"), "CAS_GRAPHIC Arm loaded net-png:...gif", "video playing"; B's screenshots show the GIF as A's arm tattoo, its bars
+  moving between shots 4 frames apart. A second run took all three "from this game's cache". ctest -E world_query_candidate
+  256/256 (online_net: picture lines kept / dropped; griptape: moving pictures on the grip).
+- NOT RUN: a GIF / MP4 dropped in Edit Skater and played on the player's own skater, by hand; an AV1 drop without the extension
+  (the message); against the public server; an older build in the same game (it asks for the picture items and refuses them as
+  not the pack item it expected: bandwidth only). The test tank top takes no logo (a retail item without i_decal), so a shirt logo
+  was not seen on screen (its sheet was loaded: "CAS_GRAPHIC OuterTorso loaded net-png:...png").
