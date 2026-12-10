@@ -5,7 +5,7 @@ SKATE 1 CHALLENGE TITLES: "THE WALRUS" -> "The Walrus" (2026-12-10, branch `skat
   the capitals in Title Case (the 25 names: "Are You Nuts?", "No Man's Land", "30 Stair Rail" ...), as the map rows already were.
 - Checks: hidden Party Play run (skate1_mp_spotbattle_oldtown_warehouststeps): leaderboard "The Walrus / Session Spot";
   ctest -E world_query_candidate 257/257.
-- State: committed on `skate1-titles`, NOT merged.
+- State: MERGED into CE main on the user's word ("Merge it", 2026-12-10). Not pushed; playtest not rebuilt.
 
 BETTER PARTY PLAY'S SCORING BOXES IN ONLINE ROUNDS TOO (2026-12-10, branch `online-scoring-boxes` from CE main 44ae83de, worktree
   ..\.CLAUDE WORKSPACES\skate3-ce-grip; user: "driftys scoring areas, are meant to show up in online, they dont"). Details:
