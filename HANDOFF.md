@@ -12,7 +12,7 @@ BEARD COLOUR OF ITS OWN; A HAIR COLOUR LEAVES BROWS AND BEARD ALONE (2026-12-10,
   local/cache/skaters/default.s3skater`; Body Mods is the first row, Facial Hair has no B, A leaves it): the Colour row + sliders +
   code show, a green preset turns the Billy Goat green, pink hair leaves the goatee and brows brown. Seen: a beard switched to the
   decal path is a little warmer than the painted one (Drifty's PROVISIONAL kShine).
-- State: NOT merged, not pushed.
+- State: MERGED into CE main on the user's word ("Commit and merge", 2026-12-10). Not pushed; playtest not rebuilt.
 
 PEDS / CARS: SKATE 1 / 2 MAPS RUN THEIR OWN PEDS AND TRAFFIC WITH THE LIVING WORLD OFF; MODS > OTHER > PEDS / CARS (2026-12-10, branch
   `peds-cars-menu` from CE main 42332862, worktree ..\.CLAUDE WORKSPACES\skate3-ce-mods-ui; user: "i went on my game yesterday and it
