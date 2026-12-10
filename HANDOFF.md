@@ -356,6 +356,39 @@ MODS LIST UI OVERHAUL: CARDS WITH THE LAUNCHER'S ICONS, AN ICON GRID ON Y, THE M
 - State: merged into CE main on the user's word ("looks perfect just merge ts in main", 2026-12-08), not pushed. CE main's Christmas mod
   gets its card (C tile, its config comment as the line). Test folder `.TESTING BUILDS\Skate 3 Community Edition - Mods List`.
 
+GRAPHICS OVERHAUL: STREET LAMPS NO LONGER SHADED IN DAYLIGHT (2026-12-09, branch `gfx-plus` from main 4d186435, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-gfx (.deps / local are junctions: rmdir them, never a recursive delete); user: "i got some tokens to burn
+  how can we improve the graphics overhaul while keeping performance good"; offered a ranked list, the user picked only the lamp fix).
+  Details: research/PERFORMANCE.md section 15.
+- Measured first (hidden, 2560x1440, THIS PC = RTX 3070, University spawn, the user's own overhaul storage (heavy fog, Dynamic Lighting,
+  citrus_orchard sky at Sky Brightness -1), no AA, base pipeline set): GPU 3.0 ms overhaul off -> 6.6-6.9 on. Street lamps 2.6 ms,
+  Dynamic Lighting 0.7-1.0, Live Reflections 0.4-0.6, heavy fog 0.35-0.6, shadows 0.2-0.45, Subsurface Skin ~0; MSAA 4x +0.5.
+- Cause: vk_renderer.cpp sent Auto lamps while sky median x scale <= 0.1751; every custom sky at Sky Brightness -1 sits at exactly 0.175
+  (automatic 0.35 halved), where map.frag host_lamp_strength() is exactly 0: every lamp shaded on every pixel, 0 px of change.
+- Fix: `night_lit` = the shader's level clamp(median x scale / 0.35, 0.02, 1) < 0.5 - 1e-6 (smoothstep rounds to exactly 1 above ~0.49996).
+- Checked: paused 1440p screenshots old (shxsta build) vs new: 0 px in University day / dusk (-2) / night (-4) / lamps On and DownTown
+  day / night. Interleaved A/B: University 6.06-6.61 -> 3.89-4.02 ms GPU, DownTown 3.0-3.4 -> 2.7-3.2. ctest -E world_query_candidate
+  254/254 (build/game Release of the branch). Not tried by hand.
+- State: merged into local main (d7da8739); NOT pushed (push needs the user's word). Test folder: `.TESTING BUILDS\Skate 3 Community
+  Edition - Lamp Fix` (build 120903; the user's config.ini, profile, input_configs, weather and graphics-overhaul mod-data copied in;
+  hidden smoke run of its skate 3.exe: overhaul loaded, exit 0).
+- Offered, NOT picked (costs estimated, nothing built): FXAA (~0.15 ms; the user runs MSAA off), SSAO on retail maps (the Skater XL
+  pass, ~0.3-0.5 ms), sharpening + colour presets (~0.1 ms), sun rays, night lamp cost (~2.3 ms still), softer shadows.
+
+SCHIZO SHXSTA: THE SHXSTA CHEAT RANDOMISES BOARD FLIPS AND SHOWS A LABEL OVER THE HEAD (2026-12-09, branch `shxsta-schizo` from main
+  fce2d337, worktree ..\.CLAUDE WORKSPACES\skate3-ce-shxsta (.deps / local are junctions: rmdir them, never a recursive delete); user:
+  "change the shxsta cheat code to randomise the flip rotations and put a big label over the player character's head saying schizo
+  shxsta", then "just push the cheat to main"). Details: research/CHEAT_CODES.md shxsta row.
+- Flips: `anim::input::random_flip_trick` (gesture_mapping.cpp) swaps a selected board flip for a random one of the ten (nollie ones
+  among themselves); `ActionHost::host_random_flip` (set per tick by `GraphSkater::set_random_flips`) applies it in
+  CreateTrickIntentFromGesture's begin unless there is an authored override, DarkCatch or Underflip. main.cpp control_tick gates it:
+  cheat on, not a demo playback, not connected / in an online game. Log `CHEAT shxsta flip A -> B`. The 6'8" pass is kept.
+- Label: `park_editor::append_overhead_label` (park_editor_host.hpp; append_label's glyph loop split out, stock labels unchanged),
+  "SCHIZO SHXSTA" pink over a shadow, 0.6 m over the drawn Head, through set_park_labels (merged with online name tags).
+- `--cheat CODE` test switch (entered once per process). Unit tests: input_unit_tests (random_flip_trick), cheat_codes_tests (popup text).
+- NOT checked: a hidden run with the cheat (label screenshot, flip log), the full ctest run, play by hand; no test folder made. Pushed
+  on the user's word once the build compiled.
+
 OBJECT DROPPER DOES NOT PAUSE TIME: THE SKATE.PARK EDITOR TICKS THE GAME TOO (2026-12-09, branch `dropper-time` from main f62972c2,
   worktree ..\.CLAUDE WORKSPACES\skate3-ce-dropper-time (.deps / local are junctions to the main checkout's: rmdir them, never a
   recursive delete); user: "make it so object dropper dont pause time"). Details: research/OBJECT_DROPPER.md "Update (2026-12-09".

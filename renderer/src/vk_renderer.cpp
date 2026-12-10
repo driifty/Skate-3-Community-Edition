@@ -4863,7 +4863,13 @@ struct VulkanRenderer::Impl {
             if (host_studio_light()) // ==== Edit Skater light ==== (a day light: it is sent whatever the time of day)
                 lit_lamps = with_studio_light(lit_lamps, p.view_projection, p.camera_position, p.host_studio_target,
                                               u.host_sky[0] != 0.f ? std::clamp(l.sky_median * l.sky_scale / 0.35f, 0.02f, 1.f) : 1.f);
-            const bool night_lit = l.street_lamps == 2 || (l.street_lamps == 1 && u.host_sky[0] != 0.f && l.sky_median * l.sky_scale <= 0.1751f);
+            // Auto: only while map.frag host_lamp_strength() can be above zero, 1 - smoothstep(0.25, 0.5, level), level = clamp(median x
+            // scale / 0.35, 0.02, 1): zero from level 0.5 on. (Was median x scale <= 0.1751: every custom sky at Sky Brightness -1 sits at
+            // exactly 0.175 (the automatic level 0.35, halved), so every lamp was sent and shaded at strength 0 on every pixel: 2.6 ms of
+            // GPU at 1440p on an RTX 3070 for no change in the picture. The 1e-6 margin is far inside the band where smoothstep still
+            // rounds to exactly 1 (level > 0.49996), so a frame left out here has strength exactly 0 on the GPU too.)
+            const bool night_lit = l.street_lamps == 2 ||
+                                   (l.street_lamps == 1 && u.host_sky[0] != 0.f && std::clamp(l.sky_median * l.sky_scale / 0.35f, 0.02f, 1.f) < 0.5f - 1e-6f);
             const auto day_style = [](const HostLampStyle& style) { return style.day; };
             const bool day_lamps = lit_lamps && (std::any_of(lit_lamps->light_styles.begin(), lit_lamps->light_styles.end(), day_style) ||
                                                  std::any_of(lit_lamps->spot_styles.begin(), lit_lamps->spot_styles.end(), day_style));

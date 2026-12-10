@@ -59,7 +59,10 @@ inline constexpr std::array<Entry, 10> kTable{{
     {"onion", kOnionHats, "ID_VALID_CODE_TITLE", "#Onion hats: every hat is 5x bigger", "#Onion hats off"},
     // HOST (CE): user, 2026-12-01: "add a cheat code into the game where if u type shxsta u become a 6 foot 8 twink". A session
     // toggle like onion, in every mode: the player's skater drawn 6'8" (2.032 m) tall and lean (the shxsta pass below).
-    {"shxsta", kShxsta, "ID_VALID_CODE_TITLE", "#Shxsta: 6'8\" and skinny", "#Shxsta off: back to your own height"},
+    // User, 2026-12-09: "change the shxsta cheat code to randomise the flip rotations and put a big label over the player character's
+    // head saying schizo shxsta": since then also every board flip the player starts is a random one of the ten (kick / heel, none /
+    // 180 / 360 spin either way: anim::input::random_flip_trick, live offline play only) and "SCHIZO SHXSTA" floats over the head.
+    {"shxsta", kShxsta, "ID_VALID_CODE_TITLE", "#Schizo Shxsta: random flips, 6'8\" and skinny", "#Shxsta off: your own height and flips"},
 }};
 inline constexpr std::size_t kMaxCodeLength = 32; // 0x82655F98 copies at most 32 bytes (+124 = 0 terminates)
 

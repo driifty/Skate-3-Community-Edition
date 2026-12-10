@@ -3312,6 +3312,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         unsigned pos_trace=0; // --pos-trace N: print the deck position, velocity and forward every N ticks
         bool state_hash=false; // --state-hash: one HASH line per tick, a checksum of every physical body's words (replay / determinism checks)
         bool parts_trace=false;std::optional<std::array<std::uint32_t,4>> gesture_override; // --parts-trace / --gesture-selections
+        std::vector<std::string> cheat_cli; // ==== cheat codes ==== --cheat CODE (HOST test hook): entered once per process, as typed in Extras
         bool teleport_trace=false; // --teleport-trace: a TP_TRACE line per tick for 90 ticks after each respawn teleport (HOST diagnostic)
         bool ground_trace=false; // --ground-trace: the per-tick GROUND line while Balance / Spin is held in live play (always on in --script-input runs)
         bool wobble_trace=false; // --wobble-trace: a per-tick WOBBLE line on the ground (SpeedWobble 82C0DBE8 inputs, threshold, state, tilt in / out)
@@ -3734,6 +3735,11 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 if(a==std::string::npos)throw std::runtime_error("--location-test expects TICK:ID[:1]");
                 std::string id=v.substr(a+1);const bool on=id.ends_with(":1");if(on||id.ends_with(":0"))id.resize(id.size()-2);
                 location_tests.push_back({std::stoull(v.substr(0,a)),id,on});continue;}
+            if(arg=="--cheat"&&i+1<argc){ // ==== cheat codes ==== HOST test hook: the code entered as typed in Extras, once per process
+                const std::string code=argv[++i];static std::vector<int> cheat_cli_done; // argv positions entered (a map change parses them again)
+                if(std::find(cheat_cli_done.begin(),cheat_cli_done.end(),i)==cheat_cli_done.end()){cheat_cli_done.push_back(i);const auto o=assets::cheats::enter(code,session.active,session.cheats);
+                    std::cout<<"CHEAT --cheat '"<<code<<"' id "<<o.id<<(o.refused?" refused (not free skate)":"")<<" -> "<<o.text<<" (shxsta "<<session.cheats.shxsta<<")\n";}
+                cheat_cli.push_back(code);continue;}
             if(arg=="--parts-trace"){parts_trace=true;g_targets_trace=true;continue;} // per-tick physical part positions 0..23 (PARTS lines; compare TU3Trace partNN)
             if(arg=="--gesture-selections"&&i+1<argc){ // HOST diagnostic: D-pad gesture slots Up,Down,Left,Right (record +8220..+8232 ids 0..36)
                 std::string t=argv[++i];std::replace(t.begin(),t.end(),',',' ');std::istringstream in(t);std::array<std::uint32_t,4> g{};
@@ -8034,6 +8040,10 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // its lean factor and axis child; the feet (the scale's pivot); the skater's own height (bind mesh, no hat)
         std::vector<char> shx_body;std::vector<float> shx_lean;std::vector<int> shx_child;std::vector<std::size_t> shx_feet;
         std::optional<float> shx_height;bool shx_logged=false;
+        // ==== cheat codes ==== shxsta: the random flips' last state (log), the Head bone and its world position on the drawn pose this
+        // frame (the "SCHIZO SHXSTA" label over it; empty when the frame's pose had none)
+        bool cheat_random_flips=false;int shx_head_bone=-1;std::optional<std::array<float,3>> shx_head_world;
+        bool shx_font_tried=false,shx_labels_shown=false,shx_label_logged_empty=true;
         // ==== hands ==== skin joint per hand bank bone ([0] left, [1] right; -1 unmapped) and this tick's hand locals.
         std::array<std::vector<int>,2> render_hand_joint;std::array<std::vector<Mat4>,2> render_hand_locals;bool retail_hands_ready=false;
         const auto mat_of=[](const std::array<std::array<float,4>,4>& g){Mat4 m{};for(unsigned c=0;c<4;++c)for(unsigned r=0;r<3;++r)m[c*4+r]=g[c][r];m[15]=1.f;return m;};
@@ -8142,6 +8152,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(k>=0){shx_child[b]=static_cast<int>(child_index[static_cast<std::size_t>(k)]);shx_lean[b]=assets::cheats::shxsta_lean(bones[b]);}
                     const auto n=lower(bones[b]);if(n=="leftfoot"||n=="rightfoot"||n=="lefttoebase"||n=="righttoebase")shx_feet.push_back(b);}
                 shx_height=viewer.character_bind_height();shx_logged=false;
+                shx_head_bone=-1;for(std::size_t b=0;b<bones.size();++b)if(lower(bones[b])=="head"){shx_head_bone=static_cast<int>(b);break;}
                 if(shx_height&&(*shx_height<1.f||*shx_height>2.6f)){std::cout<<"CHEAT shxsta: bind height "<<*shx_height<<" m is not a person's, the pass stays off\n";shx_height.reset();}
             }
             render_joint_bone.assign(names.size(),-1);
@@ -14984,6 +14995,13 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         };
         const auto control_tick = [&](float push,float steer,bool brake=false) {const skate3::viewer::frame_profile::Scope profile_control(skate3::viewer::frame_profile::control_tick);
             realistic_sync(); // ==== Realistic Mod ====
+            if(graph){ // ==== cheat codes ==== shxsta (HOST, CE): random board flips in live offline play only (never a playback, which
+                // must repeat its run, nor an online game, whose other players see this game's pose but run their own graphs)
+                const bool random_flips=session.cheats.shxsta&&!realistic_from_file&&!online_play::Session::instance().connected()&&!online_play::Session::instance().in_game();
+                graph->set_random_flips(random_flips); // every tick: a rebuilt graph starts off
+                if(random_flips!=cheat_random_flips){cheat_random_flips=random_flips;
+                    std::cout<<"CHEAT shxsta random flips "<<(random_flips?"on":"off")<<" (tick "<<lab.ticks()<<")\n";}
+                if(const auto swap=graph->take_random_flip())std::cout<<"CHEAT shxsta flip "<<swap->first<<" -> "<<swap->second<<" (tick "<<lab.ticks()<<")\n";}
             if(const bool bailing=rf::state_category(state)==300u;bailing!=realistic_bailing){ // ==== Realistic Mod ==== Bail Gravity in / out of a bail
                 realistic_bailing=bailing;
                 if(realistic_now.tuned(skate3::Tune::bail_gravity))
@@ -16956,6 +16974,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
         // tick's picture inside its tick loop (==== TAS ==== every tick kept: tas_keep_tick below).
         const auto build_character_pose=[&](float pose_alpha,bool live_pose){
             std::vector<Mat4> joints(character_part.size());std::array<Mat4,24> live{},part_world{};
+            shx_head_world.reset(); // ==== cheat codes ==== shxsta: set below from this pose's Head
             for(unsigned i=0;i<24;++i){const auto& now=lab.skater()->state.parts[i].body;
                 const BodyWords *drawn_before=host_skinning?nullptr:previous_drawn_feet.of(i,previous_actor[i]),*drawn_now=host_skinning?nullptr:drawn_feet.of(i,now);
                 const auto pose=viewer::host::interpolate_body(drawn_before?*drawn_before:previous_actor[i],drawn_now?*drawn_now:now,pose_alpha,100+i);
@@ -17057,6 +17076,8 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     else {const Mat4& bind=character_inverse_bind.size()==joints.size()?character_inverse_bind[j]:render_bind_inverse[static_cast<std::size_t>(b)];
                         const auto bi=static_cast<std::size_t>(b);
                         joints[j]=shx_squeeze.empty()?multiply(a2w,multiply(locals[bi],bind)):multiply(a2w,multiply(multiply(locals[bi],shx_squeeze[bi]),bind));}}
+                if(session.cheats.shxsta&&shx_head_bone>=0&&static_cast<std::size_t>(shx_head_bone)<locals.size()){ // ==== cheat codes ==== shxsta label anchor
+                    const auto head=multiply(a2w,locals[static_cast<std::size_t>(shx_head_bone)]);shx_head_world=std::array<float,3>{head[12],head[13],head[14]};}
                 for(std::size_t j=0;j<joints.size()&&render_rigid_ancestor.size()==joints.size();++j) // the face on Head (setup above)
                     if(render_rigid_ancestor[j]>=0)joints[j]=joints[static_cast<std::size_t>(render_rigid_ancestor[j])];
                 // ==== hands ==== finger joints: the hand bank hierarchy composed under the body hand bone's
@@ -22592,6 +22613,25 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                 }
                 for(unsigned k=0;k<actor_test_copies&&k<viewer.extra_actor_count();++k){ // --actor-test: the same pose, 1.5 m apart along world x
                     auto copy=joints;for(auto& m:copy)m[12]+=1.5f*static_cast<float>(k+1);viewer.set_extra_actor_poses(k,std::move(copy));}
+                // ==== cheat codes ==== shxsta (HOST, CE; user, 2026-12-09: "put a big label over the player character's head saying schizo
+                // shxsta"): "SCHIZO SHXSTA" over the drawn skater's Head (this frame's pose, so it rides the 6'8" pass and every trick), in
+                // the game's own world-label text (the skate.Park ribbon labels' / online name tags' Futura Std Medium, futuraheavy scale),
+                // big and pink over a drop shadow. Through the same label list as the online name tags (merged with them online); not in
+                // the skate.Park editor (its own labels), the replay editor or the character-creator set.
+                std::vector<render::LabelVertex> shx_labels;
+                if(session.cheats.shxsta&&shx_head_world&&!scene_picker&&!(menu&&menu->replay_active())&&!(park_editor::hand&&park_editor::hand->active())){
+                    if(!park_editor::label_font_scale&&!shx_font_tried&&options.game_big_dir){shx_font_tried=true;
+                        try{park_editor::load_label_font(assets::load_attrib_database(*options.game_big_dir/"db.big"));}
+                        catch(const std::exception& e){std::cout<<"CHEAT shxsta label: no font scale ("<<e.what()<<")\n";}}
+                    if(const auto* shx_font=menu?menu->fe_font("Futura Std Medium"):nullptr;shx_font&&park_editor::label_font_scale){
+                        const auto& h=*shx_head_world;
+                        park_editor::append_overhead_label(shx_labels,*shx_font,*park_editor::label_font_scale,{h[0],h[1]+0.6f,h[2]},"SCHIZO SHXSTA",
+                                                           60.f,{1.f,.3f,.85f,1.f},3.f);}
+                    if(shx_labels.empty()!=shx_label_logged_empty){shx_label_logged_empty=shx_labels.empty();
+                        std::cout<<"CHEAT shxsta label "<<(shx_labels.empty()?"not drawn (no font)":"drawn")<<" over the head at "<<(*shx_head_world)[0]<<' '<<(*shx_head_world)[1]<<' '<<(*shx_head_world)[2]<<'\n';}
+                }
+                if(!online_play::Session::instance().enabled()&&!(park_editor::hand&&park_editor::hand->active())&&(!shx_labels.empty()||shx_labels_shown)){
+                    shx_labels_shown=!shx_labels.empty();viewer.set_park_labels(std::move(shx_labels));shx_labels.clear();}
                 // ==== EA Nation sign-in ==== an Online Challenge Map row picked with config.ini online = off: the player asks to go
                 // online (TU3 signs in when an online feature is picked); the session turns on for this run and the block below
                 // shows the EA Nation popup (pick the row again once signed in).
@@ -23082,6 +23122,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                     if(!online_watching&&std::exchange(online_hud_watching,false)&&menu&&menu->trick_display_screen())menu->trick_display_screen()->publish(hud_input,{}); // this game's own trick display again
                     for(std::size_t k=0;k<online_puppets;++k)if(!online_drawn[k]&&online_first+2*k+1<viewer.extra_actor_count()){viewer.set_extra_actor_poses(online_first+2*k,{});viewer.set_extra_actor_poses(online_first+2*k+1,{});}
                     viewer.set_other_decks(std::move(online_decks));
+                    online_labels.insert(online_labels.end(),shx_labels.begin(),shx_labels.end()); // ==== cheat codes ==== shxsta label
                     if(!(park_editor::hand&&park_editor::hand->active())&&(!online_labels.empty()||online_labels_shown)){online_labels_shown=!online_labels.empty();viewer.set_park_labels(std::move(online_labels));}
                     // Joins, leaves, chat and connection notices: one central message at a time (hud2/hudcentral), 2.5 s each.
                     // ==== EA Nation sign-in ==== (user 2026-11-24, online_play.hpp sign_in): TU3's popup 0x26 ID_EANATION /
