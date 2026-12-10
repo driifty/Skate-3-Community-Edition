@@ -178,7 +178,12 @@ private/character-native.s3matx bit for bit (banks and textures).
   game function to 1e-6 over varied inputs). Port: as TU3, the part's i_decal is the stamp sheet itself and the decal
   coordinate is i_customGraphic x the second UV. The cacstamp pixel programs sample i_decal at interpolant o0.zw (all four
   translated programs), so map.frag puts the mapped coordinate there for a stamped part (bank word 12 = zone slot + 1),
-  clamped half a texel inside the sheet. The map comes from the frame (FrameParams::cas_graphics, which the set fills from
+  clamped half a texel inside the sheet (so outside the stamp the sheet's edge texels repeat; a retail sheet's are clear at every
+  mip). A player's own picture (Custom Logos, bank word 13) is clear only in its 2-texel mip 0 border, and the renderer's blitted
+  mips average that into the picture's edge colours: a minified fetch (a grazing angle, a small stamp) smeared them over the part
+  (user 2026-12-10: streaks down a shirt's sides, a cross over the back when small). HOST: map.frag fetches such a picture as clear
+  outside its 0..1 square (s3_host_stamp_outside / s3_stamp_texel), as assets::cas_tattoo_chart already samples the other tattoos.
+  The map comes from the frame (FrameParams::cas_graphics, which the set fills from
   the record every frame, so the adjust screens move / scale / rotate it live with no rebuild) or, outside the set, from the
   bank (words 20..25, the placement it was built with; tools/cas/cas_build.py custom_graphic). Choosing another stamp still
   rebuilds (a new texture), as TU3 loads its sheet.
