@@ -8,7 +8,10 @@
 //
 //   info.json              "type": "challenges"
 //   mod/challenges.json    {"format": 1, "groups": [{"title": ..., "challenges": [{"id", "title", "type", "world", "time_limit",
-//                           "start": {"position": [x, y, z], "heading": degrees}, "wait": {...}}]}]}
+//                           "start": {"position": [x, y, z], "heading": degrees}, "wait": {...}, "area": ...}]}]}
+//
+// "area" (optional) is the spot round the start: [x, y, z] half sizes in metres, or "anywhere" (a line counts wherever it is and
+// nothing is out of bounds, as in a 1-Up: Smokey's sessions came from 1-Ups, which have no spot); without it a 16 x 12 x 16 m box.
 //
 // The launcher copies each enabled pack into gamedata\challenges\<id>; the playtest layout passes that folder as --challenges-dir (a
 // checkout's game: `challenges` beside the exe, where the build puts Smokey's Challenges, and local\challenges). The game reads every folder
@@ -49,7 +52,10 @@ struct Challenge {
     int type = 32;            // TU3 eChallengeTypes: 1-Up 32, Spot Battle 53, S.K.A.T.E. 4, Hall of Meat 33
     std::optional<double> time_limit; // seconds a turn (nullopt: the retail record's TimeLimit)
     Spot start, wait;
+    std::array<float, 3> area_half{8.f, 6.f, 8.f}; // the spot round the start ("area"; kAnywhere: anywhere)
 };
+// "area": "anywhere" as a box: half sizes wider than any world (the worlds' places are within a few km of their origin).
+inline constexpr std::array<float, 3> kAnywhere{20000.f, 10000.f, 20000.f};
 struct Pack {
     std::filesystem::path folder;
     std::string id, name, version;
@@ -98,6 +104,18 @@ inline std::optional<Spot> spot(const json::Value* v) {
     s.heading = std::isfinite(h) ? static_cast<float>(h) : 0.f;
     return s;
 }
+// A challenge's "area": "anywhere" -> kAnywhere, [x, y, z] (each 0.5 to 20000 m) -> those half sizes, nullopt for anything else.
+inline std::optional<std::array<float, 3>> area(const json::Value* v) {
+    if (!v) return std::nullopt;
+    if (v->is_string()) return v->s == "anywhere" ? std::optional(kAnywhere) : std::nullopt;
+    if (!v->is_array() || v->a.size() != 3) return std::nullopt;
+    std::array<float, 3> half{};
+    for (std::size_t k = 0; k < 3; ++k) {
+        if (!v->a[k].is_number() || !(v->a[k].n >= 0.5 && v->a[k].n <= kAnywhere[0])) return std::nullopt;
+        half[k] = static_cast<float>(v->a[k].n);
+    }
+    return half;
+}
 inline bool id_ok(std::string_view id) {
     return !id.empty() && id.size() <= 64 &&
            std::all_of(id.begin(), id.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'; });
@@ -136,6 +154,11 @@ inline std::vector<Challenge> parse(const std::string& text, const std::string& 
             ch.start = *start;
             ch.wait = detail::spot(c.get("wait")).value_or(*start);
             if (const auto t = c.number("time_limit", 0.0); t >= 1.0) ch.time_limit = std::min(t, 99.0 * 60.0 + 59.0);
+            if (const auto* a = c.get("area")) {
+                const auto half = detail::area(a);
+                if (!half) { why("its area must be \"anywhere\" or three half sizes in metres"); continue; }
+                ch.area_half = *half;
+            }
             ch.group = group_title.empty() ? name : name + ": " + group_title;
             out.push_back(std::move(ch));
         }

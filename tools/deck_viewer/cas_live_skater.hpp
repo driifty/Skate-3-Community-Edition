@@ -93,6 +93,7 @@ public:
                 std::array<float, 3> c{};
                 if (sscanf_s(f[2].c_str(), "%f,%f,%f", &c[0], &c[1], &c[2]) == 3) {
                     if (f[1] == "FaceBrow") r.face.brow = c;
+                    else if (f[1] == "FaceBeard") r.face.beard = c; // (user 2026-12-10) the game's beard in a colour of its own
                     else if (f[1].starts_with("FaceHair_") && assets::find_face_hair_style(f[1].substr(9))) { r.face.style = f[1].substr(9); r.face.style_colour = c; }
                 }
                 key << line << '\n'; shape << line << '\n';
@@ -769,6 +770,7 @@ private:
             key << " f" << r.face.style;
             for (const float v : r.face.style_colour) key << ' ' << v;
             if (r.face.brow) for (const float v : *r.face.brow) key << " b" << v;
+            if (r.face.beard) for (const float v : *r.face.beard) key << " d" << v;
         }
         {
             std::lock_guard lock(cache_mutex_);

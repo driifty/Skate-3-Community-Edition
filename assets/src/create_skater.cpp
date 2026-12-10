@@ -811,6 +811,9 @@ constexpr OptionDef kOptions[] = {
     // from a glb file") Body Mods' first row while a pack brings characters (or one is worn): the Characters grid (full_character.hpp)
     {"#Characters", "#Be a whole other character from a cosmetics pack: its own model and skeleton (your board stays)", 40, f_none, "option", 0,
      0xAD454A0ECD0E2EDFull, 0xAD454A0ECD0E2EDFull}, // 131 HOST
+    // ==== face hair ==== (HOST, user 2026-12-10: "the eyebrow and beard thing are meant to be seperate from the hair in color") the Facial
+    // Hair menu's colour row (with the Colour sliders 116..119): the beard's own colour
+    {"#Colour", nullptr, -1, f_none, "color", 0, 0, 0}, // 132 HOST
 };
 constexpr int kOptionCount = static_cast<int>(std::size(kOptions));
 struct MenuDef { const char* name; const char* title; int layout, shop, a_text, b_type; std::vector<int> options; };
@@ -1314,7 +1317,7 @@ const Collection* zone_colour(const AttribDb& attrib, const Record& r, int zone)
 }
 // ==== hex colours ==== (HOST) GetColourZoneForComponent 0x82541310: skin components 3..5 take the skin zone 2
 // ==== face hair ==== (HOST) the brows' colour is one of the hair's
-int colour_zone(int colour_slot) { return colour_slot >= 3 && colour_slot <= 5 ? 2 : colour_slot == brow_colour_slot ? 1 : colour_slot; }
+int colour_zone(int colour_slot) { return colour_slot >= 3 && colour_slot <= 5 ? 2 : colour_slot == brow_colour_slot || colour_slot == beard_colour_slot ? 1 : colour_slot; }
 // The zone's default colour name (cac_colour_zone, GetDefaultColourForZone); "" for none
 std::string zone_default_name(const AttribDb& attrib, int zone) {
     for (const auto* z : attrib.of_class("cac_colour_zone"))
@@ -2449,8 +2452,12 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
         };
         if (colour_tones(attrib, 1, r.colours[brow_colour_slot], b, unused)) line("FaceBrow");
         const auto& hair_colour = r.colours[1].empty() ? zone_default_name(attrib, 1) : r.colours[1];
-        if (find_face_hair_style(r.colours[face_hair_slot]) && r.male && clean_shaven(parts, h) && colour_tones(attrib, 1, hair_colour, b, unused))
-            line("FaceHair_" + r.colours[face_hair_slot]);
+        // (user 2026-12-10) the beard's own colour when one is picked: a new style's, or (FaceBeard) the game's beard the head is painted with
+        const auto& beard_colour = r.colours[beard_colour_slot].empty() ? hair_colour : r.colours[beard_colour_slot];
+        if (find_face_hair_style(r.colours[face_hair_slot]) && r.male && clean_shaven(parts, h)) {
+            if (colour_tones(attrib, 1, beard_colour, b, unused)) line("FaceHair_" + r.colours[face_hair_slot]);
+        } else if (r.male && !clean_shaven(parts, h) && !r.colours[beard_colour_slot].empty() && colour_tones(attrib, 1, r.colours[beard_colour_slot], b, unused))
+            line("FaceBeard");
     }
     // ==== Custom Cosmetics meshes ==== (HOST) a top with its own shape shows the body's skin wherever it does not cover the torso
     // (an off-shoulder neckline, a cropped hem): the bare torso of the skater's gender in the arms' skin tone and body (the choice
@@ -2521,7 +2528,7 @@ std::string record_profile_text(const PartDb& parts, const AttribDb& attrib, con
 }
 } // namespace
 std::vector<cac::Colour> CasSession::colours_for_zone(int colour_slot) const {
-    if (colour_slot == brow_colour_slot) colour_slot = 1; // ==== face hair ==== (HOST) the hair's presets
+    if (colour_slot == brow_colour_slot || colour_slot == beard_colour_slot) colour_slot = 1; // ==== face hair ==== (HOST) the hair's presets
     if (colour_slot == grip_colour_slot) { // ==== griptape ==== (HOST) no zone of the game's: the deck's own grip (no colour, shown as its grey), then tape colours, kept as hex
         std::vector<Colour> grip;
         for (const char* name : {"#44484D", "#1C1C1C", "#E6E6E6", "#B3201E", "#E0701A", "#E8C522", "#3F9B3A", "#2A5FC4", "#6B35B0", "#E05A9C"}) {
@@ -2568,6 +2575,16 @@ std::string CasSession::default_colour(int colour_slot) const {
             return colon == std::string::npos ? d : d.substr(colon + 1);
         }
     return {};
+}
+// ==== face hair ==== (HOST, user 2026-12-10: "the eyebrow and beard thing are meant to be seperate from the hair in color")
+void CasSession::keep_face_colours() {
+    if (body() != CosmeticSource::skate3) return;
+    const auto hair = record.colours[1].empty() ? default_colour(1) : record.colours[1];
+    if (hair.empty()) return;
+    if (record.colours[brow_colour_slot].empty()) record.colours[brow_colour_slot] = hair;
+    const int head = record.installed[rostral];
+    const bool beard = record.male && head >= 0 && (!clean_shaven(parts, head) || find_face_hair_style(record.colours[face_hair_slot]));
+    if (beard && record.colours[beard_colour_slot].empty()) record.colours[beard_colour_slot] = hair;
 }
 void CasSession::set_colour(int colour_slot, const std::string& name) {
     record.colours[static_cast<std::size_t>(colour_slot)] = name;
@@ -3541,6 +3558,8 @@ void CreateSkaterScreen::set_screen_state(int menu) { // SetScreenState 0x82600A
             }
         }
         if (menu == m_brow) options = skate3_head ? std::vector<int>{80, 125, 116, 117, 118, 81, 82, 83, 96} : std::vector<int>{80, 81, 82, 83, 96};
+        // (user 2026-12-10) the beard's own colour: the colour row and its sliders under the style
+        if (menu == m_facial_hair) options = skate3_head && s_.record.male ? std::vector<int>{67, 132, 116, 117, 118, 119, 96} : std::vector<int>{67, 96};
         const auto at = std::find(parts_.begin(), parts_.end(), worn);
         selector_index_ = at == parts_.end() ? 0 : static_cast<int>(at - parts_.begin());
         break;
@@ -3804,6 +3823,7 @@ int CreateSkaterScreen::colour_slot(int option) const { // sub_82603E98: option 
     case 68: return 8; // facial hair
     case 76: return 6; // eye
     case 125: return brow_colour_slot; // ==== face hair ====
+    case 132: return beard_colour_slot; // ==== face hair ==== (user 2026-12-10)
     case 127: return grip_colour_slot; // ==== griptape ====
     case 98: {         // CASColourHelper::GetColourSlotForPartSlot
         if (current_part_ < 0) return -1;
@@ -3817,7 +3837,8 @@ int CreateSkaterScreen::colour_index(int option) const { // GetColourIndex 0x826
     if (slot < 0) return 0;
     const auto colours = s_.colours_for_zone(slot);
     // ==== face hair ==== brows without a colour of their own show the hair's
-    const auto& chosen = s_.record.colours[static_cast<std::size_t>(slot == brow_colour_slot && s_.record.colours[brow_colour_slot].empty() ? 1 : slot)];
+    const bool follows_hair = (slot == brow_colour_slot || slot == beard_colour_slot) && s_.record.colours[static_cast<std::size_t>(slot)].empty();
+    const auto& chosen = s_.record.colours[static_cast<std::size_t>(follows_hair ? 1 : slot)];
     for (std::size_t i = 0; i < colours.size(); ++i) if (colours[i].name == chosen) return static_cast<int>(i);
     if (const auto rgb = hex_colour(chosen)) { // ==== hex colours ==== the preset it is, else the nearest preset
         // (user 2026-12-09: "in edit skater the preset colors gets stuck when selecting it seems to 3 at a time then get stuck") a
@@ -3894,7 +3915,7 @@ int CreateSkaterScreen::menu_colour_slot(int menu) const {
 std::array<float, 3> CreateSkaterScreen::colour_rgb(int slot) const {
     if (slot < 0 || static_cast<std::size_t>(slot) >= s_.record.colours.size()) return {1.f, 1.f, 1.f};
     const auto& name = s_.record.colours[static_cast<std::size_t>(slot)];
-    if (slot == brow_colour_slot && name.empty()) return colour_rgb(1); // ==== face hair ==== the hair's until one is picked
+    if ((slot == brow_colour_slot || slot == beard_colour_slot) && name.empty()) return colour_rgb(1); // ==== face hair ==== the hair's until one is picked
     if (const auto rgb = hex_colour(name)) return *rgb;
     if (slot == grip_colour_slot) return {.8f, .16f, .16f}; // ==== griptape ==== none picked: where the sliders start (any of them shows at once)
     std::string preset = name;
@@ -3921,6 +3942,7 @@ void CreateSkaterScreen::commit_hsv() {
     const auto name = hex_colour_name(hsv_to_rgb(hsv_));
     hsv_for_ = name; // the hue stays where the slider left it (a grey has none of its own)
     if (s_.record.colours[static_cast<std::size_t>(hsv_slot_)] == name) return;
+    if (hsv_slot_ == 1) s_.keep_face_colours(); // ==== face hair ==== (user 2026-12-10)
     s_.set_colour(hsv_slot_, name);
     changed();
 }
@@ -3931,7 +3953,7 @@ void CreateSkaterScreen::commit_hsv() {
 // every 12 while each colour rebuilt the skater.
 constexpr int kColourCommitTicks = 2, kBrowCommitTicks = 12, // ==== face hair ==== the brows' colour rebuilds the head's maps
               kGripCommitTicks = 4, kGripAdjustTicks = 2; // ==== griptape ==== a grip colour paints the deck's map again (CasLiveSkater::grip_map)
-constexpr int commit_ticks(int slot) { return slot == brow_colour_slot ? kBrowCommitTicks : slot == grip_colour_slot ? kGripCommitTicks : kColourCommitTicks; }
+constexpr int commit_ticks(int slot) { return slot == brow_colour_slot || slot == beard_colour_slot ? kBrowCommitTicks : slot == grip_colour_slot ? kGripCommitTicks : kColourCommitTicks; }
 bool CreateSkaterScreen::colour_sliders(float left_x, float dpad_x) {
     const int menu = top();
     if (kMenus[menu].layout != 3) return false;
@@ -4397,6 +4419,7 @@ void CreateSkaterScreen::step_value(int o, int dir) { // ReceiveInput 0x825FC7E8
             // ==== hex colours ==== (HOST) a preset for an item tinted whole is kept as its colour (hex): its zone default stays a
             // real pick
             const bool pack_item = o == 98 && current_part_ >= 0 && whole_tint_part(s_.parts.parts[static_cast<std::size_t>(current_part_)]);
+            if (slot == 1) s_.keep_face_colours(); // ==== face hair ==== (user 2026-12-10)
             s_.set_colour(slot, pack_item ? hex_colour_name(preset_rgb(pick.base, pick.swatch)) : pick.name);
             changed();
             if (menu_colour_slot(top()) == slot) set_screen_state(top()); // ==== hex colours ==== the sliders and code follow
@@ -5106,7 +5129,11 @@ void CreateSkaterScreen::update(double seconds) {
             const auto name = hex_colour_name(*rgb);
             hsv_dirty_ = false;
             hsv_slot_ = -1; // the sliders follow the typed colour
-            if (s_.record.colours[static_cast<std::size_t>(slot)] != name) { s_.set_colour(slot, name); changed(); }
+            if (s_.record.colours[static_cast<std::size_t>(slot)] != name) {
+                if (slot == 1) s_.keep_face_colours(); // ==== face hair ==== (user 2026-12-10)
+                s_.set_colour(slot, name);
+                changed();
+            }
             set_screen_state(top()); // every row again: the sliders, the code (UpdateItemValue redraws only the highlighted one)
             flush_states();
         } else events.push_back("CreateSkater: \"" + text + "\" is not a colour code (RRGGBB)");

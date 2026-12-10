@@ -58,7 +58,10 @@ constexpr int glasses_colour_slot = 14, wrist_colour_slot = 15, truck_colour_slo
               brow_colour_slot = 22, face_hair_slot = 23,
               // ==== griptape ==== (HOST, griptape.hpp) the grip's own colour ("#RRGGBB", empty: the deck's grip as it is) and its picture
               // (no colour: grip_graphic_text, kept here so it is saved, undone and swapped as the colours are)
-              grip_colour_slot = 24, grip_graphic_slot = 25, colour_slot_count = 26;
+              grip_colour_slot = 24, grip_graphic_slot = 25,
+              // ==== face hair ==== (HOST, user 2026-12-10: "the eyebrow and beard thing are meant to be seperate from the hair in color")
+              // the beard's own colour (empty: the hair's, TU3): the game's beards and the new styles alike
+              beard_colour_slot = 26, colour_slot_count = 27;
 // The u8 fields after ComponentType (CACPart +36..+68, CACPart::SetUp 0x82DDE1B8); 1 set, 0 clear, 0xFF missing.
 enum Flag : int { is_colourizable, is_default, is_default_wear_style, is_layered_type, is_logoable, is_necklace_removed, is_skinned,
                   is_tattoo_viewing_choice, is_used_in_game, flag_count };
@@ -389,6 +392,10 @@ struct CasSession {
     // slots 3..5 are the skin zone 2) default cac_colour (cac_colour_zone Hash_74DF44D2C52AFC68); "" when the zone has none.
     std::string default_colour(int colour_slot) const;
     void set_colour(int colour_slot, const std::string& name); // CASSimManager::SetColourForZone 0x82538060 (eye / board parts)
+    // ==== face hair ==== (HOST, user 2026-12-10: "the eyebrow and beard thing are meant to be seperate from the hair in color") called
+    // before Edit Skater sets the hair colour: brows and a beard still following the hair keep the colour they show (the hair's until now)
+    // as their own, so the new hair colour leaves them as they are. Skate 3's heads only (the only ones these colours draw on).
+    void keep_face_colours();
     struct Gesture { const char* label; std::uint64_t animation; const char* clip; };
     static const std::array<Gesture, 37>& gestures(); // FrontEndState_CaC+6192 (ctor 0x825F4B98)
     // FrontEndState_CaC's own fields, kept here so a reload of the set (a rebuilt skater) resumes the screen where it was.

@@ -798,6 +798,64 @@ void face_hair(const CasSources& sources) {
             const auto covered = build(head, look);
             check(covered > 150 && covered < 20000, std::string("a brow colour on a ") + (dark ? "dark " : "light ") + (male ? "man" : "woman") + " covers " + std::to_string(covered) + " texels");
         }
+    // (user 2026-12-10: "the eyebrow and beard thing are meant to be seperate from the hair in color") the game's own beards in a colour of
+    // their own: every bearded man's head has the same head clean shaven (the painted beard taken out exactly), and each of the seven is
+    // drawn again in a colour on a light and a dark man
+    std::size_t bearded = 0, without_twin = 0;
+    for (const auto& [id, m] : db.models) {
+        if (m.slot != "Rostral" || foreign_model_source(id) != CosmeticSource::skate3 || m.name != "head_mesh") continue;
+        std::vector<const CasDbMaterial*> heads;
+        for (const auto& loop : m.material_loops)
+            for (const auto material : loop)
+                if (const auto at = db.materials.find(material); at != db.materials.end()) heads.push_back(&at->second);
+        for (const auto* h : heads) {
+            const auto style = h->attribute("FacialHairStyle");
+            // (the heads without brows are no skater's: the brow colour's art, FaceHairBuilder::bare_head)
+            if (style.empty() || style == "clean shaven" || h->attribute("EyebrowStyle").empty()) continue;
+            ++bearded;
+            const auto twin = [&](std::initializer_list<const char*> fields) {
+                return std::any_of(heads.begin(), heads.end(), [&](const CasDbMaterial* c) {
+                    if (c->attribute("FacialHairStyle") != "clean shaven") return false;
+                    for (const char* f : fields)
+                        if (c->attribute(f) != h->attribute(f)) return false;
+                    return true;
+                });
+            };
+            if (!twin({"SkinTone", "EyebrowStyle", "EyebrowColour", "HairlineShadowStyle", "HairlineShadowColour"})) {
+                ++without_twin;
+                if (without_twin <= 4)
+                    std::printf("INFO   no exact twin: %s, tone %s, brow %s %s, hairline %s %s\n", style.c_str(), h->attribute("SkinTone").c_str(),
+                                h->attribute("EyebrowStyle").c_str(), h->attribute("EyebrowColour").c_str(), h->attribute("HairlineShadowStyle").c_str(),
+                                h->attribute("HairlineShadowColour").c_str());
+            }
+        }
+    }
+    std::printf("INFO   %zu bearded Skate 3 heads, %zu without a clean shaven twin\n", bearded, without_twin);
+    check(bearded > 0 && without_twin == 0, "every bearded Skate 3 man's head has the same head clean shaven");
+    const std::array<float, 3> blond{.85f, .7f, .4f};
+    for (const char* style : {"stubble", "soul patch", "stache", "handle bar", "goatee", "full beard", "billy goat"})
+        for (const bool dark : {false, true}) {
+            Head head;
+            std::uint64_t best = ~0ull;
+            for (const auto& [id, m] : db.models) {
+                if (m.slot != "Rostral" || foreign_model_source(id) != CosmeticSource::skate3 || m.name != "head_mesh") continue;
+                for (const auto& loop : m.material_loops)
+                    for (const auto material : loop) {
+                        const auto at = db.materials.find(material);
+                        if (at == db.materials.end() || material >= best) continue;
+                        const auto& a = at->second;
+                        if (a.attribute("FacialHairStyle") != style || a.attribute("EyebrowStyle").empty() || a.attribute("SkinTone") != (dark ? "dark" : "light")) continue;
+                        best = material;
+                        head = {id, material};
+                    }
+            }
+            check(head.material != 0, std::string("a ") + (dark ? "dark" : "light") + " man with " + style);
+            if (!head.material) continue;
+            FaceHairLook look;
+            look.beard = blond;
+            const auto covered = build(head, look);
+            check(covered > 150 && covered < 120000, std::string("the game's ") + style + " in its own colour" + (dark ? " (dark)" : " (light)") + " covers " + std::to_string(covered) + " texels");
+        }
     char* e = nullptr;
     std::size_t n = 0;
     if (_dupenv_s(&e, &n, "SKATE3_FACE_HAIR_SHEET") == 0 && e && !tiles.empty()) {
@@ -806,6 +864,53 @@ void face_hair(const CasSources& sources) {
         for (const auto& t : tiles) out.write(reinterpret_cast<const char*>(t.rgba.data()), static_cast<std::streamsize>(t.rgba.size()));
     }
     std::free(e);
+}
+
+// (user 2026-12-10: "the eyebrow and beard thing are meant to be seperate from the hair in color") Edit Skater: a hair colour leaves the
+// brows and the beard as they look (CasSession::keep_face_colours), and a beard colour of its own is a FaceBeard line, kept in the record
+void face_colours(const fs::path& game, const std::shared_ptr<const CasSources>& sources) {
+    CasSession s;
+    s.sources = sources;
+    s.db_big = game / "big" / "db.big";
+    std::error_code ec;
+    const auto dir = fs::temp_directory_path() / "skate3_face_colour_tests";
+    fs::create_directories(dir, ec);
+    s.record_path = dir / "record.txt";
+    fs::remove(s.record_path, ec);
+    if (!s.ensure_loaded()) { check(false, "an Edit Skater session"); return; }
+    s.new_player(true);
+    auto& r = s.record;
+    const int worn = r.installed[cac::rostral];
+    check(worn >= 0, "a new man wears a head");
+    if (worn < 0) return;
+    const auto& now = s.parts.parts[static_cast<std::size_t>(worn)];
+    int bearded = -1; // the same head with the game's full beard
+    for (const int i : s.parts.by_slot[cac::rostral]) {
+        const auto& p = s.parts.parts[static_cast<std::size_t>(i)];
+        bool same = p.source == CosmeticSource::skate3 && s.parts.text(p, cac::facial_hair_style) == "full beard";
+        for (const int f : {cac::gender, cac::skin_tone, cac::eyebrow_style, cac::hairline_shadow_style, cac::hairline_shadow_colour})
+            same = same && p.fields[static_cast<std::size_t>(f)] == now.fields[static_cast<std::size_t>(f)];
+        if (same) { bearded = i; break; }
+    }
+    check(bearded >= 0, "the new man's head with a full beard");
+    if (bearded < 0) return;
+    r.installed[cac::rostral] = bearded;
+    const auto hair = r.colours[1].empty() ? s.default_colour(1) : r.colours[1];
+    auto text = s.profile_text(true);
+    check(text.find("FaceBrow") == std::string::npos && text.find("FaceBeard") == std::string::npos, "nothing picked: the brows and the beard follow the hair");
+    s.keep_face_colours();
+    s.set_colour(1, "#E0C080");
+    check(!hair.empty() && r.colours[cac::brow_colour_slot] == hair && r.colours[cac::beard_colour_slot] == hair,
+          "a new hair colour leaves the brows and the beard in the old one (" + hair + ")");
+    text = s.profile_text(true);
+    check(text.find("tint\tFaceBrow\t") != std::string::npos && text.find("tint\tFaceBeard\t") != std::string::npos, "the brows and the beard as lines of their own");
+    s.set_colour(cac::beard_colour_slot, "#AA3311");
+    s.keep_face_colours();
+    check(r.colours[cac::beard_colour_slot] == "#AA3311", "a beard colour picked stays");
+    r.save(s.record_path, s.parts);
+    cac::Record back;
+    check(back.load(s.record_path, s.parts) && back.colours[cac::beard_colour_slot] == "#AA3311", "the readable record keeps the beard colour");
+    fs::remove_all(dir, ec);
 }
 
 void with_data(const fs::path& game, const fs::path& skate2, const fs::path& skate1) {
@@ -2027,6 +2132,7 @@ void with_data(const fs::path& game, const fs::path& skate2, const fs::path& ska
         }
     }
     face_hair(*sources);
+    face_colours(game, sources);
     if (sources->foreign.empty()) std::printf("SKIP: neither Skate 2 nor Skate 1 is set up (SKATE2_DATA / SKATE1_DATA)\n");
 }
 

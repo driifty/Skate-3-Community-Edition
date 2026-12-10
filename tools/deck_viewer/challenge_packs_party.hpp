@@ -13,7 +13,8 @@
 namespace skate3::viewer::challenge_packs {
 
 // A challenge as the game a Party Play host runs (Host::Custom: the retail game of its type with these spots over its own). The area
-// is a box round the start (a 1-Up has no volume; the other types' spot, as a custom map's box without one).
+// is a box round the start, its "area" (a 1-Up has no volume; the other types' spot and out of bounds: a Spot Battle's line must touch
+// it, so "anywhere" makes one score wherever it is landed, as the 1-Up it came from did).
 inline ::party_play::Host::Custom custom_of(const Challenge& c) {
     ::party_play::Host::Custom g;
     g.id = c.id;
@@ -22,7 +23,7 @@ inline ::party_play::Host::Custom custom_of(const Challenge& c) {
     g.start = rows_of(c.start);
     g.wait = rows_of(c.wait);
     g.area = g.start;
-    g.half = {8.f, 6.f, 8.f};
+    g.half = c.area_half;
     if (c.time_limit) g.fields.emplace_back("TimeLimit", ::party_play::V::number(*c.time_limit));
     return g;
 }
