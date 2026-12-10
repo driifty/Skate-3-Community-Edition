@@ -1,3 +1,14 @@
+SCORING: STATIONARY TAKE-OFF READS THE DAMPED COM VELOCITY (2026-12-10, branch `ce-bugs-dec09` at CE main 380c1258; user:
+  "theres a bug with points calculations ... the issue is with low speed where normally a person would get full points, however in
+  ours there not", with a demo). Details: research/SCORING_1TO1.md "Stationary take-off".
+- Under 4 m/s across up at take-off an air scores x0.2 (AirCollector::Enter 82DA8078; hippy jumps 82DABE98). TU3 reads SystemReckoning's
+  damped COM velocity (CentreOfMassFilter 82DE56B0: 0.75 old + 0.25 raw); score_feed fed the raw one (~0.5 m/s lower at the pop).
+  Now graph_skater publishes out.damped_com_velocity (the existing filter port) and score_feed uses it; SKATE3_SCORE_RAW_COM=1 = old.
+- Checks: the demo replays bit-exact (scratch playtest layout M:\S3T\pts-game); 38 of its 264 take-offs no longer cut, 8 newly cut.
+  Real game (recomp + trace mod, AirCollector flag +2390 watched): 6 kickflips at a raw 3.64-3.74 / damped ~4.0-4.1 m/s = full points
+  (old port x0.2, new port full); at damped ~3.3-3.6 = x0.2 in both. score_feed_tests "stationary take-off".
+- State: MERGED into CE main on the user's word ("Yes fix in cpp too", 2026-12-10); ported to skate 3 cpp the same day. Not pushed.
+
 SHADER SAFETY: LIBRARIES ON NVIDIA ONLY, A CRASH GUARD (2026-12-10, branch `ce-bugs-dec09` at CE main 42332862; a tester: "new
   version insta crashes and my graphics driver gives crash report now", exit 0xC0000005; user: "it did touch the renderer you changed
   shader compilation"). Details: research/PERFORMANCE.md "Shader safety".
