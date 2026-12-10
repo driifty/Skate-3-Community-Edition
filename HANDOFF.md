@@ -5,7 +5,7 @@ BETTER PARTY PLAY'S SCORING BOXES IN ONLINE ROUNDS TOO (2026-12-10, branch `onli
   LocalSpotVolumes too) + main.cpp's online indicator draw, on the same Better Party Play switch; "anywhere" pack boxes not outlined.
 - Checks: hidden runs on the local 0.3.7 server: The Kink (ots_univ_01_ol) outline on screen, none with the switch off; Swiss Cheese
   Moon (Skate 2 graph) 1 box. ctest -E world_query_candidate 257/257.
-- State: committed on `online-scoring-boxes`, NOT merged.
+- State: MERGED into CE main on the user's word ("Merge it", 2026-12-10). Not pushed; playtest not rebuilt.
 
 SMOKEY'S CHALLENGES CLEAN-UP: NO ROUNDS, NO SKATE IT MAPS, NO SKATE 2 OFFICIAL SPOTS, THE SESSIONS AS SPOT BATTLES (2026-12-10, branch `smokeys-cleanup` from CE
   main f2cf355e, worktree ..\.CLAUDE WORKSPACES\skate3-ce-grip; user: "all the round loading ones can go like hawaii round 1/2/3/4/5 ...
