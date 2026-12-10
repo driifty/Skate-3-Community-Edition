@@ -39,6 +39,7 @@
 #include <cstdlib>
 #include <deque>
 #include <limits>
+#include <set>
 
 namespace online_challenge {
 namespace sm = skate3::missions;
@@ -916,6 +917,28 @@ public:
                     n.placed = true;
                     out.push_back(n);
                 }
+        return out;
+    }
+    // ==== Better Party Play ==== "Scoring Boxes" online too (user 2026-12-10: "driftys scoring areas, are meant to show up in online,
+    // they dont"): the round's Spot Battle boxes a line has to touch (SpotVolumes; Skate 2's own spots: LocalSpotVolumes too), as
+    // party_play::Host::spot_boxes gives Party Play's. Display only.
+    std::vector<sa::ArenaTriggerVolume> spot_boxes() const {
+        std::vector<sa::ArenaTriggerVolume> out;
+        if (!runtime_ || stopped_ || !self_ || (challenge_.type != 53 && challenge_.type != 9)) return out;
+        std::set<std::uint64_t> seen;
+        for (const char* f : {"SpotVolumes", "LocalSpotVolumes"}) {
+            const auto v = self_->field(f);
+            if (!v) continue;
+            std::vector<V> items = v->items;
+            if (v->kind == V::Kind::String) items.push_back(*v);
+            for (const auto& i : items) {
+                if (i.kind != V::Kind::String || i.s.size() != 16 || i.s == "0000000000000000") continue;
+                try {
+                    const auto id = std::stoull(i.s, nullptr, 16);
+                    if (const auto it = index_.volumes.find(id); it != index_.volumes.end() && seen.insert(id).second) out.push_back(it->second);
+                } catch (const std::exception&) {}
+            }
+        }
         return out;
     }
     // A type 1 item's world-space arena spline (S.K.A.T.E.'s glowing play-area outline, visual_indicator_blue), read from the

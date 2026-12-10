@@ -18,6 +18,8 @@ inline constexpr std::uint32_t kWhite = 0xFFFFFFFFu; // ribbon.frag reads images
 
 inline void append(const skate3::assets::ArenaTriggerVolume& box, const V3& eye, std::vector<skate3::render::RibbonVertex>& out,
                    std::vector<skate3::render::RibbonBatch>& batches) {
+    // a box wider than a world (a challenge pack's "area": "anywhere", challenge_packs.hpp kAnywhere) has no outline to show
+    if (std::max({box.half_extent[0], box.half_extent[1], box.half_extent[2]}) > 5000.f) return;
     const std::uint32_t first = static_cast<std::uint32_t>(out.size());
     std::array<V3, 3> axis{}; // half edges in the world
     for (std::size_t k = 0; k < 3; ++k) {

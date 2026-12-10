@@ -1,3 +1,12 @@
+BETTER PARTY PLAY'S SCORING BOXES IN ONLINE ROUNDS TOO (2026-12-10, branch `online-scoring-boxes` from CE main 44ae83de, worktree
+  ..\.CLAUDE WORKSPACES\skate3-ce-grip; user: "driftys scoring areas, are meant to show up in online, they dont"). Details:
+  research/PARTY_PLAY.md 31 "Online too".
+- Drifty's Scoring Boxes (2037183e) drew only in Party Play. online_challenge.hpp `spot_boxes()` (SpotVolumes; Skate 2 graph rounds
+  LocalSpotVolumes too) + main.cpp's online indicator draw, on the same Better Party Play switch; "anywhere" pack boxes not outlined.
+- Checks: hidden runs on the local 0.3.7 server: The Kink (ots_univ_01_ol) outline on screen, none with the switch off; Swiss Cheese
+  Moon (Skate 2 graph) 1 box. ctest -E world_query_candidate 257/257.
+- State: MERGED into CE main on the user's word ("Merge it", 2026-12-10). Not pushed; playtest not rebuilt.
+
 SMOKEY'S CHALLENGES CLEAN-UP: NO ROUNDS, NO SKATE IT MAPS, NO SKATE 2 OFFICIAL SPOTS, THE SESSIONS AS SPOT BATTLES (2026-12-10, branch `smokeys-cleanup` from CE
   main f2cf355e, worktree ..\.CLAUDE WORKSPACES\skate3-ce-grip; user: "all the round loading ones can go like hawaii round 1/2/3/4/5 ...
   all the 1 round 1ups needs changing into normal spot battles ... and all the ones that are like rio ... that are skate it maps we
