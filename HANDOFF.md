@@ -1,3 +1,26 @@
+SMOKEY'S CHALLENGES ONLINE: THE PACKS' SESSION SPOTS ARE ONLINE GAMES BETWEEN CE PLAYERS WITH THE SAME PACK (2026-12-10, branch
+  `smokey-online` from CE main 2aea8528 + e9f9cb8c, worktree ..\.CLAUDE WORKSPACES\skate3-ce-picture-edges; user: "the smokey challenges,
+  make em work online"). Details: research/modding/CUSTOM_CHALLENGES.md "Online", research/ONLINE.md "Challenge packs online".
+- Now: main.cpp lists every installed pack's games with the online challenges (online_play.hpp ChallengeInfo::pack, `cc_<id>`), key
+  this port's own: the id + challenge_packs_online.hpp `online_rules` (TimeLimit / CumulativeScoring, `/pack=<id>@<version>`, the
+  challenge's type, world, start, waiting spot, area), so only Community Edition players with the same pack meet. Map: the world's map
+  stem (WorldDirectory, as the Party Play row travels); a world with no map here leaves its games out; the Skate 3 DLC parks are
+  `online_play::pack_worlds()` (world_of, the Sessions tab's place name). The round host runs them as Party Play does (load_custom with
+  challenge_packs::custom_of), arrival at the start (slots 1.2 m apart).
+- The Online Challenge Map (mission_host.hpp OnlineMap::packs): in their type's Versus list under their pack group's header, after the
+  custom maps, sorted; the Game filter by their world (Skate 2 and its DLC worlds under Skate 2). While the Custom Challenges mod is off
+  the map, the Sessions tab and Quick Match leave them out (they stay registered: the mod switches in the game). Also: a Skate 2 DLC
+  world's session in the Sessions tab is named by its world ("Community Center (Skate 2)"), not "Industrial".
+- Checked: ctest -E world_query_candidate 257/257 (online_places: a pack world's travel; online_places_retail: the packs' rows under
+  their groups, sorted, the Game filter's Skate 2 lists only Skate 2 pack games). Two hidden clients on the local 0.3.7 server
+  (scratchpad pack_duo.ps1: --online-challenge cc_s3c_library_entrance, --mods off --mod custom-challenges=on, --online-turn-trick
+  with a --script-input / --script-realtime pad): "ONLINE 97 challenge pack games" on both; host and joiner arrive at the start
+  (231.52, 99.46, -438.26) and the next slot; "runs on the retail game ots_dwtn_02_ol with TimeLimit 20, CumulativeScoring true";
+  turns pass A -> B -> A -> B, A's line 1,765 ("Spot Owned!"), B's 1,666, the same board on both games; a round 1 turn ran its 20 s
+  past its line; round 2's turns ended at a bail (the retail Session Spot rule).
+- Not run: the map's rows on screen, the mod switched off in a run, a pack game in a DLC park or a Skate 2 world online.
+- State: MERGED into CE main. Not pushed; playtest not rebuilt (the CE main session rebuilds it).
+
 SMOKEY'S CHALLENGES ARE SESSION SPOTS (PACK 1.2.0): A TURN NO LONGER ENDS WITH ITS FIRST LINE (2026-12-10, branch `smokeys-sessions`
   from CE main 2aea8528, worktree ..\.CLAUDE WORKSPACES\skate3-ce-input-delay; user: "it only runs for 3 seconds before like
   blackscreening and going to the next round it only started doing this with switching em to spot battle", then "make em all session
