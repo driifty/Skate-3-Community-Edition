@@ -1,3 +1,19 @@
+CUSTOM PICTURES NO LONGER SMEAR ACROSS CLOTHES AT SHALLOW ANGLES OR SMALL SIZES (2026-12-10, branch `picture-edges` from CE main
+  f2cf355e, worktree ..\.CLAUDE WORKSPACES\skate3-ce-picture-edges; user: "on shallow veiwing angles clothing item custom images get
+  fucked up", "also if you make it really small it does this too" (a cross over the whole shirt back)).
+- Cause: map.frag clamps a stamped part's decal coordinate half a texel inside the sheet, so outside the stamp the sheet's edge
+  texels repeat (the retail clamped decal sampler; retail sheets are clear there at every mip). A player's picture is clear only in
+  its 2-texel mip 0 border; the renderer's blitted mips average that into the picture's edge colours, and a minified fetch (a
+  grazing angle, a small stamp) smeared them: streaks down the shirt's sides, a band / cross through a small picture.
+- Fix (map.frag, HOST): for a player's picture (bank word 13) the i_decal fetch is clear outside the stamp's 0..1 square
+  (s3_host_stamp_outside / s3_stamp_texel in s3_decal_grad / _lod; the word 13 ink pass skips it there), as
+  assets::cas_tattoo_chart already samples the other tattoos. Retail sheets fetch as before. research/CREATE_A_SKATER.md "Render".
+- Checks: ctest -E world_query_candidate 257/257. Hidden two-client runs on the local 0.3.7 server (B watching A, an opaque
+  picture with a green frame on the stampable tee OuterTorso 801095192c838106, back placement): before, a tiny picture (scale 15)
+  threw a green band round the whole torso and a big one (scale 2.2) a green line down the torso's side; after, both gone, the
+  picture itself unchanged. Notes: side-session-notes ce-picture-edges.md.
+- State: committed on `picture-edges`; NOT merged (waits for the user's word). Not pushed; playtest not rebuilt.
+
 PEDS / CARS: SKATE 1 / 2 MAPS RUN THEIR OWN PEDS AND TRAFFIC WITH THE LIVING WORLD OFF; MODS > OTHER > PEDS / CARS (2026-12-10, branch
   `peds-cars-menu` from CE main 42332862, worktree ..\.CLAUDE WORKSPACES\skate3-ce-mods-ui; user: "i went on my game yesterday and it
   just wasnt there", "add this to other section in mods called peds/cars clicked pulls up a submenu to toggle them on and off").

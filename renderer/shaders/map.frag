@@ -377,8 +377,16 @@ vec4 s3_with_tattoos(vec4 decal){
     const vec3 other=textureGrad(sampler2D(textures[nonuniformEXT(s3_host_tattoos)],samplers[0]),native_uv2,s3_host_tattoo_dx,s3_host_tattoo_dy).rgb;
     return vec4(mix(vec3(1.0),decal.rgb,decal.a)*other,1.0);
 }
-#define s3_decal_grad(image,p,dx,dy) s3_with_tattoos(textureGrad(image,(p).xy,dx,dy))
-#define s3_decal_lod(image,p,lod) s3_with_tattoos(textureLod(image,(p).xy,lod))
+// ==== picture edges ==== (HOST, user 2026-12-10: the player's picture "fucked up" across a shirt on shallow viewing angles, and a
+// cross over the whole back when made small) main() clamps the zone's stamp coordinate, so outside the stamp the sheet's edge texels
+// repeat (I: the retail clamped decal sampler); a retail sheet's are clear at every mip. A player's picture is clear only in its 2-texel
+// mip 0 border: the renderer's blitted mips average that border into the picture's edge colours, and a minified fetch (a grazing angle,
+// a small stamp) smears them over the part. For a player's picture (bank word 13) main() sets this outside the stamp's 0..1 square and
+// the fetch is clear there, as the tattoo chart's sampling already is (assets::cas_tattoo_chart). Retail sheets fetch as before.
+bool s3_host_stamp_outside = false;
+vec4 s3_stamp_texel(vec4 decal){return s3_host_stamp_outside?vec4(0.0):decal;}
+#define s3_decal_grad(image,p,dx,dy) s3_with_tattoos(s3_stamp_texel(textureGrad(image,(p).xy,dx,dy)))
+#define s3_decal_lod(image,p,lod) s3_with_tattoos(s3_stamp_texel(textureLod(image,(p).xy,lod)))
 #include "character_native.glsl"
 #endif
 #endif
@@ -2227,6 +2235,8 @@ void main() {
             const vec2 mapped=vec2(dot(r0,vec3(native_uv2,1.0)),dot(r1,vec3(native_uv2,1.0)));
             const vec2 edge=0.5/vec2(textureSize(sampler2D(textures[nonuniformEXT(s3_native_texture(m3.w,4))],samplers[0]),0));
             inputs[0].zw=clamp(mapped,edge,1.0-edge);
+            // ==== picture edges ==== a player's picture is clear outside its square at every mip (s3_stamp_texel above)
+            s3_host_stamp_outside=s3_native_word(m3.w,13)==1u&&(any(lessThan(mapped,vec2(0.0)))||any(greaterThan(mapped,vec2(1.0))));
         }
         // HOST mod: the Graphics Overhaul's sun (the HDRI's) in place of the bank's authored one (s3_native_constant). ==== skate 2
         // world ==== also Skate 2's own sun (host_sun.w = 1, FrameParams::world_sun): the banks were built with University's.
@@ -2258,7 +2268,7 @@ void main() {
             const float brightness=clamp(max(result.r,max(result.g,result.b)),0.0,1.0);
             if(ink_peak>0.0)result.rgb=mix(result.rgb,(ink.rgb/ink_peak)*brightness,ink.a);
         }
-        if(stamp_zone!=0u&&stamp_zone<=5u&&s3_native_word(m3.w,13)==1u){
+        if(stamp_zone!=0u&&stamp_zone<=5u&&s3_native_word(m3.w,13)==1u&&!s3_host_stamp_outside){
             // Native lighting can clip the decal's channels independently. Keep
             // its visible brightness and restore the imported RGB proportions.
             const vec4 ink=texture(sampler2D(textures[nonuniformEXT(s3_native_texture(m3.w,4))],samplers[0]),inputs[0].zw);
