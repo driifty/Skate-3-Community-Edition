@@ -9,7 +9,7 @@ GRAPHICS OVERHAUL: DEPTH OF FIELD AND MORE FOG SETTINGS (2026-12-11, branch `gfx
 - Checks: build/game Release clean; ctest -E world_query_candidate 257/257 (mods_check: the new rows, Dark style, DOF on / off; the
   overhaul's section list gained Depth of Field); hidden GPU runs and screenshots (scratchpad). Not checked: a real play session with
   DOF in a replay, MSAA on with DOF (resolve path shared with the AO).
-- State: merged into local CE main, NOT pushed (user: "dont push it till i tell u too"). Test folder `.TESTING BUILDS\Skate 3 Community
+- State: merged into CE main and pushed 2026-12-11 (GitHub main 8f527506, after the user said "Push it"). Test folder `.TESTING BUILDS\Skate 3 Community
   Edition - DOF Fog` (build 120904).
 
 REPLAY EDITOR IN FREE PLAY AND ONLINE FREE ROAM (2026-12-11, branch `freeplay-replay` from CE main 1fa80df5, worktree
