@@ -1,3 +1,14 @@
+SCORING BOXES TAKE THE HUD COLOUR (2026-12-11, branch `hud-scoring-boxes` from GitHub main 2f2d3ac5, worktree
+  .claude/worktrees/hud-scoring-boxes; asked through the CE main session, user: "can u make it so the scoring boxes change colour with
+  the hud"). Details: research/PARTY_PLAY.md 31 "The HUD's colour".
+- Better Party Play's Scoring Boxes outline = HUD Colours' glow colour, else its text colour; Retail / mod off = the old cyan. Read
+  every frame (live); Party Play and online use the same draw. Outline only, alpha as before.
+- Checks: build/game Release; ctest -E world_query_candidate 256/256; hidden Party Play runs at The Kink with Red, Lime and Retail
+  (red / lime / cyan outlines). Not run: an online round (same code line), changing the colour mid-round by pad.
+- Test folder: `.TESTING BUILDS\Skate 3 Community Edition - HUD Scoring Boxes`, build 121105 (no launcher.exe; config, profile,
+  input_configs and weather copied from F:\downloads\New folder (9)\gamedata).
+- State: merged into CE main and pushed 2026-12-11 (user: "just push").
+
 GRAPHICS OVERHAUL: DEPTH OF FIELD AND MORE FOG SETTINGS (2026-12-11, branch `gfx-dof-fog` from CE main 0b56db24, worktree
   .CLAUDE WORKSPACES/skate3-ce-gfx2; asked through the CE main session, user: "could u add dof settings and make more fog settings for
   like darker fog"). Details and costs: research/modding/ATMOSPHERE.md "Fog look and Depth of Field".

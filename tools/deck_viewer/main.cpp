@@ -18110,7 +18110,7 @@ int run_viewer(int argc,char** argv,FreePlaySession& session,std::optional<MapTr
                         frame.add(*sp->second,st->second.ribbon,world_axes,centre,trail_style.colour_texture,trail_style.background_texture);
                     }
                     static std::size_t party_drawn=~std::size_t{0};if(frame.blocks.size()!=party_drawn){party_drawn=frame.blocks.size();std::cout<<indicator_tag<<" indicators drawn "<<frame.blocks.size()<<"\n";}
-                    std::vector<render::RibbonVertex> ribbon;std::vector<render::RibbonBatch> ribbon_batches;for(const auto& box:boxes)scoring_boxes::append(box,{cam.x,cam.y,cam.z},ribbon,ribbon_batches);
+                    std::vector<render::RibbonVertex> ribbon;std::vector<render::RibbonBatch> ribbon_batches;if(!boxes.empty()){const auto box_colour=scoring_boxes::hud_colour();for(const auto& box:boxes)scoring_boxes::append(box,{cam.x,cam.y,cam.z},ribbon,ribbon_batches,box_colour);} // HUD Colours, read each frame
                     frame.append_to(ribbon,ribbon_batches);
                     viewer.set_ribbon_splines(std::move(frame.blocks));viewer.set_world_ribbons(std::move(ribbon),std::move(ribbon_batches));
                 }
