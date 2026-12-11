@@ -1,3 +1,17 @@
+GRAPHICS OVERHAUL: DEPTH OF FIELD AND MORE FOG SETTINGS (2026-12-11, branch `gfx-dof-fog` from CE main 0b56db24, worktree
+  .CLAUDE WORKSPACES/skate3-ce-gfx2; asked through the CE main session, user: "could u add dof settings and make more fog settings for
+  like darker fog"). Details and costs: research/modding/ATMOSPHERE.md "Fog look and Depth of Field".
+- Sky & Fog: Fog Style (Default / Dark / Night Mist / Smog / Thick, Custom), Fog Density, Fog Start, Fog Brightness, Fog Colour; saved in
+  presets (optional keys). Default = the fog exactly as before (0 px different from main in 4 scenes).
+- New Depth of Field page (main page after Water): Off by default; Focus Skater (follows the player, replay camera too) or Distance,
+  Blur Strength, Sharp Range, Blur In Front. Half-size separable pass after the AO: +0.15..0.21 ms at 1440p on the 3070. Fog styles cost
+  nothing measurable.
+- Checks: build/game Release clean; ctest -E world_query_candidate 257/257 (mods_check: the new rows, Dark style, DOF on / off; the
+  overhaul's section list gained Depth of Field); hidden GPU runs and screenshots (scratchpad). Not checked: a real play session with
+  DOF in a replay, MSAA on with DOF (resolve path shared with the AO).
+- State: merged into local CE main, NOT pushed (user: "dont push it till i tell u too"). Test folder `.TESTING BUILDS\Skate 3 Community
+  Edition - DOF Fog` (build 120904).
+
 REPLAY EDITOR IN FREE PLAY AND ONLINE FREE ROAM (2026-12-11, branch `freeplay-replay` from CE main 1fa80df5, worktree
   .claude/worktrees/freeplay-replay; asked through the CE main session, user: "online freeplay"). Details: research/REPLAY_EDITOR.md
   section 1 "Free Play and online".
