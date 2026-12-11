@@ -1,3 +1,16 @@
+REPLAY EDITOR IN FREE PLAY AND ONLINE FREE ROAM (2026-12-11, branch `freeplay-replay` from CE main 1fa80df5, worktree
+  .claude/worktrees/freeplay-replay; asked through the CE main session, user: "online freeplay"). Details: research/REPLAY_EDITOR.md
+  section 1 "Free Play and online".
+- Offline Free Play: already worked (row + Back, play / scrub / edit, quit back to Free Play with no reload, recording restarts).
+- Online: Mods > Other "Online Replay Editor" (config.ini online_replay_editor, default on): Back and Create > Replay Editor in the
+  lobby / free skate, never during a round (loading or running); a round loading closes the editor; while it is open the session
+  resends the last sample (online_play.hpp set_held_still) so the others keep seeing the skater.
+- Checks: build/game Release clean, ctest -E world_query_candidate 257/257 (playtest_config with the new key); hidden offline Free
+  Play run (row, RB, RT, A, quit, Back, quit, pause); two hidden clients on a local 0.3.7 skate2-server (throwaway key in the
+  scratchpad, not the release key): A opened / left the editor twice in ONLINE_FREESKATE, B traced TestA every 2 s with no gap,
+  no kick. Not checked: a round loading while the editor is open, the toggle Off in game, a real pad, the official server.
+- State: see the merge line below.
+
 SMOKEY'S CHALLENGES ONLINE: THE PACKS' SESSION SPOTS ARE ONLINE GAMES BETWEEN CE PLAYERS WITH THE SAME PACK (2026-12-10, branch
   `smokey-online` from CE main 2aea8528 + e9f9cb8c, worktree ..\.CLAUDE WORKSPACES\skate3-ce-picture-edges; user: "the smokey challenges,
   make em work online"). Details: research/modding/CUSTOM_CHALLENGES.md "Online", research/ONLINE.md "Challenge packs online".

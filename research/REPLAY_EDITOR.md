@@ -41,6 +41,16 @@ code/data), **I** INFERRED, **H** HOST (port-only), **M** MISSING. The base-XEX 
   it); the editor's exit closes it back to play. M: teleport / save-busy / online gates (no port state), the cue (record name not
   recovered). The editor starts with the buttons already down marked held (cInputPad records are global 0x82966F30: the press that
   opened it, Back or the hub's A, has no new edge in state 12).
+- Free Play and online (2026-12-11, branch `freeplay-replay`). Offline Free Play (Pause > Free Play > Go Skate) was never blocked:
+  the FreePlay crossbar has Create > Replay Editor, Back opens it, the quit returns to Free Play with no reload (checked by hidden runs).
+  (Test trap: `--menu-input spawn_picker` toggles the crossbar open and leaves it open through Go Skate, so `PauseFrontEnd::active()`
+  stays true: nothing records and Back is refused. Drive the real row instead: career pause, 5 x down = SoloFreeskate, select.)
+  Online the port refused it everywhere (user, 2026-11-30). HOST (user, 2026-12-11 "online freeplay"): Mods > Other "Online Replay
+  Editor" (config.ini `online_replay_editor`, default on) allows Back and the Create row in online free roam (lobby / free skate),
+  never while a round loads or runs (`facts.online_round` = `round_busy()`); a round that loads with the editor open closes it
+  (`PauseMenuHost::close_replay_editor`). The game is held under the editor and `Session::set_held_still` resends the last sample
+  (as from the character-creator set), so the others keep seeing the skater where it stood. M: TU3's allowed online case (MP
+  attribute 830C6118 == 22) was not identified. `--replay-trace` refusals now print `[fe <what is open>; N recorded]`.
 - R Exit: menu / quit popup Yes -> Flow message 145 -> state 12 popped, `TransitionToExit`; StateReplay leave 0x8271BE40 restores
   the hulls, `PauseMan::Pull(DEACTIVATESIM)` and **`DataSysMan::ResetSystem`** (the recording is cleared). Port: the pause stack
   closes (gameplay resumes where it was paused), the recording is cleared.
