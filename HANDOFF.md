@@ -1,3 +1,21 @@
+PENCIL STACHE GOATEE: A NEW FACIAL HAIR STYLE FROM THE USER'S REFERENCE PHOTO (2026-12-11, branch `pencil-goatee` from CE main 1fa80df5,
+  worktree .claude/worktrees/pencil-goatee; user: "make this beard" with a photo, then "stash needs to be a little thicker" and "the bottom
+  chin looks wrong way too square"). Details: research/CREATE_A_SKATER.md "Eyebrow colour and more facial hair" (Pencil Stache Goatee).
+- Now: face_hair.cpp kStyles has a 25th style, `new_pencil_goatee` "Pencil Stache Goatee" (after Friendly Chops), cut from Skate 3's full
+  beard like the other new ones (cut_style): a pencil moustache along the top lip thinning and dipping at the corners, a small soul patch
+  under the lower lip with a gap, and a rounded band along the chin's lower curve (thickest in the middle, rising at the sides) with a
+  little under the chin. Cheeks, jaw sides, neck clean. Takes the Facial Hair colour row like the other styles. The reference photo is in
+  private/reference/ (gitignored, never committed).
+- No thumbnail: the Facial Hair row is a text selector (option 67, "< Style >"); no facial hair style has a picture, so none was made.
+- Map rows learned in game: the chin's front is rows ~295..335 of the head map, below ~345 is under the chin (a block at 324..366 only
+  showed as a strip).
+- Checked: ctest -E world_query_candidate 256/256; skate3_foreign_cosmetics_tests with the game data PASSED (the style covers 5131 texels
+  on a light and a dark man; SKATE3_FACE_HAIR_SHEET looked at). Hidden Edit Skater runs (set private/cas/CreateSkater.skate from the
+  playtest source, --scene-picker --cas, Body Mods > Facial Hair > 18 x right): the row reads "Pencil Stache Goatee", the face close up
+  matches the photo; Face Mods > Chin Length moved: the beard stays on the chin.
+- Seen, not this change: a square patch of different shading right of the nose on every new style (also on Chin Strip / Van Dyke).
+- Not checked: online with two games (a FaceHair_new_pencil_goatee tint line, like the other styles), a real pad.
+
 SMOKEY'S CHALLENGES ONLINE: THE PACKS' SESSION SPOTS ARE ONLINE GAMES BETWEEN CE PLAYERS WITH THE SAME PACK (2026-12-10, branch
   `smokey-online` from CE main 2aea8528 + e9f9cb8c, worktree ..\.CLAUDE WORKSPACES\skate3-ce-picture-edges; user: "the smokey challenges,
   make em work online"). Details: research/modding/CUSTOM_CHALLENGES.md "Online", research/ONLINE.md "Challenge packs online".
