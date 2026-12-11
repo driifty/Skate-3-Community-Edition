@@ -15,6 +15,8 @@ PENCIL STACHE GOATEE: A NEW FACIAL HAIR STYLE FROM THE USER'S REFERENCE PHOTO (2
   matches the photo; Face Mods > Chin Length moved: the beard stays on the chin.
 - Seen, not this change: a square patch of different shading right of the nose on every new style (also on Chin Strip / Van Dyke).
 - Not checked: online with two games (a FaceHair_new_pencil_goatee tint line, like the other styles), a real pad.
+- Test folder: `.TESTING BUILDS\Skate 3 Community Edition - Pencil Goatee`, build 121101 (no launcher.exe; config, profile,
+  input_configs and weather copied from the user's). State: MERGED into main (8ca3c5b3) and pushed.
 
 SMOKEY'S CHALLENGES ONLINE: THE PACKS' SESSION SPOTS ARE ONLINE GAMES BETWEEN CE PLAYERS WITH THE SAME PACK (2026-12-10, branch
   `smokey-online` from CE main 2aea8528 + e9f9cb8c, worktree ..\.CLAUDE WORKSPACES\skate3-ce-picture-edges; user: "the smokey challenges,
