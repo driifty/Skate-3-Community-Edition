@@ -697,7 +697,10 @@ const std::vector<std::string>& CrossbarMenuModel::online_rows(const CrossbarTab
 // profile). Host Actions is the host's (Make Session Private / Public). Sign out of EA Nation works in a session too (it
 // asks first, ID_ONLINE_GAME_SIGNOUT_MESSAGE: the player leaves the session).
 bool CrossbarMenuModel::online_row_enabled(std::string_view name) const {
-    if (name == "Contacts" || name == "XBLPartyInvite" || name == "ViewInvites" || name == "ReplayEditor" || name == "TrickGuide" ||
+    // ==== replay editor online ==== (user, 2026-12-11) the Replay Editor in online free roam with Mods > Other "Online Replay
+    // Editor" on; never while a round loads or runs (user, 2026-11-30: not in a challenge).
+    if (name == "ReplayEditor") return facts.online_replay_editor && !facts.online_round;
+    if (name == "Contacts" || name == "XBLPartyInvite" || name == "ViewInvites" || name == "TrickGuide" ||
         name == "SkateProfileOffline") return false;
     if (name == "HostOptions") return facts.online_host;
     return true;

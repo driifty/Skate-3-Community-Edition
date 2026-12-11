@@ -50,6 +50,14 @@ int main() {
             const auto lw = pc::load(on);
             require(lw.living_world && *lw.living_world, "living_world = on reads");
         }
+        // ==== replay editor online ==== on in the default file; off reads
+        require(config.online_replay_editor && *config.online_replay_editor, "default file has online_replay_editor = on");
+        {
+            const auto off = dir / "replay.ini";
+            write_bytes(off, "online_replay_editor = off\n");
+            const auto r = pc::load(off);
+            require(r.online_replay_editor && !*r.online_replay_editor, "online_replay_editor = off reads");
+        }
         // ==== performance mode ==== off in the default file; on read; a bad value ignored; a file without it gets it from
         // save_setting (main.cpp adds it once, so the launcher lists it), above the first section.
         require(config.performance_mode && !*config.performance_mode, "default file has performance_mode = off");
